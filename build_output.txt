@@ -1,0 +1,19 @@
+
+> budgetwise-ai@1.0.0 build
+> vite build --emptyOutDir
+
+vite v6.4.1 building for production...
+transforming...
+✓ 2766 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/manifest.webmanifest                          0.32 kB
+dist/index.html                                    2.47 kB │ gzip:   0.87 kB
+dist/assets/index-CQ4-qUvf.css                    34.96 kB │ gzip:   6.90 kB
+dist/assets/react-l0sNRNKZ.js                      0.00 kB │ gzip:   0.02 kB
+dist/assets/workbox-window.prod.es5-BIl4cyR9.js    5.76 kB │ gzip:   2.37 kB
+dist/assets/ui-D6-OxS_r.js                       119.23 kB │ gzip:  38.59 kB
+dist/assets/supabase-DqnlNUYn.js                 176.03 kB │ gzip:  46.24 kB
+dist/assets/index-RavDbHEy.js                    321.73 kB │ gzip:  97.91 kB
+dist/assets/charts-BKLUEJkN.js                   369.14 kB │ gzip: 110.29 kB
+✓ built in 12.29s

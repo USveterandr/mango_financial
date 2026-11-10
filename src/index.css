@@ -1,0 +1,523 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --color-primary: #10b981;
+    --color-secondary: #6366f1;
+    /* Safe area support for notched devices */
+    --sat: env(safe-area-inset-top);
+    --sar: env(safe-area-inset-right);
+    --sab: env(safe-area-inset-bottom);
+    --sal: env(safe-area-inset-left);
+  }
+  
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+    /* Prevent overscroll bounce on iOS */
+    overscroll-behavior: none;
+  }
+  
+  body {
+    @apply bg-gray-50 text-gray-900;
+    overflow-x: hidden;
+    /* Dynamic viewport height for mobile browsers */
+    min-height: 100vh;
+    min-height: 100dvh;
+    /* Prevent pull-to-refresh on mobile except at top */
+    overscroll-behavior-y: contain;
+  }
+  
+  /* Only apply safe area padding on mobile */
+  @media (max-width: 1023px) {
+    body {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+  }
+  
+  /* PWA Install prompt styling */
+  :root {
+    --install-banner-height: 0px;
+  }
+  
+  .install-banner-visible {
+    --install-banner-height: 60px;
+  }
+}
+
+@layer components {
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  
+  .custom-scrollbar::-webkit-scrollbar-track {
+    @apply bg-transparent;
+  }
+  
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    @apply bg-gray-300 rounded-full;
+  }
+  
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    @apply bg-gray-400;
+  }
+  
+  .text-balance {
+    text-wrap: balance;
+  }
+  
+  .prose-custom {
+    @apply leading-relaxed;
+  }
+}
+
+@layer utilities {
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+  
+  .aspect-video-responsive {
+    aspect-ratio: 16 / 9;
+  }
+  
+  .min-h-safe {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+}
+
+@media (min-width: 1440px) {
+  .container-wide {
+    max-width: 1536px !important;
+  }
+}
+
+@media (min-width: 1920px) {
+  .container-wide {
+    max-width: 1792px !important;
+  }
+}
+
+@keyframes pulse-slow {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.animate-pulse-slow {
+  animation: pulse-slow 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes float {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.animate-float {
+  animation: float 3s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.2) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+.gradient-text {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.gradient-border {
+  position: relative;
+}
+
+.gradient-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 2px;
+  border-radius: inherit;
+  background: linear-gradient(135deg, #10b981 0%, #6366f1 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.glass-effect {
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+table {
+  @apply w-full;
+}
+
+table thead {
+  @apply sticky top-0;
+}
+
+@media (max-width: 768px) {
+  table {
+    font-size: 0.875rem;
+  }
+  
+  table th,
+  table td {
+    @apply px-3 py-2;
+  }
+  
+  .hide-on-mobile {
+    display: none !important;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .hide-on-tablet {
+    display: none !important;
+  }
+}
+
+@media (min-width: 1025px) {
+  .show-on-tablet-only {
+    display: none !important;
+  }
+}
+
+@media (min-width: 1440px) {
+  .text-responsive-xl {
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+  }
+  
+  .text-responsive-2xl {
+    font-size: 1.25rem;
+    line-height: 1.875rem;
+  }
+}
+
+/* PWA Native-like touch interactions */
+@media (hover: none) and (pointer: coarse) {
+  /* Touch-friendly tap targets */
+  button, a, [role="button"] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  
+  /* Disable hover effects on touch devices */
+  .hover\:bg-gray-50:hover {
+    background-color: inherit;
+  }
+  
+  /* Active state for touch */
+  .touch\:scale:active {
+    transform: scale(0.98);
+  }
+}
+
+/* Safe area padding for notched devices */
+.safe-area-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-area-left {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.safe-area-right {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Full safe area support */
+.safe-area-all {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* iOS momentum scrolling */
+.ios-scroll {
+  -webkit-overflow-scrolling: touch;
+  overflow-y: auto;
+}
+
+/* PWA Splash screen styles - shown briefly during load */
+.splash-screen {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(135deg, #059669 0%, #047857 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  transition: opacity 0.3s ease-out;
+}
+
+.splash-screen.fade-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Desktop: full width with generous sizing */
+@media (min-width: 1024px) {
+  body {
+    box-shadow: inset 0 0 0 0 transparent;
+    padding-bottom: 0 !important;
+    padding-top: 0 !important;
+    overflow-x: hidden;
+  }
+  
+  .app-container {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 0 24px;
+    min-height: 100vh;
+  }
+  
+  /* Make all tables and cards larger on desktop */
+  .table-responsive {
+    font-size: 1rem;
+    min-width: 100%;
+  }
+  
+  .table-responsive th {
+    padding: 16px 20px;
+    white-space: nowrap;
+  }
+  
+  .table-responsive td {
+    padding: 16px 20px;
+    white-space: nowrap;
+  }
+  
+  .card-responsive {
+    min-width: 320px;
+    max-width: 100%;
+  }
+}
+
+/* Tablet: full width */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app-container {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 0 16px;
+  }
+}
+
+/* Mobile: full width */
+@media (max-width: 767px) {
+  .app-container {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 0 12px;
+  }
+}
+
+/* Fix table overflow issues globally */
+.table-container {
+  overflow-x: auto !important;
+  overflow-y: visible !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+/* Ensure tables fill container width */
+table {
+  width: 100% !important;
+  min-width: max-content !important;
+  table-layout: auto !important;
+}
+
+/* Prevent dollar amounts from breaking layout */
+.amount-cell {
+  min-width: 120px !important;
+  text-align: right !important;
+  white-space: nowrap !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Better font rendering for numbers */
+.numeric-value {
+  font-family: 'SF Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
+  letter-spacing: -0.5px;
+}
+
+/* Tax report specific fixes */
+.tax-report-container {
+  overflow: hidden !important;
+}
+
+.tax-report-container .numeric-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  max-width: 100%;
+}
+
+/* Fix for MacBook Pro 16-inch and high-DPI displays */
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi) {
+  .tax-report-container .numeric-value {
+    font-size: inherit;
+    line-height: 1.2;
+  }
+}
+
+/* Ensure tables handle large amounts */
+.amount-cell,
+.table-responsive td.amount-cell {
+  min-width: 140px !important;
+  max-width: 200px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  font-family: 'SF Mono', 'Menlo', 'Monaco', monospace;
+  letter-spacing: -0.5px;
+}
+
+/* Force table containers to not overflow */
+.table-responsive,
+.tax-report-container,
+.invoice-table-container {
+  width: 100% !important;
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Table styling for desktop */
+@media (min-width: 1024px) {
+  .table-responsive {
+    font-size: 1rem;
+  }
+  
+  .table-responsive th {
+    padding: 16px 24px;
+    text-align: left;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  
+  .table-responsive td {
+    padding: 16px 24px;
+    vertical-align: middle;
+  }
+  
+  /* Make amount columns wider on desktop */
+  .table-responsive th.amount-column,
+  .table-responsive td.amount-column {
+    min-width: 160px !important;
+    max-width: 240px !important;
+  }
+}
+
+/* Ensure grid items don't overflow their container */
+.grid-cols-auto-fit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 1rem;
+}
+
+/* Force full width on desktop for main containers */
+@media (min-width: 1024px) {
+  .main-content-area,
+  .app-container,
+  main {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+/* Tablet optimizations */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app-container {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+}
+
+/* Flexible aspect ratio containers */
+.aspect-card {
+  aspect-ratio: 16 / 9;
+}
+
+.aspect-card-square {
+  aspect-ratio: 1 / 1;
+}
+
+.aspect-card-wide {
+  aspect-ratio: 21 / 9;
+}
+
+/* Auto-fit grid for flexible card layouts */
+.grid-auto-fit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+/* Responsive card heights */
+.card-flex {
+  display: flex;
+  flex-direction: column;
+}
+
+.card-flex > * {
+  flex: 1;
+}
+
+/* High contrast mode support */
+@media (prefers-contrast: high) {
+  * {
+    border-width: 2px !important;
+  }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

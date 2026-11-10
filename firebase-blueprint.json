@@ -1,0 +1,55 @@
+{
+  "entities": {
+    "Transaction": {
+      "title": "Transaction",
+      "description": "A financial transaction record.",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "number", "description": "The transaction amount." },
+        "description": { "type": "string", "description": "A brief description of the transaction." },
+        "category": { "type": "string", "description": "The category of the transaction (e.g., Food, Rent, Income)." },
+        "date": { "type": "string", "format": "date-time", "description": "The date and time of the transaction." },
+        "uid": { "type": "string", "description": "The user ID of the owner." }
+      },
+      "required": ["amount", "description", "category", "date", "uid"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "A budget category.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "The name of the category." },
+        "color": { "type": "string", "description": "The hex color code for the category." },
+        "budget": { "type": "number", "description": "The monthly budget for this category." },
+        "uid": { "type": "string", "description": "The user ID of the owner." }
+      },
+      "required": ["name", "color", "budget", "uid"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences and profile data.",
+      "type": "object",
+      "properties": {
+        "profession": { "type": "string", "description": "The user's selected profession." },
+        "subscription": { "type": "string", "description": "The user's subscription plan." },
+        "isEarlyBird": { "type": "boolean", "description": "Whether the user claimed the early bird promo." },
+        "uid": { "type": "string", "description": "The user ID." }
+      },
+      "required": ["profession", "subscription", "isEarlyBird", "uid"]
+    }
+  },
+  "firestore": {
+    "/transactions/{transactionId}": {
+      "schema": "Transaction",
+      "description": "User transactions."
+    },
+    "/categories/{categoryId}": {
+      "schema": "Category",
+      "description": "User budget categories."
+    },
+    "/userProfiles/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profile settings."
+    }
+  }
+}

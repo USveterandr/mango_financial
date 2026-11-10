@@ -1,0 +1,30 @@
+<svg width="1024" height="500" viewBox="0 0 1024 500" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="50%" stop-color="#7C3AED" />
+      <stop offset="100%" stop-color="#DB2777" />
+    </linearGradient>
+    <linearGradient id="icon-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="50%" stop-color="#8B5CF6" />
+      <stop offset="100%" stop-color="#EC4899" />
+    </linearGradient>
+  </defs>
+  <!-- Background -->
+  <rect width="1024" height="500" fill="#111827" />
+  <!-- Decorative circles -->
+  <circle cx="120" cy="250" r="200" fill="url(#bg-grad)" opacity="0.08" />
+  <circle cx="904" cy="250" r="200" fill="url(#bg-grad)" opacity="0.08" />
+  <!-- App icon -->
+  <rect x="60" y="125" rx="40" width="250" height="250" fill="#1F2937" />
+  <circle cx="185" cy="250" r="90" stroke="url(#icon-grad)" stroke-width="12" stroke-dasharray="12 6" />
+  <path d="M185 200V300M135 250H235" stroke="white" stroke-width="24" stroke-linecap="round" />
+  <!-- App name -->
+  <text x="360" y="220" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800" fill="white">BudgetWise</text>
+  <text x="360" y="280" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800" fill="url(#icon-grad)">AI</text>
+  <!-- Tagline -->
+  <text x="360" y="340" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#9CA3AF">Smart Budget Tracking &bull; AI Insights &bull; Receipt Scanning</text>
+  <!-- Stars -->
+  <text x="360" y="390" font-family="system-ui, -apple-system, sans-serif" font-size="24" fill="#FBBF24">&#9733;&#9733;&#9733;&#9733;&#9733;</text>
+</svg>

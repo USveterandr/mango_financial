@@ -1,0 +1,3336 @@
+import React, { Component, useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import { useAuth } from './lib/supabase-auth';
+import { translations, Language } from './translations';
+import { getPlanConfig, canUseFeature } from './config/plans';
+import { detectDeviceCurrency, getCurrencySymbol, formatCurrencyValue } from './config/currency';
+import * as db from './lib/db';
+import { supabase } from './lib/supabase-auth';
+import { geminiGenerateText, geminiMultimodal } from './lib/gemini';
+import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
+import { CashflowProphet } from './features/universal/components/CashflowProphet';
+import { RoundUpWidget } from './features/universal/components/RoundUpWidget';
+import { RunwayDashboard } from './features/universal/components/RunwayDashboard';
+import { TaxVaultCard } from './features/universal/components/TaxVaultCard';
+import { DashboardRouter } from './features/universal/components/DashboardRouter';
+import { FamilyHarmonyHub } from './features/universal/components/FamilyHarmonyHub';
+import { TaxReportCenter } from './features/universal/components/TaxReportCenter';
+import { HelpCenter } from './components/help/HelpCenter';
+import { TutorialWizard } from './components/onboarding/TutorialWizard';
+import { ContextualHelp } from './components/ui/ContextualHelp';
+import { LuxuryMenu } from './components/ui/LuxuryMenu';
+import { Header } from './components/Header';
+import { VendorNegotiator } from './features/entrepreneur/components/VendorNegotiator';
+import { DepartmentalBuckets } from './features/enterprise/components/DepartmentalBuckets';
+import { ReceiptScanner } from './features/enterprise/components/ReceiptScanner';
+import { FridayFinanceMeeting } from './features/family/components/FridayFinanceMeeting';
+import { WelcomeOnboarding, type OnboardingData } from './components/onboarding/WelcomeOnboarding';
+import { TaxCalculator } from './features/universal/components/TaxCalculator';
+import { Generator1099 } from './features/universal/components/Generator1099';
+import { AuditPrep } from './features/universal/components/AuditPrep';
+import { FinancialGoals } from './features/universal/components/FinancialGoals';
+
+const aiGenerate = async (prompt: string, systemPrompt?: string): Promise<string> => {
+  try {
+    return await geminiGenerateText(prompt, systemPrompt);
+  } catch (error) {
+    console.warn('Direct Gemini failed, trying via API route...');
+    const res = await fetch('/api/ai/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, systemPrompt }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    return data.text || '';
+  }
+};
+
+const aiGenerateMultimodal = async (prompt: string, base64Data: string, mimeType: string): Promise<string> => {
+  try {
+    return await geminiMultimodal(prompt, base64Data, mimeType);
+  } catch (error) {
+    console.warn('Direct multimodal Gemini failed, trying via API route...');
+    const res = await fetch('/api/ai/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, multimodal: { data: base64Data, mimeType } }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    return data.text || '';
+  }
+};
+
+const aiOpenRouter = async (prompt: string, systemPrompt?: string): Promise<string> => {
+  const res = await fetch('/api/ai/openrouter', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt, systemPrompt }),
+  });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error);
+  return data.text || '';
+};
+import { 
+  Plus, 
+  Wallet, 
+  TrendingUp, 
+  PieChart, 
+  ArrowUpRight, 
+  ArrowDownLeft,
+  Loader2,
+  Sparkles,
+  Trash2,
+  ChevronRight,
+  Calendar,
+  PiggyBank,
+  Pencil,
+  X,
+  Settings,
+  Tag,
+  Camera,
+  CreditCard,
+  Palette,
+  CheckCircle2,
+  Filter,
+  CalendarRange,
+  LogOut,
+  MessageSquare,
+  Send,
+  Briefcase,
+  Leaf,
+  Cpu,
+  Stethoscope,
+  User as UserIcon,
+  RefreshCw,
+  ShieldAlert,
+  Menu,
+  Users,
+  FileText,
+  DollarSign,
+  HelpCircle,
+  Upload,
+  File,
+  Sun,
+  Moon,
+  Monitor,
+  Flame
+} from 'lucide-react';
+import confetti from 'canvas-confetti';
+import { TransactionList } from './TransactionList';
+import { EmployeesTab, InvoicesTab, PayrollTab } from './components/BusinessFeatures';
+import { motion, AnimatePresence } from 'motion/react';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import { 
+  BarChart, 
+  Bar, 
+  XAxis, 
+  YAxis, 
+  CartesianGrid, 
+  Tooltip, 
+  Legend, 
+  ResponsiveContainer,
+  Cell
+} from 'recharts';
+
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+import type { Transaction, Category, UserProfile, Goal, MonthlySummary } from './types';
+export type { Transaction, Category, UserProfile, Goal, MonthlySummary };
+interface Message {
+  role: 'user' | 'model';
+  text: string;
+}
+
+const THEMES: Record<string, { primary: string, hover: string, shadow: string, border: string, bg: string, text: string, hex: string, icon: any }> = {
+  creative: { primary: 'bg-violet-600', hover: 'hover:bg-violet-700', shadow: 'shadow-violet-600/20', border: 'border-violet-200', bg: 'bg-violet-50', text: 'text-violet-600', hex: '#7C3AED', icon: Palette },
+  corporate: { primary: 'bg-blue-600', hover: 'hover:bg-blue-700', shadow: 'shadow-blue-600/20', border: 'border-blue-200', bg: 'bg-blue-50', text: 'text-blue-600', hex: '#2563EB', icon: Briefcase },
+  eco: { primary: 'bg-emerald-600', hover: 'hover:bg-emerald-700', shadow: 'shadow-emerald-600/20', border: 'border-emerald-200', bg: 'bg-emerald-50', text: 'text-emerald-600', hex: '#059669', icon: Leaf },
+  tech: { primary: 'bg-cyan-600', hover: 'hover:bg-cyan-700', shadow: 'shadow-cyan-600/20', border: 'border-cyan-200', bg: 'bg-cyan-50', text: 'text-cyan-600', hex: '#0891B2', icon: Cpu },
+  medical: { primary: 'bg-rose-600', hover: 'hover:bg-rose-700', shadow: 'shadow-rose-600/20', border: 'border-rose-200', bg: 'bg-rose-50', text: 'text-rose-600', hex: '#E11D48', icon: Stethoscope },
+};
+
+
+class ErrorBoundary extends React.Component<any, any> {
+  state: any;
+  props: any;
+  constructor(props: any) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    console.error('ErrorBoundary caught an error:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-rose-50 p-4">
+          <div className="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full border border-rose-100">
+            <h2 className="text-2xl font-bold text-rose-600 mb-4">Something went wrong</h2>
+            <p className="text-gray-600 mb-6">The application encountered an unexpected error. Please try refreshing the page.</p>
+            <pre className="bg-rose-50 p-4 rounded-lg text-xs text-rose-800 overflow-auto max-h-40 mb-6">
+              {this.state.error?.message}
+            </pre>
+            <button 
+              onClick={() => window.location.reload()}
+              className="w-full bg-rose-600 text-white py-3 rounded-xl font-bold hover:bg-rose-700 transition-colors"
+            >
+              Refresh Page
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+}
+
+function AuthModal() {
+  const { signIn, signUp, signInWithGoogle } = useAuth();
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setIsLoading(true);
+    try {
+      if (isSignUp) {
+        await signUp(email, password);
+        setError('Check your email for a confirmation link.');
+      } else {
+        await signIn(email, password);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Authentication failed');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setError('');
+    setIsLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (err: any) {
+      setError(err.message || 'Google sign in failed');
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-2xl shadow-xl border border-gray-100 p-6">
+      <h2 className="text-xl font-bold mb-4 text-center">
+        {isSignUp ? 'Create Account' : 'Sign In'}
+      </h2>
+      
+      <button
+        type="button"
+        onClick={handleGoogleSignIn}
+        disabled={isLoading}
+        className="w-full flex items-center justify-center gap-3 bg-white border border-gray-300 text-gray-700 py-2 rounded-xl font-medium hover:bg-gray-50 disabled:opacity-50 mb-4"
+      >
+        <svg className="w-5 h-5" viewBox="0 0 24 24">
+          <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+          <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+          <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+          <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+        </svg>
+        Continue with Google
+      </button>
+
+      <div className="relative mb-4">
+        <div className="absolute inset-0 flex items-center">
+          <div className="w-full border-t border-gray-300"></div>
+        </div>
+        <div className="relative flex justify-center text-sm">
+          <span className="px-2 bg-white text-gray-500">or</span>
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+            required
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+            required
+            minLength={6}
+          />
+        </div>
+        {error && <p className="text-red-500 text-sm">{error}</p>}
+        <button
+          type="submit"
+          disabled={isLoading}
+          className="w-full bg-emerald-600 text-white py-2 rounded-xl font-medium hover:bg-emerald-700 disabled:opacity-50"
+        >
+          {isLoading ? 'Please wait...' : isSignUp ? 'Sign Up' : 'Sign In'}
+        </button>
+      </form>
+      <p className="mt-4 text-center text-sm text-gray-600">
+        {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
+        <button
+          type="button"
+          onClick={() => setIsSignUp(!isSignUp)}
+          className="text-emerald-600 font-medium hover:underline"
+        >
+          {isSignUp ? 'Sign In' : 'Sign Up'}
+        </button>
+      </p>
+    </div>
+  );
+}
+
+function AppContent() {
+  const { user, isLoading: isAuthLoading, isCallback, signIn, signUp, signOut } = useAuth();
+
+  const [language, setLanguage] = useState<Language>('en');
+  const isAuthReady = !isAuthLoading;
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'employees' | 'invoices' | 'payroll'>('dashboard');
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Handle Stripe checkout return URLs
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const checkoutStatus = params.get('checkout');
+    if (checkoutStatus === 'success') {
+      const plan = params.get('plan');
+      if (plan) {
+        setSubscriptionSuccess(plan);
+        setTimeout(() => setSubscriptionSuccess(null), 5000);
+      }
+      // Clean URL
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (checkoutStatus === 'cancel') {
+      setLimitWarning('Checkout was cancelled.');
+      setTimeout(() => setLimitWarning(null), 5000);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
+
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [monthlySummaries, setMonthlySummaries] = useState<MonthlySummary[]>([]);
+  const [insight, setInsight] = useState<string>('');
+  const [insightStartDate, setInsightStartDate] = useState('');
+  const [insightEndDate, setInsightEndDate] = useState('');
+
+  // Multi-currency support - auto-detect from device locale
+  const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
+  const [currency, setCurrency] = useState<string>(() => detectDeviceCurrency());
+  const currencySymbol = getCurrencySymbol(currency);
+
+  const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [description, setDescription] = useState('');
+  const [transactionDate, setTransactionDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [transactionCategory, setTransactionCategory] = useState('');
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+      const [isPricingModalOpen, setIsPricingModalOpen] = useState(false);
+      const [isHelpOpen, setIsHelpOpen] = useState(false);
+      const [isTutorialOpen, setIsTutorialOpen] = useState(false);
+  const [subscriptionSuccess, setSubscriptionSuccess] = useState<string | null>(null);
+  const [themeUpdateSuccess, setThemeUpdateSuccess] = useState(false);
+  const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
+  const [limitWarning, setLimitWarning] = useState<string | null>(null);
+
+  // Monthly usage tracking (resets on page load - for real persistence, store in DB)
+  const [monthlyUsage, setMonthlyUsage] = useState({
+    aiInsights: 0,
+    receiptScans: 0,
+  });
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [promoAvailable, setPromoAvailable] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryColor, setNewCategoryColor] = useState('#64748B');
+  const [newCategoryBudget, setNewCategoryBudget] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(true);
+  const deletingIdsRef = useRef<Set<string>>(new Set());
+  const hasVibratedRef = useRef(false);
+  const hasTriggeredTutorialRef = useRef(false);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [isAddTransactionModalOpen, setIsAddTransactionModalOpen] = useState(false);
+  
+  // Feature modal states
+  const [activeFeature, setActiveFeature] = useState<string | null>(null);
+  const [isVendorNegotiatorOpen, setIsVendorNegotiatorOpen] = useState(false);
+  const [isDepartmentalBucketsOpen, setIsDepartmentalBucketsOpen] = useState(false);
+  const [isReceiptScannerOpen, setIsReceiptScannerOpen] = useState(false);
+  const [isFridayMeetingOpen, setIsFridayMeetingOpen] = useState(false);
+  const [isTaxCalculatorOpen, setIsTaxCalculatorOpen] = useState(false);
+  const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
+  const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
+  const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [sortConfig, setSortConfig] = useState<{ key: keyof Transaction; direction: 'asc' | 'desc' }>({ key: 'date', direction: 'desc' });
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
+
+  // Chatbot state
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<Message[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [isChatLoading, setIsChatLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+  const successAudio = useRef<HTMLAudioElement | null>(null);
+  const errorAudio = useRef<HTMLAudioElement | null>(null);
+  const [pendingOcrTransactions, setPendingOcrTransactions] = useState<any[]>([]);
+  const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>('system');
+  const [goals, setGoals] = useState<Goal[]>([
+    { id: '1', name: 'Emergency Fund', target_amount: 10000, current_amount: 3200, type: 'emergency' },
+    { id: '2', name: 'House Down Payment', target_amount: 50000, current_amount: 15000, type: 'savings' },
+    { id: '3', name: 'Credit Card Debt', target_amount: 5000, current_amount: 2500, type: 'debt' },
+  ]);
+
+  const handleUpdateGoal = async (id: string, updates: Partial<Goal>) => {
+    setGoals(prev => prev.map(g => g.id === id ? { ...g, ...updates } : g));
+    
+    try {
+      await db.updateGoal(id, updates); // Ensure this helper exists in your db.ts
+    } catch (error) {
+      console.error("Failed to persist goal update:", error);
+    }
+    
+    window.navigator.vibrate?.(10);
+    (successAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
+  };
+
+  useEffect(() => {
+    // Preload audio files
+    try {
+      successAudio.current = new Audio('/sounds/success.mp3');
+      errorAudio.current = new Audio('/sounds/error.mp3');
+      successAudio.current.load();
+      errorAudio.current.load();
+    } catch (e) {
+      console.log('Audio not available:', e);
+    }
+
+    if (isAuthReady && user) {
+      fetchData();
+
+      // Refetch data when app returns to foreground (mobile wake-up)
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === 'visible') {
+          fetchData();
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      return () => {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      };
+    } else if (isAuthReady && !user) {
+      setIsFetching(false);
+      setTransactions([]);
+      setCategories([]);
+      setUserProfile(null);
+    }
+  }, [isAuthReady, user, language]);
+
+  useEffect(() => {
+    if (chatEndRef.current) {
+      chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [chatMessages]);
+
+  const [detectedSubscriptions, setDetectedSubscriptions] = useState<any[]>([]);
+  const [isDetectingSubs, setIsDetectingSubs] = useState(false);
+
+  const handleDetectSubscriptions = async () => {
+    if (!user) return;
+    setIsDetectingSubs(true);
+    try {
+      const res = await fetch('/api/subscriptions/detect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id }),
+      });
+      const data = await res.json();
+      setDetectedSubscriptions(data.subscriptions || []);
+      
+      if (data.subscriptions?.length > 0) {
+        // Gamification: Award XP for cleaning up finances
+        // await earnXP(50);
+      }
+    } catch (error) {
+      console.error('Subscription detection failed:', error);
+    } finally {
+      setIsDetectingSubs(false);
+    }
+  };
+
+  // Apply dark mode class to document element
+  useEffect(() => {
+    const root = window.document.documentElement;
+    if (themeMode === 'dark') {
+      root.classList.add('dark');
+    } else if (themeMode === 'light') {
+      root.classList.remove('dark');
+    } else {
+      // Handle 'system' preference
+      const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (isDark) {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+    }
+  }, [themeMode]);
+
+  const handleSignInPopup = async () => {
+    setLoginError(null);
+  };
+
+  const handleSignInRedirect = async () => {
+    setLoginError(null);
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut();
+    } catch (error) {
+      console.error('Error signing out:', error);
+    }
+  };
+
+  const fetchData = async () => {
+    if (!user) return;
+    
+    // Load from localStorage first for instant UI
+    try {
+      const localTxs = localStorage.getItem(`transactions_${user.id}`);
+      const localCats = localStorage.getItem(`categories_${user.id}`);
+      const localProfile = localStorage.getItem(`profile_${user.id}`);
+
+      if (localTxs) {
+        const parsed = JSON.parse(localTxs);
+        const filtered = parsed.filter((t: any) => !deletingIdsRef.current.has(t.id));
+        setTransactions(filtered);
+      }
+      if (localCats) setCategories(JSON.parse(localCats));
+      if (localProfile) {
+        const parsedProfile = JSON.parse(localProfile);
+        setUserProfile(parsedProfile);
+        if (parsedProfile.currency) setCurrency(parsedProfile.currency);
+      }
+    } catch (e) {
+      console.warn('Failed to parse cached data from localStorage, will refetch from server.');
+    }
+
+    setIsFetching(true);
+
+    try {
+      // 1. User Profile
+      const profileDoc = await db.getUserProfile(user.id);
+      if (profileDoc) {
+        const profile = {
+          profession: profileDoc.profession,
+          subscription: profileDoc.subscription,
+          isEarlyBird: profileDoc.is_early_bird,
+          currency: profileDoc.currency || detectDeviceCurrency(),
+          uid: profileDoc.id,
+          tutorialCompleted: profileDoc.tutorial_completed || false,
+          autoInvest: profileDoc.auto_invest || false
+        };
+        setUserProfile(profile);
+        if (profileDoc.currency) setCurrency(profileDoc.currency);
+        localStorage.setItem(`profile_${user.id}`, JSON.stringify(profile));
+        
+        // Check localStorage for tutorial completion (fallback if DB column doesn't exist)
+        const tutorialDismissed = localStorage.getItem(`tutorial_completed_${user.id}`);
+        if (!profile.tutorialCompleted && tutorialDismissed !== 'true' && !hasTriggeredTutorialRef.current) {
+          hasTriggeredTutorialRef.current = true;
+          setIsTutorialOpen(true);
+        }
+      } else {
+        const detectedCurrency = detectDeviceCurrency();
+        await db.createUserProfile({
+          id: user.id,
+          profession: 'eco',
+          subscription: 'free',
+          is_early_bird: false,
+          currency: detectedCurrency
+        });
+        const profile = {
+          profession: 'eco',
+          subscription: 'free',
+          isEarlyBird: false,
+          currency: detectedCurrency,
+          uid: user.id,
+          tutorialCompleted: false,
+          autoInvest: false
+        };
+        setUserProfile(profile);
+        localStorage.setItem(`profile_${user.id}`, JSON.stringify(profile));
+        
+        // Check localStorage for tutorial completion
+        const tutorialDismissed = localStorage.getItem(`tutorial_completed_${user.id}`);
+        if (tutorialDismissed !== 'true' && !hasTriggeredTutorialRef.current) {
+          hasTriggeredTutorialRef.current = true;
+          setIsTutorialOpen(true);
+        }
+      }
+
+      // 2. Categories
+      const cats = await db.getCategories(user.id);
+      if (!cats || cats.length === 0) {
+        const defaults = [
+          { name: 'Food', color: '#10B981', budget: 500, user_id: user.id, id: crypto.randomUUID() },
+          { name: 'Transport', color: '#3B82F6', budget: 200, user_id: user.id, id: crypto.randomUUID() },
+          { name: 'Utilities', color: '#F59E0B', budget: 300, user_id: user.id, id: crypto.randomUUID() },
+          { name: 'Entertainment', color: '#8B5CF6', budget: 150, user_id: user.id, id: crypto.randomUUID() },
+          { name: 'Income', color: '#10B981', budget: 0, user_id: user.id, id: crypto.randomUUID() },
+          { name: 'Other', color: '#64748B', budget: 100, user_id: user.id, id: crypto.randomUUID() },
+        ];
+        for (const cat of defaults) {
+          await db.insertCategory(cat);
+        }
+        const newCats = await db.getCategories(user.id);
+        const formattedCats = newCats.map((c: any) => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }));
+        setCategories(formattedCats);
+        localStorage.setItem(`categories_${user.id}`, JSON.stringify(formattedCats));
+      } else {
+        const formattedCats = cats.map((c: any) => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }));
+        setCategories(formattedCats);
+        localStorage.setItem(`categories_${user.id}`, JSON.stringify(formattedCats));
+      }
+
+      // 3. Transactions
+      const txData = await db.getTransactions(user.id);
+      const txs = txData
+        .filter((doc: any) => !deletingIdsRef.current.has(doc.id))
+        .map((doc: any) => ({ id: doc.id, amount: doc.amount, description: doc.description, category: doc.category, date: doc.date }));
+      setTransactions(txs);
+      localStorage.setItem(`transactions_${user.id}`, JSON.stringify(txs));
+      
+      setInsight(translations[language].selectDateRange);
+      setPromoAvailable(true);
+    } catch (error) {
+      console.error('Error in fetchData:', error);
+    } finally {
+      setIsFetching(false);
+    }
+  };
+
+  const generateAIInsights = async (txData: Transaction[], start?: string, end?: string) => {
+    // Guard: Prevent automatic insights if dates are missing
+    if (!start || !end) {
+      setInsight(translations[language].selectDateRange);
+      return;
+    }
+
+    // Feature gating: check AI insights limit
+    const insightCheck = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights);
+    if (!insightCheck.allowed) {
+      setInsight(t.limitReached('AI insights', insightCheck.limit!));
+      setLimitWarning(t.limitReached('AI insights', insightCheck.limit!));
+      return;
+    }
+
+    let filteredTx = txData;
+    let dateRangeStr = `between ${start} and ${end}`;
+    
+    const startDateObj = new Date(start);
+    const endDateObj = new Date(end);
+    endDateObj.setHours(23, 59, 59, 999);
+
+    filteredTx = txData.filter(tx => {
+      const txDate = new Date(tx.date);
+      return txDate >= startDateObj && txDate <= endDateObj;
+    });
+
+    if (!filteredTx || filteredTx.length === 0) {
+      setInsight(translations[language].aiInsightPlaceholder);
+      return;
+    }
+
+    setIsGeneratingInsight(true);
+    try {
+      const txSummary = filteredTx.slice(0, 30).map(t => `${t.description?.substring(0, 30)}:${formatCurrency(t.amount)}:${t.category?.substring(0, 15)}`).join("|");
+      const prompt = translations[language].aiInsightPrompt(txSummary, dateRangeStr);
+      
+      let insightText = '';
+      try {
+        insightText = await aiGenerate(prompt, 'You are a financial advisor. Provide concise insights.');
+      } catch (geminiError) {
+        console.warn('Gemini failed, trying OpenRouter fallback...');
+        insightText = await aiOpenRouter(prompt, 'You are a financial advisor. Provide concise insights.');
+      }
+      
+      setInsight(insightText || translations[language].aiInsightEmpty);
+      // Track usage for feature gating
+      setMonthlyUsage(prev => ({ ...prev, aiInsights: prev.aiInsights + 1 }));
+    } catch (error) {
+      console.error('Error generating AI insights:', error);
+      setInsight(translations[language].aiInsightError);
+    } finally {
+      setIsGeneratingInsight(false);
+    }
+  };
+
+  const updateProfile = async (updates: Partial<UserProfile>) => {
+    if (!user) return;
+    try {
+      const updatePayload: any = {};
+      if (updates.profession !== undefined) updatePayload.profession = updates.profession;
+      if (updates.isEarlyBird !== undefined) updatePayload.is_early_bird = updates.isEarlyBird;
+      if (updates.currency !== undefined) updatePayload.currency = updates.currency;
+      if (updates.xp !== undefined) updatePayload.xp = updates.xp;
+      
+      await db.updateUserProfile(user.id, updatePayload);
+      setUserProfile(prev => prev ? { ...prev, ...updates } : null);
+      if (updates.currency !== undefined) {
+        setCurrency(updates.currency);
+      }
+      if (updates.profession) {
+        setThemeUpdateSuccess(true);
+        setTimeout(() => setThemeUpdateSuccess(false), 2000);
+      }
+    } catch (error) {
+      console.error('Error updating profile:', error);
+    }
+  };
+
+  const handleToggleAutoInvest = async (newValue: boolean) => {
+    if (!user) return;
+    // Optimistic update
+    setUserProfile(prev => prev ? { ...prev, autoInvest: newValue } : null);
+    try {
+      await db.updateUserProfile(user.id, { auto_invest: newValue });
+    } catch (error) {
+      console.error('Failed to update auto-invest preference:', error);
+    }
+  };
+
+  // Stripe checkout - redirects user to Stripe payment page
+  const handleSubscribe = async (planId: string) => {
+    if (!user || planId === 'free' || planId === userProfile?.subscription) return;
+    
+    setIsCheckoutLoading(true);
+    setLimitWarning(null);
+    try {
+      const res = await fetch('/api/create-checkout-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ planId, userId: user.id }),
+      });
+      const data = await res.json();
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        setLimitWarning(data.error || t.checkoutFailed);
+      }
+    } catch (error) {
+      console.error('Checkout error:', error);
+      setLimitWarning(t.checkoutFailed);
+    } finally {
+      setIsCheckoutLoading(false);
+    }
+  };
+
+  // Open Stripe customer portal for managing subscription
+  const handleManageSubscription = async () => {
+    if (!user) return;
+    setIsCheckoutLoading(true);
+    try {
+      const res = await fetch('/api/create-portal-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id }),
+      });
+      const data = await res.json();
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        window.navigator.vibrate?.([100, 50, 100]);
+        setLimitWarning(data.error || t.checkoutFailed);
+      }
+    } catch (error) {
+      console.error('Portal error:', error);
+    } finally {
+      setIsCheckoutLoading(false);
+    }
+  };
+
+  const claimPromo = async () => {
+    if (!user || userProfile?.isEarlyBird) return;
+    try {
+      const success = await db.claimEarlyBird(user.id);
+      if (success) {
+        await updateProfile({ isEarlyBird: true, subscription: 'early-bird' });
+        setPromoAvailable(false);
+      } else {
+        setLimitWarning('Sorry, all 30 spots for the Family Finance promotion have been claimed.');
+        setPromoAvailable(false);
+      }
+    } catch (error) {
+      console.error('Error claiming promo:', error);
+    }
+  };
+
+  const handleAddTransaction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!amount || !description || !user) return;
+
+    // Feature gating: check transaction limit
+    const txCheck = canUseFeature(userProfile?.subscription || 'free', 'transactions', transactions.length);
+    if (!txCheck.allowed) {
+      setLimitWarning(t.limitReached('transactions', txCheck.limit!));
+      setIsPricingModalOpen(true);
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      // AI Categorization via server proxy
+      let category = translations[language].other;
+      
+      try {
+        const categoryNames = categories.map(c => c.name).join(", ");
+        const rawAiCategory = await aiGenerate(
+          translations[language].categorizePrompt(description, amount, categoryNames, currencySymbol)
+        );
+        
+        const matchedCategory = categories.find(c => 
+          c.name.toLowerCase() === rawAiCategory.trim().toLowerCase() ||
+          rawAiCategory.trim().toLowerCase().includes(c.name.toLowerCase())
+        );
+        
+        if (matchedCategory) {
+          category = matchedCategory.name;
+        }
+      } catch (e) {
+        console.error("AI Categorization failed", e);
+      }
+
+      // Use manually selected category if provided, otherwise use AI categorized one
+      const finalCategory = transactionCategory || category;
+      const finalDate = transactionDate ? new Date(transactionDate).toISOString() : new Date().toISOString();
+
+      const newTx = {
+        id: crypto.randomUUID(),
+        amount: parseFloat(amount),
+        description,
+        category: finalCategory,
+        date: finalDate,
+      };
+
+      // Optimistic update
+      setTransactions(prev => {
+        const updated = [newTx, ...prev];
+        localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
+        return updated;
+      });
+
+      await db.insertTransaction({
+        id: newTx.id,
+        amount: newTx.amount,
+        description: newTx.description,
+        category: newTx.category,
+        date: newTx.date,
+        user_id: user.id
+      });
+      
+      // Award XP bounty and trigger confetti for completed Manual Mission quests
+      if (description.includes('Manual Mission') && userProfile) {
+        await updateProfile({ xp: (userProfile.xp || 0) + 15 });
+        confetti({
+          particleCount: 150,
+          spread: 70,
+          origin: { y: 0.6 },
+          colors: ['#10B981', '#06B6D4', '#3B82F6', '#F59E0B']
+        });
+      }
+
+      window.navigator.vibrate?.(10);
+      // Play preloaded success sound
+      (successAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
+
+      setAmount('');
+      setDescription('');
+      setTransactionDate(new Date().toISOString().split('T')[0]);
+      setTransactionCategory('');
+      setIsRecurring(false);
+    } catch (error) {
+      console.error('Error adding transaction:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleScanReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+
+    // Feature gating: check receipt scan limit
+    const scanCheck = canUseFeature(userProfile?.subscription || 'free', 'receiptScans', monthlyUsage.receiptScans);
+    if (!scanCheck.allowed) {
+      setLimitWarning(t.limitReached('receipt scans', scanCheck.limit!));
+      setIsPricingModalOpen(true);
+      return;
+    }
+
+    setIsScanning(true);
+    setOcrProgress(5);
+    try {
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        try {
+          const fullResult = reader.result as string;
+          setOcrProgress(15);
+          const base64Data = fullResult.split(',')[1];
+          const categoryNames = categories.map(c => c.name).join(", ");
+          
+          // 1. Store the document immediately for storage
+          const docRef = {
+            id: crypto.randomUUID(),
+            user_id: user.id,
+            file_name: file.name,
+            file_type: file.type,
+            file_data: fullResult,
+            uploaded_at: new Date().toISOString()
+          };
+          await db.insertDocument(docRef);
+          setUploadedDocuments(prev => [...prev, docRef.id]);
+
+          // 2. Perform Advanced OCR with auto-retry
+          const getExtractedItems = async (prompt: string) => {
+            try {
+              const text = await aiGenerateMultimodal(prompt, base64Data, file.type);
+              // More aggressive cleaning of the AI response to find the JSON array
+              const cleanText = text.replace(/```json/gi, '').replace(/```/g, '').trim();
+              const jsonMatch = cleanText.match(/\[[\s\S]*?\]/);
+
+              if (jsonMatch) {
+                const parsed = JSON.parse(jsonMatch[0]);
+                return Array.isArray(parsed) ? parsed : [];
+              }
+
+              if (cleanText.startsWith('[')) {
+                const parsed = JSON.parse(cleanText);
+                return Array.isArray(parsed) ? parsed : [];
+              }
+
+              console.warn('No JSON array found in OCR response:', text);
+              return [];
+            } catch (parseErr) {
+              console.error('Failed to parse OCR response:', parseErr);
+              return [];
+            }
+          };
+
+          // Attempt 1: primary prompt
+          setOcrProgress(45);
+          let items = await getExtractedItems(translations[language].scanPrompt(categoryNames));
+
+          // Attempt 2: fallback prompt if no items found
+          if (!items || items.length === 0) {
+            setOcrProgress(70);
+            console.warn('OCR Attempt 1 yielded no results. Retrying with fallback prompt...');
+            items = await getExtractedItems(translations[language].scanPromptFallback(categoryNames));
+          }
+
+          if (items.length > 0) {
+            const mappedScannedTxs: Transaction[] = items.map((item: any) => ({
+              id: crypto.randomUUID(),
+              amount: Math.abs(parseFloat(item.amount)) || 0,
+              description: item.description || 'Scanned Item',
+              category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
+              date: item.date || new Date().toISOString()
+            }));
+
+            setPendingOcrTransactions(mappedScannedTxs);
+            setOcrProgress(100);
+            setIsVerifyModalOpen(true);
+            setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + 1 }));
+          } else {
+            throw new Error("No transactions could be identified even after retry.");
+          }
+        } catch (err) {
+          console.error('OCR Processing Error:', err);
+          setLimitWarning(
+            language === 'en'
+              ? 'Could not read the receipt clearly. Try a clearer photo or enter manually.'
+              : 'No se pudo leer el recibo con claridad. Intenta con una foto más clara.'
+          );
+          setTimeout(() => {
+            setIsAddTransactionModalOpen(true);
+          }, 2000);
+        }
+      };
+      reader.readAsDataURL(file);
+    } catch (error) {
+      console.error('Error scanning receipt:', error);
+      setOcrProgress(0);
+      // Play preloaded error sound
+      (errorAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
+      setLimitWarning(language === 'en' ? 'Scanning failed. Please ensure the photo is clear.' : 'Error al escanear. Asegúrate de que la foto sea clara.');
+    } finally {
+      setIsScanning(false);
+      setOcrProgress(0);
+      e.target.value = '';
+    }
+  };
+
+  const handleConfirmOcr = async () => {
+    if (!user || pendingOcrTransactions.length === 0) return;
+    
+    setIsLoading(true);
+    try {
+      for (const tx of pendingOcrTransactions) {
+        await db.insertTransaction({
+          ...tx,
+          user_id: user.id
+        });
+      }
+      
+      setTransactions(prev => {
+        const updated = [...pendingOcrTransactions, ...prev];
+        localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
+        return updated;
+      });
+      
+      // Award XP for verifying/saving scanned data
+      if (userProfile) {
+        await updateProfile({ xp: (userProfile.xp || 0) + (pendingOcrTransactions.length * 10) });
+      }
+
+      window.navigator.vibrate?.(10);
+      (successAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
+      setIsVerifyModalOpen(false);
+      setPendingOcrTransactions([]);
+    } catch (error) {
+      console.error('Error saving OCR transactions:', error);
+      setLimitWarning('Failed to save transactions.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const [uploadedDocuments, setUploadedDocuments] = useState<string[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+
+  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+
+    const validTypes = ['image/jpeg', 'image/png', 'image/jpg', 'application/pdf'];
+    const maxSize = 10 * 1024 * 1024; // 10MB
+
+    if (!validTypes.includes(file.type)) {
+      setLimitWarning('Please upload a PDF, JPG, or PNG file.');
+      return;
+    }
+
+    if (file.size > maxSize) {
+      setLimitWarning('File size must be less than 10MB.');
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        const base64Data = (reader.result as string);
+        
+        // Store document reference in Supabase
+        const docRef = {
+          id: crypto.randomUUID(),
+          user_id: user.id,
+          file_name: file.name,
+          file_type: file.type,
+          file_data: base64Data,
+          uploaded_at: new Date().toISOString()
+        };
+
+        await db.insertDocument(docRef);
+        
+        setUploadedDocuments(prev => [...prev, docRef.id]);
+        setLimitWarning(null);
+      };
+      reader.readAsDataURL(file);
+    } catch (error) {
+      console.error('Error uploading document:', error);
+      // Double-pulse vibration for error feedback on mobile
+      window.navigator.vibrate?.([100, 50, 100]);
+      setLimitWarning('Failed to upload document. Please try again.');
+    } finally {
+      setIsUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleUpdateTransaction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTransaction || !user) return;
+
+    setIsLoading(true);
+    try {
+      // Optimistic update
+      setTransactions(prev => {
+        const updated = prev.map(t => t.id === editingTransaction.id ? editingTransaction : t);
+        localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
+        return updated;
+      });
+      await db.updateTransaction(editingTransaction.id, {
+        amount: editingTransaction.amount,
+        description: editingTransaction.description,
+        category: editingTransaction.category
+      });
+      setEditingTransaction(null);
+    } catch (error) {
+      console.error('Error updating transaction:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDeleteTransaction = async (id: string) => {
+    if (!user) {
+      setLimitWarning('You must be signed in to perform this action.');
+      return;
+    }
+
+    setConfirmDialog({
+      message: language === 'en' ? 'Are you sure you want to delete this transaction?' : '¿Estás seguro de que deseas eliminar esta transacción?',
+      onConfirm: async () => {
+        // Save the item for potential rollback
+        const deletedTx = transactions.find(t => t.id === id);
+        
+        // Mark this ID as being deleted
+        deletingIdsRef.current.add(id);
+        
+        // Optimistic update
+        setTransactions(prev => {
+          const updated = prev.filter(t => t.id !== id);
+          localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
+          return updated;
+        });
+        
+        setConfirmDialog(null);
+
+        try {
+          await db.deleteTransaction(id);
+          setTimeout(() => deletingIdsRef.current.delete(id), 2000);
+        } catch (error: any) {
+          setLimitWarning(`Delete error: ${error?.message || 'Unknown error'}`);
+          deletingIdsRef.current.delete(id);
+          if (deletedTx) {
+            setTransactions(prev => {
+              const updated = [deletedTx, ...prev].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+              localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
+              return updated;
+            });
+          }
+        }
+      }
+    });
+  };
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCategoryName || !user) return;
+
+    // Feature gating: check category limit
+    const catCheck = canUseFeature(userProfile?.subscription || 'free', 'categories', categories.length);
+    if (!catCheck.allowed) {
+      setLimitWarning(t.limitReached('categories', catCheck.limit!));
+      setIsPricingModalOpen(true);
+      return;
+    }
+
+    try {
+      const newCat = {
+        id: crypto.randomUUID(),
+        name: newCategoryName,
+        color: newCategoryColor,
+        budget: parseFloat(newCategoryBudget) || 0,
+      };
+
+      // Optimistic update
+      setCategories(prev => {
+        const updated = [...prev, newCat];
+        localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated));
+        return updated;
+      });
+
+      await db.insertCategory({
+        id: newCat.id,
+        name: newCat.name,
+        color: newCat.color,
+        budget: newCat.budget,
+        user_id: user.id
+      });
+      setNewCategoryName('');
+      setNewCategoryBudget('');
+    } catch (error) {
+      console.error('Error adding category:', error);
+    }
+  };
+
+  const handleUpdateCategoryBudget = async (id: string, budget: number) => {
+    try {
+      await db.updateCategoryBudget(id, budget);
+    } catch (error) {
+      console.error('Error updating category budget:', error);
+    }
+  };
+
+  const handleDeleteCategory = async (id: string) => {
+    setConfirmDialog({
+      message: t.confirmDeleteCategory,
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        try {
+          await db.deleteCategory(id);
+        } catch (error) {
+          console.error('Error deleting category:', error);
+        }
+      }
+    });
+  };
+
+  const handleChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatInput.trim() || isChatLoading) return;
+
+    const userMessage: Message = { role: 'user', text: chatInput };
+    setChatMessages(prev => [...prev, userMessage]);
+    setChatInput('');
+    setIsChatLoading(true);
+
+    try {
+      // Truncate data to prevent context limit errors
+      const recentTx = transactions.slice(0, 10).map(tx => ({
+        d: tx.description?.substring(0, 50),
+        a: tx.amount,
+        c: tx.category?.substring(0, 20),
+        dt: tx.date?.substring(0, 10)
+      }));
+      const catNames = categories.slice(0, 15).map(c => c.name);
+      const systemPrompt = t.chatSystemInstruction + `\n\nRecent transactions (last 10): ${JSON.stringify(recentTx)}\nCategories: ${catNames.join(', ')}`;
+      
+      let responseText = '';
+      
+      try {
+        responseText = await aiGenerate(chatInput, systemPrompt);
+      } catch (geminiError) {
+        console.warn('Gemini failed, trying OpenRouter fallback...');
+        responseText = await aiOpenRouter(chatInput, systemPrompt);
+      }
+      
+      const modelMessage: Message = { role: 'model', text: responseText || "I'm sorry, I couldn't process that." };
+      setChatMessages(prev => [...prev, modelMessage]);
+    } catch (error) {
+      console.error('Chat error:', error);
+      setChatMessages(prev => [...prev, { role: 'model', text: "Sorry, I'm having trouble connecting right now." }]);
+    } finally {
+      setIsChatLoading(false);
+    }
+  };
+
+  const handleOpenFeature = useCallback((feature: string) => {
+    setActiveFeature(feature);
+    switch (feature) {
+      case 'vendorNegotiator':
+        setIsVendorNegotiatorOpen(true);
+        break;
+      case 'departmentalBuckets':
+        setIsDepartmentalBucketsOpen(true);
+        break;
+      case 'receiptScanner':
+        setIsReceiptScannerOpen(true);
+        break;
+      case 'fridayMeeting':
+        setIsFridayMeetingOpen(true);
+        break;
+      case 'taxCalculator':
+        setIsTaxCalculatorOpen(true);
+        break;
+      case 'generator1099':
+        setIs1099GeneratorOpen(true);
+        break;
+      case 'auditPrep':
+        setIsAuditPrepOpen(true);
+        break;
+      case 'invoices':
+        setActiveTab('invoices');
+        break;
+      case 'employees':
+        setActiveTab('employees');
+        break;
+      case 'payroll':
+        setActiveTab('payroll');
+        break;
+      default:
+        break;
+    }
+  }, []);
+
+  // Memoize filtered & sorted transactions to avoid recomputing on every render
+  const filteredTransactions = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return transactions
+      .filter(tx => {
+        const date = new Date(tx.date);
+        const start = startDate ? new Date(startDate) : null;
+        const end = endDate ? new Date(endDate) : null;
+        const matchesDate = (!start || date >= start) && (!end || date <= end);
+        const matchesSearch = tx.description.toLowerCase().includes(query) || 
+                             tx.category.toLowerCase().includes(query) ||
+                             tx.amount.toString().includes(query);
+        const matchesCategory = selectedCategory === 'All' || tx.category === selectedCategory;
+        return matchesDate && matchesSearch && matchesCategory;
+      })
+      .sort((a, b) => {
+        const aValue = a[sortConfig.key];
+        const bValue = b[sortConfig.key];
+        if (typeof aValue === 'string' && typeof bValue === 'string') {
+          return sortConfig.direction === 'asc' 
+            ? aValue.localeCompare(bValue) 
+            : bValue.localeCompare(aValue);
+        }
+        if (typeof aValue === 'number' && typeof bValue === 'number') {
+          return sortConfig.direction === 'asc' 
+            ? aValue - bValue 
+            : bValue - aValue;
+        }
+        return 0;
+      });
+  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig]);
+
+  const totalPages = useMemo(() => Math.ceil(filteredTransactions.length / itemsPerPage), [filteredTransactions.length, itemsPerPage]);
+  const paginatedTransactions = useMemo(() => filteredTransactions.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  ), [filteredTransactions, currentPage, itemsPerPage]);
+
+  const formatCurrency = useCallback((amount: number | string) => formatCurrencyValue(amount, currency), [currency]);
+
+  // Memoize all financial metrics in a single pass
+  const financialMetrics = useMemo(() => {
+    let balance = 0, income = 0, expenses = 0;
+    const byCategory: Record<string, number> = {};
+    const now = new Date();
+    const currentMonthStr = now.toISOString().substring(0, 7);
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const monthSpending: Record<string, number> = {};
+    for (const tx of filteredTransactions) {
+      const amt = typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0;
+      const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
+      if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
+      // Monthly spending by category
+      const txMonth = tx.date.substring(0, 7);
+      if (txMonth === currentMonthStr && !isInc) {
+        monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+      }
+    }
+    return { totalBalance: balance, totalIncome: income, totalExpenses: expenses, currentMonthSpendingByCategory: monthSpending };
+  }, [filteredTransactions]);
+
+  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory } = financialMetrics;
+
+  const currentMonth = new Date().toISOString().substring(0, 7);
+
+  // Memoize monthly burn rate (30-day expenses) - used by 5+ widgets
+  const monthlyBurnRate = useMemo(() => {
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    return transactions.filter(t => {
+      const txDate = new Date(t.date);
+      return txDate >= thirtyDaysAgo && t.category !== 'Income' && t.category !== 'Ingresos';
+    }).reduce((sum, t) => sum + Math.abs(t.amount), 0);
+  }, [transactions]);
+
+  // Memoize theme and translations
+  const theme = useMemo(() => THEMES[userProfile?.profession || 'eco'] || THEMES.eco, [userProfile?.profession]);
+  const t = useMemo(() => translations[language], [language]);
+
+  if (isCallback) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8F9FA]">
+        <Loader2 className="animate-spin text-emerald-600 mb-4" size={40} />
+        <p className="text-gray-600 font-medium">Completing authentication...</p>
+      </div>
+    );
+  }
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA]">
+        <Loader2 className="animate-spin text-emerald-600" size={40} />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-md">
+          <div className="text-center mb-6">
+            <div className="w-16 h-16 bg-emerald-100 rounded-2xl flex items-center justify-center text-emerald-600 mx-auto mb-4">
+              <Wallet size={32} />
+            </div>
+            <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
+            <p className="text-sm text-gray-500 mt-1 font-medium">Your Money, AI-Powered.</p>
+          </div>
+          <AuthModal />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F8F9FA] dark:bg-slate-950 text-[#1A1A1A] dark:text-slate-100 font-sans selection:bg-emerald-100 transition-colors duration-300">
+      {/* Limit Warning Toast */}
+      <AnimatePresence>
+        {limitWarning && (
+          <motion.div
+            initial={{ opacity: 0, y: 50 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 50 }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-amber-500 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md"
+          >
+            <ShieldAlert size={20} />
+            <span className="font-bold text-sm">{limitWarning}</span>
+            <button onClick={() => setLimitWarning(null)} className="ml-2 hover:bg-white/20 rounded-full p-1">
+              <X size={16} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Subscription Success Toast */}
+      <AnimatePresence>
+        {subscriptionSuccess && (
+          <motion.div
+            initial={{ opacity: 0, y: 50 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 50 }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3"
+          >
+            <CheckCircle2 size={20} />
+            <span className="font-bold">
+              {language === 'en' 
+                ? `Successfully subscribed to ${subscriptionSuccess.charAt(0).toUpperCase() + subscriptionSuccess.slice(1)}!` 
+                : `¡Suscrito con éxito a ${subscriptionSuccess.charAt(0).toUpperCase() + subscriptionSuccess.slice(1)}!`}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile / Burger Menu Drawer */}
+      <LuxuryMenu
+        isOpen={isMobileMenuOpen}
+        onClose={() => setIsMobileMenuOpen(false)}
+        user={user}
+        userProfile={userProfile}
+        onOpenPricing={() => setIsPricingModalOpen(true)}
+        onOpenHelp={() => setIsHelpOpen(true)}
+        onOpenSettings={() => setIsCategoryModalOpen(true)}
+        onNavigate={(tab) => setActiveTab(tab)}
+        onOpenFeature={(feature) => {
+          setIsMobileMenuOpen(false);
+          handleOpenFeature(feature);
+        }}
+        activeTab={activeTab}
+      />
+
+      {/* Header */}
+      <Header 
+        onMenuClick={() => setIsMobileMenuOpen(true)}
+        userProfile={userProfile}
+        theme={theme}
+        t={t}
+        setThemeMode={setThemeMode}
+        themeMode={themeMode}
+        language={language}
+        setLanguage={setLanguage}
+        onPricingClick={() => setIsPricingModalOpen(true)}
+        promoAvailable={promoAvailable}
+        onCategoryClick={() => setIsCategoryModalOpen(true)}
+        onHelpClick={() => setIsHelpOpen(true)}
+        onSignOut={handleSignOut}
+        user={user}
+      />
+
+      <main className="app-container w-full max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8 space-y-4 sm:space-y-6 pb-safe">
+        {activeTab === 'dashboard' && (
+          <>
+            {/* 🧭 DAILY MONEY COMMAND CENTER */}
+            <AnimatePresence mode="wait">
+              {isFetching ? (
+                <motion.div
+                  key="skeleton-hero"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  className="relative overflow-hidden rounded-[2.5rem] border border-gray-100 dark:border-slate-800/50 bg-white/40 dark:bg-slate-900/40 p-8 h-48 animate-pulse"
+                >
+                  <div className="space-y-4">
+                    <div className="h-3 w-32 bg-gray-200 dark:bg-slate-800 rounded-full" />
+                    <div className="h-12 w-64 bg-gray-200 dark:bg-slate-800 rounded-xl" />
+                    <div className="h-10 w-full max-w-lg bg-gray-200 dark:bg-slate-800 rounded-2xl" />
+                  </div>
+                </motion.div>
+              ) : (
+            <motion.div 
+              key="content-hero"
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+              className="relative overflow-hidden rounded-[2.5rem] border border-white/20 bg-white/40 p-8 shadow-2xl backdrop-blur-[40px] dark:border-slate-800/50 dark:bg-slate-900/40"
+            >
+              <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-black uppercase tracking-[0.2em] text-[10px]">
+                    <Flame size={18} className="fill-current" />
+                    {t.financialStatus}
+                  </div>
+                  <h2 className="text-4xl sm:text-5xl font-black tracking-tighter text-slate-900 dark:text-white">
+                    {totalBalance >= 0 ? '+' : '-'}{formatCurrency(Math.abs(totalIncome - totalExpenses))} 
+                    <span className="text-slate-400 text-xl font-light ml-3">
+                      {totalIncome > totalExpenses ? t.ahead : t.behind}
+                    </span>
+                  </h2>
+                  <motion.div 
+                    initial={{ opacity: 0 }} 
+                    animate={{ opacity: 1 }} 
+                    className="flex items-center gap-3 rounded-2xl bg-emerald-500/10 p-4 border border-emerald-500/20 backdrop-blur-sm max-w-lg"
+                  >
+                    <Sparkles size={20} className="text-emerald-500 shrink-0" />
+                    <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300 leading-relaxed">
+                      <span className="font-black uppercase mr-2">Oracle Intelligence:</span>
+                      You've spent 22% more on <span className="text-rose-500 font-bold underline decoration-rose-500/30">Food</span>. Cutting one takeout per week saves you <span className="font-bold text-emerald-600">{formatCurrency(120)}/mo</span>.
+                    </p>
+                  </motion.div>
+                </div>
+                <button className={cn("px-10 py-5 text-white font-black rounded-2xl shadow-2xl transition-all hover:scale-105 active:scale-95 uppercase tracking-widest text-[11px] ring-offset-2 ring-emerald-500/50 hover:ring-4", theme.primary, theme.shadow)}>
+                  {t.fixMyBudget}
+                </button>
+              </div>
+              {/* Hypnotic Gradient Blobs */}
+              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/10 blur-[80px] animate-pulse" />
+              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-violet-500/10 blur-[80px] animate-pulse" />
+            </motion.div>
+            )}
+            </AnimatePresence>
+
+            {/* 📊 KEY METRICS (Compact) */}
+            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
+              <AnimatePresence mode="popLayout">
+                {isFetching ? (
+                  [...Array(3)].map((_, i) => (
+                    <motion.div 
+                      key={`skeleton-metric-${i}`}
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-[2rem] border border-white/20 dark:border-slate-800/50 animate-pulse" 
+                    />
+                  ))
+              ) : (
+                <React.Fragment key="metrics-content">
+                <motion.div 
+                  key="metric-balance"
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+                  className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
+                >
+                <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
+              <div>
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{t.totalBalance}</p>
+                <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter", totalBalance >= 0 ? theme.text : "text-rose-600")}>
+                  {formatCurrency(totalBalance)}
+                </h2>
+              </div>
+              <Wallet size={32} className="text-slate-200 dark:text-slate-700 opacity-50 transition-transform group-hover:scale-110" />
+          </motion.div>
+
+          <motion.div 
+            key="metric-income"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1 }}
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
+            className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyIncome}</p>
+              <ArrowUpRight size={16} className="text-emerald-500" />
+            </div>
+            <h2 className={cn("text-3xl font-black tracking-tighter", theme.text)}>
+              {formatCurrency(totalIncome)}
+            </h2>
+          </motion.div>
+
+            <motion.div 
+              key="metric-expenses"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.2 }}
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.1 }}
+              className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg"
+            >
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyExpenses}</p>
+                <ArrowDownLeft size={16} className="text-rose-500" />
+              </div>
+              <h2 className="text-3xl font-black tracking-tighter text-rose-600">
+                {formatCurrency(totalExpenses)}
+              </h2>
+            </motion.div>
+                  </React.Fragment>
+                )}
+              </AnimatePresence>
+        </div>
+
+        {/* Budget Progress Section */}
+        <div id="tutorial-budget" className="space-y-4 sm:space-y-6">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <TrendingUp size={20} className={theme.text} />
+              <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
+            </div>
+            
+            <div className="flex flex-col items-start sm:items-end gap-1.5">
+              <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-100 dark:border-slate-800 shadow-sm">
+                {Object.keys(THEMES).map((prof) => {
+                  const Icon = THEMES[prof].icon;
+                  return (
+                    <motion.button
+                      key={prof}
+                      whileTap={{ scale: 0.9 }}
+                      whileHover={{ scale: 1.05 }}
+                      onClick={() => updateProfile({ profession: prof })}
+                      className={cn(
+                        "w-10 h-10 rounded-lg transition-all flex items-center justify-center",
+                        userProfile?.profession === prof 
+                          ? `${THEMES[prof].primary} text-white shadow-lg ${THEMES[prof].shadow}` 
+                          : `bg-white dark:bg-slate-800 ${THEMES[prof].text} hover:bg-gray-50 dark:hover:bg-slate-700 border border-gray-100 dark:border-slate-700`
+                      )}
+                      title={t[prof as keyof typeof t] as string}
+                    >
+                      <Icon size={18} />
+                    </motion.button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex items-center gap-2">
+                {t.selectProfession}: 
+                <span className={cn("transition-colors duration-500", theme.text)}>
+                  {t[userProfile?.profession as keyof typeof t] as string}
+                </span>
+                {themeUpdateSuccess && (
+                  <motion.span 
+                    initial={{ opacity: 0, x: -5 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    className="text-emerald-500 lowercase font-medium"
+                  >
+                    ✓ updated
+                  </motion.span>
+                )}
+              </p>
+              {userProfile?.profession && (
+                <p className="text-[9px] text-gray-400 italic mr-1 max-w-[180px] text-right leading-tight">
+                  {(t.themeDescriptions as any)[userProfile.profession]}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+            <AnimatePresence mode="popLayout">
+              {isFetching ? (
+                [...Array(4)].map((_, i) => (
+                  <motion.div 
+                    key={`skeleton-budget-${i}`}
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                    className="h-28 bg-white dark:bg-slate-900 rounded-[2rem] border border-gray-100 dark:border-slate-800 animate-pulse" 
+                  />
+                ))
+              ) : (
+              categories
+              .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos' && cat.budget > 0)
+              .map(cat => {
+                const spent = currentMonthSpendingByCategory[cat.name] || 0;
+                const progress = Math.min((spent / cat.budget) * 100, 100);
+                const isOver = spent > cat.budget;
+                
+                return (
+                  <motion.div 
+                    key={cat.id}
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                    transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+                    className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm space-y-3 transition-all"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
+                        <span className="font-bold text-gray-900 dark:text-slate-100">{(t.categories_list as any)[cat.name] || cat.name}</span>
+                      </div>
+                      <span className={cn(
+                        "text-xs font-bold px-2 py-1 rounded-lg",
+                        isOver ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"
+                      )}>
+                        {progress.toFixed(0)}%
+                      </span>
+                    </div>
+                    
+                    <div className="space-y-2">
+                      <div className="h-2 w-full bg-gray-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                        <motion.div 
+                          initial={{ width: 0 }}
+                          animate={{ width: `${progress}%` }}
+                          className={cn(
+                            "h-full transition-all duration-1000",
+                            isOver ? "bg-rose-500" : theme.primary
+                          )}
+                        />
+                      </div>
+                      <div className="flex justify-between text-[10px] sm:text-xs">
+                        <span className="text-gray-500 dark:text-slate-400">{t.spent}: {formatCurrency(spent)}</span>
+                        <span className="text-gray-900 dark:text-slate-200 font-bold">{t.monthlyBudget}: {formatCurrency(cat.budget)}</span>
+                      </div>
+                      {isOver && (
+                        <p className="text-[10px] font-bold text-rose-500 uppercase tracking-wider">
+                          {t.overspent} by {formatCurrency(spent - cat.budget)}
+                        </p>
+                      )}
+                    </div>
+                  </motion.div>
+                );
+              })
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8">
+          {/* Left Column: Form & Insights */}
+          <div className="lg:col-span-4 space-y-6">
+            <AnimatePresence mode="wait">
+              {isFetching ? (
+                <motion.div 
+                  key="skeleton-insights"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  className="h-56 bg-emerald-50/50 dark:bg-emerald-950/10 rounded-[2rem] border border-emerald-100 dark:border-emerald-900/50 animate-pulse" 
+                />
+              ) : (
+                <motion.div 
+                  key="content-insights"
+                  id="tutorial-ai-insights"
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+                  className="bg-emerald-50 dark:bg-emerald-950/20 p-4 sm:p-6 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 relative overflow-hidden transition-all"
+                >
+              <div className="relative z-10">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    <Sparkles size={18} className="text-emerald-600 dark:text-emerald-400" />
+                    <h3 className="font-bold text-emerald-900 dark:text-emerald-100">{t.aiInsights}</h3>
+                  </div>
+                </div>
+                
+                <div className="flex flex-col sm:flex-row gap-2 mb-4">
+                  <div className="flex-1">
+                    <label className="block text-[10px] font-semibold text-emerald-700 uppercase tracking-wider mb-1">
+                      {t.startDate}
+                    </label>
+                    <input 
+                      type="date" 
+                      value={insightStartDate}
+                      onChange={(e) => setInsightStartDate(e.target.value)}
+                      className="w-full px-2 py-1.5 text-xs rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-white dark:bg-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                    />
+                  </div>
+                  <div className="flex-1">
+                    <label className="block text-[10px] font-semibold text-emerald-700 uppercase tracking-wider mb-1">
+                      {t.endDate}
+                    </label>
+                    <input 
+                      type="date" 
+                      value={insightEndDate}
+                      onChange={(e) => setInsightEndDate(e.target.value)}
+                      className="w-full px-2 py-1.5 text-xs rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-white dark:bg-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                    />
+                  </div>
+                </div>
+
+                <button 
+                  onClick={() => generateAIInsights(transactions, insightStartDate, insightEndDate)}
+                  disabled={isGeneratingInsight || !insightStartDate || !insightEndDate}
+                  className="w-full mb-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isGeneratingInsight ? (
+                    <><Loader2 size={16} className="animate-spin" /> {t.loading}</>
+                  ) : (
+                    <>Submit</>
+                  )}
+                </button>
+
+                {isGeneratingInsight ? (
+                  <div className="flex items-center gap-2 text-emerald-700/60 text-sm py-2">
+                    <Loader2 size={14} className="animate-spin" />
+                    {t.loading}
+                  </div>
+                ) : (
+                  <p className="text-emerald-800 leading-relaxed text-sm">
+                    {insight}
+                  </p>
+                )}
+              </div>
+              <div className="absolute -right-4 -bottom-4 opacity-10 pointer-events-none">
+                <TrendingUp size={120} className="text-emerald-600" />
+              </div>
+            </motion.div>
+            )}
+            </AnimatePresence>
+
+            {/* Add Transaction Form */}
+            <AnimatePresence mode="wait">
+              {isFetching ? (
+                <motion.div 
+                  key="skeleton-form"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  className="h-96 bg-white dark:bg-slate-900 rounded-[2rem] border border-gray-100 dark:border-slate-800 animate-pulse" 
+                />
+              ) : (
+            <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
+              <h3 className="font-bold mb-4 flex items-center gap-2">
+                <Plus size={18} className="text-emerald-600" />
+                {t.addTransaction}
+              </h3>
+              <form onSubmit={handleAddTransaction} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                    {t.description}
+                  </label>
+                  <input 
+                    type="text" 
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder={t.placeholderDescription}
+                    className="w-full px-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                    {t.amount}
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">{currencySymbol}</span>
+                    <input 
+                      type="number" 
+                      value={amount}
+                      onChange={(e) => setAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      required
+                    />
+                  </div>
+                </div>
+                <button 
+                  type="submit"
+                  disabled={isLoading || isScanning}
+                  className={cn(
+                    "w-full h-12 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50 disabled:active:scale-100 flex items-center justify-center gap-2",
+                    theme.primary, theme.shadow, theme.hover
+                  )}
+                >
+                  <AnimatePresence mode="wait">
+                    {isLoading ? (
+                      <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                        <Loader2 size={18} className="animate-spin" />
+                        <span>{t.loading}</span>
+                      </motion.div>
+                    ) : (
+                      <motion.div key="idle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                        <Sparkles size={18} />
+                        <span>{t.addAndCategorize}</span>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </button>
+                
+                <div className="relative">
+                  <input 
+                    type="file" 
+                    accept="image/*" 
+                    onChange={handleScanReceipt}
+                    className="hidden" 
+                    id="receipt-upload"
+                    disabled={isScanning || isLoading}
+                  />
+                  <label 
+                    htmlFor="receipt-upload"
+                    className={cn(
+                      "w-full h-12 border-2 border-dashed font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
+                      theme.border, theme.text, theme.bg, "hover:opacity-80",
+                      (isScanning || isLoading) && "opacity-50 cursor-not-allowed"
+                    )}
+                  >
+                    <AnimatePresence mode="wait">
+                      {isScanning ? (
+                        <motion.div key="scanning" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                          <Loader2 size={18} className="animate-spin" />
+                          <span>{t.scanning}</span>
+                        </motion.div>
+                      ) : (
+                        <motion.div key="idle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                          <Camera size={18} />
+                          <span>{t.scanReceipt}</span>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </label>
+                </div>
+                
+                <div className="relative">
+                  <input 
+                    type="file" 
+                    accept="image/*,.pdf"
+                    onChange={handleDocumentUpload}
+                    className="hidden" 
+                    id="document-upload"
+                    disabled={isUploading || isLoading}
+                  />
+                  <label 
+                    htmlFor="document-upload"
+                    className={cn(
+                      "w-full py-3 border-2 border-dashed rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
+                      "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100",
+                      (isUploading || isLoading) && "opacity-50 cursor-not-allowed"
+                    )}
+                  >
+                    {isUploading ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <Upload size={18} />
+                    )}
+                    {isUploading ? t.scanning : t.uploadDocument}
+                  </label>
+                  <p className="text-xs text-gray-400 mt-1 text-center">{t.supportedFormats}</p>
+                </div>
+              </form>
+            </div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Right Column: Transactions List */}
+          <div className="lg:col-span-8 space-y-6">
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-lg">{t.recentTransactions}</h3>
+                <div className="flex items-center gap-2 text-sm text-gray-500">
+                  <PieChart size={16} />
+                  <span>{filteredTransactions.length} {t.total}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex-1 min-w-[200px] relative">
+                  <Filter size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder={t.search}
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="w-full pl-10 pr-4 py-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:text-slate-100 outline-none transition-all"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowFilters(!showFilters)}
+                    className={cn(
+                      "flex items-center gap-2 px-3 py-2 rounded-xl transition-all text-sm font-medium border",
+                      showFilters || startDate || endDate 
+                        ? cn(theme.bg, theme.text, theme.border) 
+                        : "bg-white dark:bg-slate-800 border-gray-100 dark:border-slate-700 text-gray-500 dark:text-slate-400 hover:bg-gray-50 dark:hover:bg-slate-700"
+                    )}
+                  >
+                    <CalendarRange size={14} />
+                    <span>{t.dateRange}</span>
+                    {(startDate || endDate || selectedCategory !== 'All') && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                    )}
+                  </button>
+
+                  <div className="relative group">
+                    <select
+                      value={`${sortConfig.key}-${sortConfig.direction}`}
+                      onChange={(e) => {
+                        const [key, direction] = e.target.value.split('-');
+                        setSortConfig({ key: key as keyof Transaction, direction: direction as 'asc' | 'desc' });
+                      }}
+                      className="appearance-none bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 text-gray-500 dark:text-slate-400 px-3 py-2 pr-8 rounded-xl text-sm font-medium hover:bg-gray-50 dark:hover:bg-slate-700 outline-none cursor-pointer transition-all"
+                    >
+                      <option value="date-desc">{t.date} (Newest)</option>
+                      <option value="date-asc">{t.date} (Oldest)</option>
+                      <option value="amount-desc">{t.amount} (Highest)</option>
+                      <option value="amount-asc">{t.amount} (Lowest)</option>
+                      <option value="description-asc">{t.description} (A-Z)</option>
+                      <option value="category-asc">{t.category} (A-Z)</option>
+                    </select>
+                    <ChevronRight size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 rotate-90 pointer-events-none" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <AnimatePresence>
+              {showFilters && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  className="overflow-hidden"
+                >
+                  <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm flex flex-wrap items-end gap-4 mb-2 transition-all">
+                    <div className="flex-1 min-w-[140px]">
+                      <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
+                        {t.startDate}
+                      </label>
+                      <div className="relative">
+                        <Calendar size={14} className={cn("absolute left-3 top-1/2 -translate-y-1/2", theme.text)} />
+                        <input
+                          type="date"
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          className="w-full pl-9 pr-3 py-2.5 bg-gray-50 dark:bg-slate-800 border-none rounded-xl text-sm dark:text-slate-100 focus:ring-2 focus:ring-gray-200 transition-all"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-[140px]">
+                      <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
+                        {t.endDate}
+                      </label>
+                      <div className="relative">
+                        <Calendar size={14} className={cn("absolute left-3 top-1/2 -translate-y-1/2", theme.text)} />
+                        <input
+                          type="date"
+                          value={endDate}
+                          onChange={(e) => setEndDate(e.target.value)}
+                          className="w-full pl-9 pr-3 py-2.5 bg-gray-50 dark:bg-slate-800 border-none rounded-xl text-sm dark:text-slate-100 focus:ring-2 focus:ring-gray-200 transition-all"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-[140px]">
+                      <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
+                        {t.category}
+                      </label>
+                      <div className="relative">
+                        <PieChart size={14} className={cn("absolute left-3 top-1/2 -translate-y-1/2", theme.text)} />
+                        <select
+                          value={selectedCategory}
+                          onChange={(e) => {
+                            setSelectedCategory(e.target.value);
+                            setCurrentPage(1);
+                          }}
+                          className="w-full pl-9 pr-3 py-2.5 bg-gray-50 dark:bg-slate-800 border-none rounded-xl text-sm dark:text-slate-100 focus:ring-2 focus:ring-gray-200 transition-all appearance-none cursor-pointer"
+                        >
+                          <option value="All">{t.all}</option>
+                          {categories.map(cat => (
+                            <option key={cat.id} value={cat.name}>{cat.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    {(startDate || endDate || selectedCategory !== 'All') && (
+                      <button
+                        onClick={() => {
+                          setStartDate('');
+                          setEndDate('');
+                          setSelectedCategory('All');
+                        }}
+                        className="h-[42px] px-4 flex items-center gap-2 text-sm font-bold text-rose-500 hover:bg-rose-50 rounded-xl transition-all"
+                      >
+                        <X size={16} />
+                        {t.clearFilter}
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <div className="space-y-3">
+              <AnimatePresence mode="popLayout">
+                {isScanning && (
+                  <motion.div
+                    key="scanning-placeholder"
+                    initial={{ opacity: 0, y: -20, height: 0 }}
+                    animate={{ opacity: 1, y: 0, height: 80 }}
+                    exit={{ opacity: 0, scale: 0.95, height: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 border-dashed flex items-center px-4 gap-4 h-[80px] animate-pulse transition-all">
+                      <div className="w-12 h-12 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0">
+                        <Loader2 size={24} className="animate-spin text-emerald-600" />
+                      </div>
+                      <div className="flex-1 space-y-2">
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">
+                            {ocrProgress < 50 ? t.ocrAnalyzing : t.ocrRetrying}
+                          </span>
+                          <span className="text-[10px] font-bold text-emerald-600">{ocrProgress}%</span>
+                        </div>
+                        <div className="h-2 w-full bg-emerald-100 rounded-full overflow-hidden">
+                          <motion.div 
+                            className="h-full bg-emerald-500"
+                            initial={{ width: 0 }}
+                            animate={{ width: `${ocrProgress}%` }}
+                            transition={{ type: 'spring', bounce: 0, duration: 0.5 }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+                {isFetching ? (
+                  Array.from({ length: 3 }).map((_, i) => (
+                    <div key={i} className="h-20 bg-gray-100 rounded-2xl animate-pulse" />
+                  ))
+                ) : filteredTransactions.length === 0 ? (
+                  <div className="text-center py-12 bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-gray-200 dark:border-slate-800 transition-all">
+                    <p className="text-gray-400">{t.noTransactions}</p>
+                  </div>
+                ) : (
+                  paginatedTransactions.map((tx) => (
+                    <motion.div
+                      key={tx.id}
+                      // layout removed for performance
+                      initial={{ opacity: 0, x: -20 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      className="relative overflow-hidden rounded-2xl"
+                    >
+                      {/* Swipe Background Layer (Native Feel) */}
+                      <div className="absolute inset-0 bg-rose-600 flex items-center justify-end px-6">
+                        <Trash2 className="text-white" size={20} />
+                      </div>
+
+                      <motion.div
+                        drag="x"
+                        dragDirectionLock
+                        dragConstraints={{ left: -100, right: 0 }}
+                        dragElastic={0.1}
+                        onDragStart={() => {
+                          hasVibratedRef.current = false;
+                        }}
+                        onDrag={(_, info) => {
+                          if (info.offset.x < -70 && !hasVibratedRef.current) {
+                            window.navigator.vibrate?.(10); // Short haptic pulse
+                            hasVibratedRef.current = true;
+                          } else if (info.offset.x >= -70 && hasVibratedRef.current) {
+                            hasVibratedRef.current = false;
+                          }
+                        }}
+                        onDragEnd={(_, info) => {
+                          if (info.offset.x < -70) {
+                            handleDeleteTransaction(tx.id);
+                          }
+                        }}
+                        className="relative group bg-white dark:bg-slate-900 p-3 sm:p-4 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all flex items-center justify-between z-10 cursor-grab active:cursor-grabbing overflow-hidden"
+                      >
+                      <div className="flex items-center gap-3 sm:gap-4 flex-1 min-w-0">
+                        <div className={cn(
+                          "w-10 h-10 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center shrink-0",
+                          (tx.category === 'Income' || tx.category === 'Ingresos') ? "bg-emerald-50 text-emerald-600" : "bg-gray-50 text-gray-600"
+                        )}
+                        style={(tx.category !== 'Income' && tx.category !== 'Ingresos') ? { 
+                          backgroundColor: (categories.find(c => c.name === tx.category)?.color || '#64748B') + '15', 
+                          color: categories.find(c => c.name === tx.category)?.color || '#64748B' 
+                        } : {}}
+                        >
+                          {(tx.category === 'Income' || tx.category === 'Ingresos') ? <ArrowUpRight size={24} /> : <ArrowDownLeft size={24} />}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h4 className="font-bold text-sm sm:text-base text-gray-900 dark:text-slate-100 truncate">{tx.description}</h4>
+                          <div className="flex items-center gap-2 overflow-hidden">
+                            <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 rounded-full truncate max-w-[80px] sm:max-w-[120px]">
+                              {(t.categories_list as any)[tx.category] || tx.category}
+                            </span>
+                            <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
+                              {new Date(tx.date).toLocaleDateString()}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end sm:flex-row sm:items-center gap-1 sm:gap-4 shrink-0 ml-2 sm:ml-4">
+                        <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          <button 
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => setEditingTransaction(tx)}
+                            className="p-2 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-emerald-600 transition-colors"
+                            title="Edit"
+                          >
+                            <Pencil size={16} />
+                          </button>
+                          <button 
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => handleDeleteTransaction(tx.id)}
+                            className="p-2 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-rose-600 transition-colors"
+                            title="Delete"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                        <div className="text-right min-w-[70px] sm:min-w-[80px]">
+                          <p className={cn(
+                            "font-bold text-base sm:text-lg whitespace-nowrap",
+                            tx.category === 'Income' || tx.category === 'Ingresos' ? "text-emerald-600" : "text-gray-900 dark:text-slate-100"
+                          )}>
+                            {tx.category === 'Income' || tx.category === 'Ingresos' ? '+' : '-'}{formatCurrency(tx.amount)}
+                          </p>
+                        </div>
+                      </div>
+                      </motion.div>
+                    </motion.div>
+                  ))
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Pagination Controls */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between pt-4">
+                <p className="text-xs text-gray-500 font-medium">
+                  {t.page} {currentPage} {t.of} {totalPages}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    disabled={currentPage === 1}
+                    onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                    className="p-2 bg-white border border-gray-100 rounded-xl text-gray-500 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                  >
+                    <ChevronRight size={18} className="rotate-180" />
+                  </button>
+                  <button
+                    disabled={currentPage === totalPages}
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+                    className="p-2 bg-white border border-gray-100 rounded-xl text-gray-500 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                  >
+                    <ChevronRight size={18} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Propel Features - shown for all users, more features for paid plans */}
+          <div className="col-span-full space-y-4 pt-4">
+            <div className="flex items-center gap-2">
+              <Sparkles size={16} className="text-violet-600" />
+              <h3 className="text-sm lg:text-base font-bold">Propel Features</h3>
+              {(userProfile?.subscription === 'free') && (
+                <span className="hidden sm:inline-block px-2 py-0.5 bg-amber-100 text-amber-700 text-[10px] rounded-full font-bold uppercase">Upgrade for more</span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 lg:gap-4">
+              <AnimatePresence mode="popLayout">
+                {isFetching ? (
+                  [...Array(4)].map((_, i) => (
+                    <motion.div 
+                      key={`skeleton-propel-${i}`}
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      className="h-48 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-[2.5rem] border border-white/20 dark:border-slate-800/50 animate-pulse" 
+                    />
+                  ))
+                ) : (
+                  <React.Fragment key="propel-content">
+              <div id="tutorial-freedom-number" className="min-w-0">
+                <FreedomNumberCard
+                  freedomNumber={monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0}
+                  monthlyBurnRate={monthlyBurnRate}
+                  currencySymbol={currencySymbol}
+                />
+              </div>
+
+              {(userProfile?.subscription === 'family' || userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
+                <div className="min-w-0">
+                  <RunwayDashboard
+                    currentCash={totalBalance > 0 ? totalBalance : 0}
+                    monthlyBurnRate={monthlyBurnRate}
+                    currencySymbol={currencySymbol}
+                  />
+                </div>
+              )}
+
+              {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
+                <div id="tutorial-tax-report" className="min-w-0">
+                  <TaxReportCenter
+                    transactions={transactions}
+                    totalIncome={totalIncome}
+                    totalExpenses={totalExpenses}
+                    currencySymbol={currencySymbol}
+                  />
+                </div>
+              )}
+                  </React.Fragment>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+          </div>
+        </>
+        )}
+
+        {activeTab === 'employees' && (
+          <EmployeesTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+        )}
+
+        {activeTab === 'invoices' && (
+          <InvoicesTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+        )}
+
+        {activeTab === 'payroll' && (
+          <PayrollTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+        )}
+      </main>
+
+      {/* Floating Action Buttons - Mobile Responsive Positioning */}
+      <div className="fixed bottom-6 right-6 sm:bottom-8 sm:right-8 flex flex-col gap-4 z-40 mb-[env(safe-area-inset-bottom)]">
+        {/* Add Transaction FAB */}
+        <motion.button 
+          id="tutorial-add-transaction"
+          whileHover={{ scale: 1.1 }}
+          whileTap={{ scale: 0.9 }}
+          onClick={() => setIsAddTransactionModalOpen(true)}
+          className={cn(
+            "w-14 h-14 rounded-full shadow-2xl flex items-center justify-center text-white transition-all",
+            theme.primary, theme.shadow
+          )}
+          title={t.addTransaction}
+          aria-label={t.addTransaction}
+        >
+          <Plus size={28} />
+        </motion.button>
+
+        {/* Chatbot Toggle */}
+        <motion.button 
+          whileHover={{ scale: 1.1 }}
+          whileTap={{ scale: 0.9 }}
+          onClick={() => setIsChatOpen(!isChatOpen)}
+          className={cn(
+            "w-14 h-14 rounded-full shadow-2xl flex items-center justify-center text-white transition-all",
+            theme.primary, theme.shadow
+          )}
+          aria-label={isChatOpen ? t.cancel : t.chatWithGemini}
+        >
+          {isChatOpen ? <X size={24} /> : <MessageSquare size={24} />}
+        </motion.button>
+      </div>
+
+      {/* Chatbot Window */}
+      <AnimatePresence>
+        {isChatOpen && (
+          <motion.div 
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed bottom-24 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 h-[60vh] max-h-[500px] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-40 overflow-hidden"
+          >
+            <div className={cn("p-4 text-white flex items-center gap-2", theme.primary)}>
+              <Sparkles size={18} />
+              <h4 className="font-bold">{t.chatWithGemini}</h4>
+            </div>
+            
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {chatMessages.length === 0 && (
+                <div className="text-center py-8 space-y-2">
+                  <div className="w-12 h-12 bg-gray-50 dark:bg-slate-800 rounded-full flex items-center justify-center mx-auto text-gray-300 dark:text-slate-600">
+                    <MessageSquare size={24} />
+                  </div>
+                  <p className="text-sm text-gray-400 dark:text-slate-500">How can I help you today?</p>
+                </div>
+              )}
+              {chatMessages.map((msg, i) => (
+                <div key={i} className={cn(
+                  "flex",
+                  msg.role === 'user' ? "justify-end" : "justify-start"
+                )}>
+                  <div className={cn(
+                    "max-w-[80%] p-3 rounded-2xl text-sm",
+                    msg.role === 'user' 
+                      ? cn("text-white", theme.primary) 
+                      : "bg-gray-100 text-gray-800"
+                  )}>
+                    {msg.text}
+                  </div>
+                </div>
+              ))}
+              {isChatLoading && (
+                <div className="flex justify-start">
+                  <div className="bg-gray-100 p-3 rounded-2xl">
+                    <Loader2 size={16} className="animate-spin text-gray-400" />
+                  </div>
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            <form onSubmit={handleChat} className="p-4 border-t border-gray-100 flex gap-2">
+              <input 
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder={t.chatPlaceholder}
+                className="flex-1 px-4 py-2 bg-gray-50 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500/20 transition-all"
+              />
+              <button 
+                type="submit"
+                disabled={isChatLoading || !chatInput.trim()}
+                className={cn(
+                  "p-2 rounded-xl text-white transition-all disabled:opacity-50",
+                  theme.primary
+                )}
+              >
+                <Send size={18} />
+              </button>
+            </form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Add Transaction Modal */}
+      <AnimatePresence>
+        {isAddTransactionModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/40 backdrop-blur-sm">
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border border-gray-100"
+            >
+              <div className={cn("p-6 text-white flex items-center justify-between", theme.primary)}>
+                <div className="flex items-center gap-2">
+                  <Plus size={20} />
+                  <h3 className="font-bold text-lg">{t.addTransaction}</h3>
+                </div>
+                <button 
+                  onClick={() => setIsAddTransactionModalOpen(false)}
+                  className="p-2 hover:bg-white/20 rounded-xl transition-colors"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <div className="p-6">
+                <form 
+                  onSubmit={async (e) => {
+                    await handleAddTransaction(e);
+                    setIsAddTransactionModalOpen(false);
+                  }} 
+                  className="space-y-4"
+                >
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {t.description}
+                    </label>
+                    <input 
+                      type="text" 
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder={t.placeholderDescription}
+                      className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {t.amount}
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">{currencySymbol}</span>
+                      <input 
+                        type="number" 
+                        value={amount}
+                        onChange={(e) => setAmount(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                        Date
+                      </label>
+                      <input 
+                        type="date" 
+                        value={transactionDate}
+                        onChange={(e) => setTransactionDate(e.target.value)}
+                        className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                        Category
+                      </label>
+                      <select
+                        value={transactionCategory}
+                        onChange={(e) => setTransactionCategory(e.target.value)}
+                        className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      >
+                        <option value="">Auto (AI)</option>
+                        {categories.map(cat => (
+                          <option key={cat.id} value={cat.name}>{cat.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <button 
+                    type="submit"
+                    disabled={isLoading || isScanning}
+                    className={cn(
+                      "w-full h-14 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50 disabled:active:scale-100 flex items-center justify-center gap-2",
+                      theme.primary, theme.shadow, theme.hover
+                    )}
+                  >
+                    <AnimatePresence mode="wait">
+                      {isLoading ? (
+                        <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                          <Loader2 size={18} className="animate-spin" />
+                          <span>{t.loading}</span>
+                        </motion.div>
+                      ) : (
+                        <motion.div key="idle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                          <Sparkles size={18} />
+                          <span>{t.addAndCategorize}</span>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsRecurring(!isRecurring)}
+                    className={cn(
+                      "w-full h-12 font-bold rounded-xl flex items-center justify-center gap-2 transition-all border-2",
+                      isRecurring 
+                        ? "bg-emerald-50 border-emerald-500 text-emerald-700" 
+                        : "bg-gray-50 border-gray-200 text-gray-500 hover:border-gray-300"
+                    )}
+                  >
+                    <RefreshCw size={18} className={isRecurring ? "animate-spin-slow text-emerald-600" : "text-gray-400"} />
+                    {isRecurring ? 'Recurring Transaction' : 'Mark as Recurring'}
+                  </button>
+                  
+                  <div className="relative">
+                    <input 
+                      type="file" 
+                      accept="image/*" 
+                      onChange={async (e) => {
+                        await handleScanReceipt(e);
+                        setIsAddTransactionModalOpen(false);
+                      }}
+                      className="hidden" 
+                      id="modal-receipt-upload"
+                      disabled={isScanning || isLoading}
+                    />
+                    <label 
+                      htmlFor="modal-receipt-upload"
+                      className={cn(
+                        "w-full h-14 border-2 border-dashed font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
+                        theme.border, theme.text, theme.bg, "hover:opacity-80",
+                        (isScanning || isLoading) && "opacity-50 cursor-not-allowed"
+                      )}
+                    >
+                      <AnimatePresence mode="wait">
+                        {isScanning ? (
+                          <motion.div key="scanning" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                            <Loader2 size={18} className="animate-spin" />
+                            <span>{t.scanning}</span>
+                          </motion.div>
+                        ) : (
+                          <motion.div key="idle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                            <Camera size={18} />
+                            <span>{t.scanReceipt}</span>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </label>
+                  </div>
+                  
+                  <div className="relative">
+                    <input 
+                      type="file" 
+                      accept="image/*,.pdf"
+                      onChange={async (e) => {
+                        await handleDocumentUpload(e);
+                        setIsAddTransactionModalOpen(false);
+                      }}
+                      className="hidden" 
+                      id="modal-document-upload"
+                      disabled={isUploading || isLoading}
+                    />
+                    <label 
+                      htmlFor="modal-document-upload"
+                      className={cn(
+                        "w-full py-4 border-2 border-dashed rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
+                        "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100",
+                        (isUploading || isLoading) && "opacity-50 cursor-not-allowed"
+                      )}
+                    >
+                      {isUploading ? (
+                        <Loader2 size={18} className="animate-spin" />
+                      ) : (
+                        <Upload size={18} />
+                      )}
+                      {isUploading ? t.scanning : t.uploadDocument}
+                    </label>
+                  </div>
+                </form>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Edit Modal */}
+      <AnimatePresence>
+        {editingTransaction && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setEditingTransaction(null)}
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-md bg-white rounded-3xl p-8 shadow-2xl"
+            >
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-xl font-bold">{t.editTransaction}</h3>
+                <button 
+                  onClick={() => setEditingTransaction(null)}
+                  className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <form onSubmit={handleUpdateTransaction} className="space-y-6">
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {t.description}
+                    </label>
+                    <input 
+                      type="text" 
+                      value={editingTransaction.description}
+                      onChange={(e) => setEditingTransaction({ ...editingTransaction, description: e.target.value })}
+                      className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {t.amount}
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">{currencySymbol}</span>
+                      <input 
+                        type="number" 
+                        value={editingTransaction.amount}
+                        onChange={(e) => setEditingTransaction({ ...editingTransaction, amount: parseFloat(e.target.value) || 0 })}
+                        className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {t.category}
+                    </label>
+                    <select 
+                      value={editingTransaction.category}
+                      onChange={(e) => setEditingTransaction({ ...editingTransaction, category: e.target.value })}
+                      className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all appearance-none"
+                    >
+                      {categories.map(cat => (
+                        <option key={cat.id} value={cat.name}>{(t.categories_list as any)[cat.name] || cat.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  <button 
+                    type="button"
+                    onClick={() => setEditingTransaction(null)}
+                    className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold rounded-xl transition-all"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button 
+                    type="submit"
+                    disabled={isLoading}
+                    className={cn("flex-1 py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2", theme.primary, theme.shadow, theme.hover)}
+                  >
+                    {isLoading ? <Loader2 size={18} className="animate-spin" /> : t.saveChanges}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Categories Modal */}
+      <AnimatePresence>
+        {isCategoryModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsCategoryModalOpen(false)}
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-md bg-white rounded-3xl p-8 shadow-2xl overflow-hidden"
+            >
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-xl font-bold">{t.manageCategories}</h3>
+                <button 
+                  onClick={() => setIsCategoryModalOpen(false)}
+                  className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <div className="space-y-6">
+                <form onSubmit={handleAddCategory} className="space-y-3">
+                  <div className="flex gap-2">
+                    <input 
+                      type="text" 
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      placeholder={t.newCategoryName}
+                      className="flex-1 px-4 py-2 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      required
+                    />
+                    <input 
+                      type="color" 
+                      value={newCategoryColor}
+                      onChange={(e) => setNewCategoryColor(e.target.value)}
+                      className="w-10 h-10 p-1 rounded-xl border border-gray-100 bg-gray-50 cursor-pointer"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm">{currencySymbol}</span>
+                      <input 
+                        type="number" 
+                        value={newCategoryBudget}
+                        onChange={(e) => setNewCategoryBudget(e.target.value)}
+                        placeholder={t.monthlyBudget}
+                        className="w-full pl-8 pr-4 py-2 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      />
+                    </div>
+                    <button 
+                      type="submit"
+                      className={cn("px-4 py-2 text-white rounded-xl transition-colors flex items-center gap-2", theme.primary, theme.hover)}
+                    >
+                      <Plus size={20} />
+                      <span className="text-sm font-bold">{t.addTransaction}</span>
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
+                  {categories.map(cat => (
+                    <div key={cat.id} className="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3 group">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
+                          <span className="font-bold text-gray-700">{(t.categories_list as any)[cat.name] || cat.name}</span>
+                        </div>
+                        <button 
+                          onClick={() => handleDeleteCategory(cat.id)}
+                          className="p-2 text-gray-400 hover:text-rose-600 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                      
+                      {cat.name !== 'Income' && cat.name !== 'Ingresos' && (
+                        <div className="flex items-center gap-3">
+                          <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{t.monthlyBudget}</label>
+                          <div className="relative flex-1">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">{currencySymbol}</span>
+                            <input 
+                              type="number"
+                              defaultValue={cat.budget}
+                              onBlur={(e) => handleUpdateCategoryBudget(cat.id, parseFloat(e.target.value) || 0)}
+                              className="w-full pl-6 pr-3 py-1.5 text-sm rounded-lg border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Verify OCR Modal */}
+      <AnimatePresence>
+        {isVerifyModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => {
+                setIsVerifyModalOpen(false);
+                setPendingOcrTransactions([]);
+              }}
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <div className={cn("p-2 rounded-lg text-white", theme.primary)}>
+                    <CheckCircle2 size={20} />
+                  </div>
+                  <h3 className="text-xl font-bold">{t.verifyOcr}</h3>
+                </div>
+                <button 
+                  onClick={() => {
+                    setIsVerifyModalOpen(false);
+                    setPendingOcrTransactions([]);
+                  }}
+                  className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <p className="text-sm text-gray-500 mb-6">{t.ocrResults}</p>
+
+              <div className="flex-1 overflow-y-auto space-y-3 pr-2 custom-scrollbar">
+                {pendingOcrTransactions.map((tx, idx) => (
+                  <div key={tx.id} className="p-3 sm:p-4 bg-gray-50 rounded-2xl border border-gray-100 grid grid-cols-1 sm:grid-cols-11 gap-2 sm:gap-4 items-center">
+                    <div className="sm:col-span-5 min-w-0">
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">Description</label>
+                      <input 
+                        type="text" 
+                        value={tx.description}
+                        onChange={(e) => {
+                          const updated = [...pendingOcrTransactions];
+                          updated[idx] = { ...tx, description: e.target.value };
+                          setPendingOcrTransactions(updated);
+                        }}
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 min-w-0">
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">Amount</label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">$</span>
+                        <input 
+                          type="number" 
+                          value={tx.amount}
+                          onChange={(e) => {
+                            const updated = [...pendingOcrTransactions];
+                            updated[idx] = { ...tx, amount: parseFloat(e.target.value) || 0 };
+                            setPendingOcrTransactions(updated);
+                          }}
+                          className="w-full pl-6 pr-2 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
+                        />
+                      </div>
+                    </div>
+                    <div className="sm:col-span-3 min-w-0">
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">Category</label>
+                      <select 
+                        value={tx.category}
+                        onChange={(e) => {
+                          const updated = [...pendingOcrTransactions];
+                          updated[idx] = { ...tx, category: e.target.value };
+                          setPendingOcrTransactions(updated);
+                        }}
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none appearance-none min-w-0"
+                      >
+                        {categories.map(c => <option key={c.id} value={c.name}>{(t.categories_list as any)[c.name] || c.name}</option>)}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-1 flex justify-center">
+                      <button 
+                        onClick={() => setPendingOcrTransactions(prev => prev.filter((_, i) => i !== idx))}
+                        className="p-2 text-gray-400 hover:text-rose-600 transition-colors"
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex gap-3 pt-6 border-t border-gray-100 mt-4">
+                <button 
+                  type="button"
+                  onClick={() => {
+                    setIsVerifyModalOpen(false);
+                    setPendingOcrTransactions([]);
+                  }}
+                  className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold rounded-xl transition-all"
+                >
+                  {t.cancel}
+                </button>
+                <button 
+                  onClick={handleConfirmOcr}
+                  disabled={isLoading || pendingOcrTransactions.length === 0}
+                  className={cn("flex-1 py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2", theme.primary, theme.shadow, theme.hover)}
+                >
+                  {isLoading ? <Loader2 size={18} className="animate-spin" /> : t.confirmAndSave}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Pricing Modal */}
+      <AnimatePresence>
+          {isPricingModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => {
+                setIsVerifyModalOpen(false);
+                setPendingOcrTransactions([]);
+              }}
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+            >
+                <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+                  <div className="flex items-center gap-3">
+                    <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center text-white", theme.primary)}>
+                      <CreditCard size={24} />
+                    </div>
+                    <div>
+                      <h2 className="text-xl font-bold text-gray-900">{t.pricing}</h2>
+                      <p className="text-sm text-gray-500">{t.currentPlan}: <span className={cn("font-bold uppercase", theme.text)}>{userProfile?.subscription}</span></p>
+                    </div>
+                  </div>
+                  <button 
+                    onClick={() => setIsPricingModalOpen(false)}
+                    className="p-2 hover:bg-white rounded-xl transition-colors text-gray-400 hover:text-gray-600"
+                  >
+                    <X size={24} />
+                  </button>
+                </div>
+
+                <div className="p-8 overflow-y-auto custom-scrollbar">
+                  {userProfile?.subscription === 'free' && promoAvailable && (
+                    <motion.button
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.99 }}
+                      onClick={claimPromo}
+                      className="w-full mb-8 p-6 bg-linear-to-r from-amber-400 to-orange-500 rounded-2xl text-white flex items-center justify-between shadow-lg shadow-orange-500/20 group"
+                    >
+                      <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center">
+                          <Sparkles size={24} />
+                        </div>
+                        <div className="text-left">
+                          <h3 className="font-bold text-lg">{t.first15Promo}</h3>
+                          <p className="text-sm text-white/80">Claim your 1-year free access now!</p>
+                        </div>
+                      </div>
+                      <div className="bg-white text-orange-600 px-4 py-2 rounded-xl font-bold text-sm group-hover:bg-orange-50 transition-colors">
+                        Claim Now
+                      </div>
+                    </motion.button>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {[
+                      { id: 'solo', name: t.soloSaver, price: formatCurrency('9.97'), trial: true, features: t.features.solo },
+                      { id: 'family', name: t.familyFinance, price: formatCurrency('19.97'), trial: true, features: t.features.family },
+                      { id: 'startup', name: t.startupSage, price: formatCurrency('49.97'), trial: true, features: t.features.startup },
+                      { id: 'enterprise', name: t.enterpriseEdge, price: formatCurrency('99.97'), trial: false, features: t.features.enterprise },
+                    ].map((plan) => (
+                      <div 
+                        key={plan.id}
+                        className={cn(
+                          "p-6 rounded-2xl border transition-all flex flex-col",
+                          userProfile?.subscription === plan.id ? cn("border-2", theme.border, theme.bg) : "border-gray-100 hover:border-gray-200"
+                        )}
+                      >
+                        <h3 className="font-bold text-gray-900 mb-1">{plan.name}</h3>
+                        <div className="flex items-baseline gap-1 mb-4">
+                          <span className="text-2xl font-bold text-gray-900">{plan.price}</span>
+                          <span className="text-xs text-gray-500">/mo</span>
+                        </div>
+                        
+                        {plan.trial && (
+                          <div className={cn("mb-4 px-2 py-1 text-[10px] font-bold rounded-md uppercase tracking-wider text-center", theme.bg, theme.text)}>
+                            {t.freeTrial}
+                          </div>
+                        )}
+
+                        <ul className="space-y-3 mb-8 flex-1">
+                          {plan.features.map((f, i) => (
+                            <li key={i} className="flex items-center gap-2 text-xs text-gray-600">
+                              <CheckCircle2 size={14} className={theme.text} />
+                              {f}
+                            </li>
+                          ))}
+                        </ul>
+
+                        <button
+                          onClick={() => userProfile?.subscription === plan.id ? handleManageSubscription() : handleSubscribe(plan.id)}
+                          disabled={isCheckoutLoading || userProfile?.subscription === plan.id}
+                          className={cn(
+                            "w-full py-2 rounded-xl font-bold text-sm transition-all",
+                            userProfile?.subscription === plan.id 
+                              ? cn("border-2", theme.border, theme.text, "bg-transparent hover:bg-gray-50 cursor-pointer")
+                              : cn("text-white", theme.primary, theme.hover)
+                          )}
+                        >
+                          {isCheckoutLoading 
+                            ? t.redirectingToCheckout
+                            : userProfile?.subscription === plan.id 
+                              ? t.manageSubscription 
+                              : t.subscribe}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+      {/* Reusable Confirmation Modal */}
+      <AnimatePresence>
+        {confirmDialog && (
+          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 border border-gray-100"
+            >
+              <p className="text-gray-800 font-medium text-sm mb-6 leading-relaxed">
+                {confirmDialog.message}
+              </p>
+              <div className="flex gap-3">
+                <button 
+                  onClick={() => setConfirmDialog(null)}
+                  className="flex-1 py-2.5 rounded-xl font-semibold text-sm bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
+                >
+                  {t.cancel}
+                </button>
+                <button 
+                  onClick={confirmDialog.onConfirm}
+                  className={cn(
+                    "flex-1 py-2.5 rounded-xl font-semibold text-sm text-white transition-colors flex items-center justify-center gap-2",
+                    "bg-rose-600 hover:bg-rose-700"
+                  )}
+                >
+                  {language === 'en' ? 'Confirm' : 'Confirmar'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Help Center */}
+      <HelpCenter 
+        isOpen={isHelpOpen} 
+        onClose={() => setIsHelpOpen(false)}
+        onStartTutorial={() => setIsTutorialOpen(true)}
+      />
+
+      {/* Tutorial Wizard */}
+      <TutorialWizard
+        isOpen={isTutorialOpen}
+        onClose={() => {
+          setIsTutorialOpen(false);
+          if (user) {
+            localStorage.setItem(`tutorial_completed_${user.id}`, 'true');
+          }
+        }}
+        onComplete={() => {
+          // Save to both database and localStorage
+          if (user) {
+            db.updateUserProfile(user.id, { tutorial_completed: true });
+            localStorage.setItem(`tutorial_completed_${user.id}`, 'true');
+            setUserProfile(prev => prev ? { ...prev, tutorialCompleted: true } : prev);
+          }
+        }}
+      />
+
+      {/* Vendor Negotiator Modal */}
+      {isVendorNegotiatorOpen && (
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsVendorNegotiatorOpen(false)}>
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
+            <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900">AI Vendor Negotiator</h2>
+              <button onClick={() => setIsVendorNegotiatorOpen(false)} className="p-2 hover:bg-gray-100 rounded-full">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              <VendorNegotiator 
+                currencySymbol={currencySymbol}
+                theme={theme}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Departmental Buckets Modal */}
+      {isDepartmentalBucketsOpen && (
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsDepartmentalBucketsOpen(false)}>
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
+            <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900">Departmental Budget Buckets</h2>
+              <button onClick={() => setIsDepartmentalBucketsOpen(false)} className="p-2 hover:bg-gray-100 rounded-full">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              <DepartmentalBuckets 
+                currencySymbol={currencySymbol}
+                theme={theme}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Receipt Scanner Modal */}
+      {isReceiptScannerOpen && (
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsReceiptScannerOpen(false)}>
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
+            <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900">Receipt Scanner</h2>
+              <button onClick={() => setIsReceiptScannerOpen(false)} className="p-2 hover:bg-gray-100 rounded-full">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              <ReceiptScanner 
+                currencySymbol={currencySymbol}
+                // The ReceiptScanner now returns an array of Transaction objects
+                onScanComplete={(transactions) => {
+                  // When ReceiptScanner completes, it passes an array of transactions
+                  // We can then use App.tsx's existing verification flow
+                  setPendingOcrTransactions(transactions);
+                  setIsVerifyModalOpen(true);
+                  setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + 1 }));
+                  // Close the ReceiptScanner modal after it completes its job
+                  setIsReceiptScannerOpen(false);
+                }}
+                // You would need to fetch and format actual scanned receipts if you want to display them in ReceiptScanner's "Recent Scans"
+                scannedReceipts={[]} 
+                theme={theme}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Friday Finance Meeting Modal */}
+      {isFridayMeetingOpen && (
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsFridayMeetingOpen(false)}>
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
+            <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900">Friday Finance Meeting</h2>
+              <button onClick={() => setIsFridayMeetingOpen(false)} className="p-2 hover:bg-gray-100 rounded-full">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              <FridayFinanceMeeting 
+                familyBalance={totalBalance}
+                currencySymbol={currencySymbol}
+                theme={theme}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tax Calculator Modal */}
+      {isTaxCalculatorOpen && (
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsTaxCalculatorOpen(false)}>
+          <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">Tax Liability Calculator</h2>
+              <button onClick={() => setIsTaxCalculatorOpen(false)} className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              <TaxCalculator 
+                totalIncome={totalIncome}
+                totalExpenses={totalExpenses}
+                currencySymbol={currencySymbol}
+                theme={theme}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1099 Generator Modal */}
+      {is1099GeneratorOpen && (
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIs1099GeneratorOpen(false)}>
+          <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">1099-NEC Assistant</h2>
+              <button onClick={() => setIs1099GeneratorOpen(false)} className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              <Generator1099 
+                transactions={transactions}
+                currencySymbol={currencySymbol}
+                theme={theme}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Audit Prep Modal */}
+      {isAuditPrepOpen && (
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsAuditPrepOpen(false)}>
+          <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">Audit Readiness Kit</h2>
+              <button onClick={() => setIsAuditPrepOpen(false)} className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              <AuditPrep 
+                transactions={transactions}
+                categories={categories}
+                theme={theme}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Contextual Help Button */}
+      <ContextualHelp currentView="dashboard" />
+    </div>
+  );
+}
+// deploy 1775001390
+// deploy 1775001390
+// deploy 1775001399
+// deploy 1775001399
+// deploy 1775001417

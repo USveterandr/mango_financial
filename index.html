@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Master your money with BudgetWise AI. Scan receipts, chat with our financial assistant, and get real-time insights." />
+    <meta name="theme-color" content="#059669" />
+    <meta name="color-scheme" content="light" />
+
+    <!-- iOS PWA Support -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="BudgetWise" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    
+    <!-- iOS Safe Area Support -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    
+    <!-- Android PWA Support -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#059669" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#047857" />
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://budgetwise2026.vercel.app/" />
+    <meta property="og:title" content="BudgetWise AI - Smart Financial Tracking" />
+    <meta property="og:description" content="Scan receipts, chat with AI, and master your finances." />
+    <meta property="og:image" content="https://picsum.photos/seed/finance-hypnotic/1200/630" />
+
+    <!-- Twitter -->
+    <meta property="twitter:card" content="summary_large_image" />
+    <meta property="twitter:url" content="https://budgetwise2026.vercel.app/" />
+    <meta property="twitter:title" content="BudgetWise AI - Smart Financial Tracking" />
+    <meta property="twitter:description" content="Scan receipts, chat with AI, and master your finances." />
+    <meta property="twitter:image" content="https://picsum.photos/seed/finance-hypnotic/1200/630" />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <!-- VitePWA auto-injects the manifest link, no need to add it manually -->
+    <title>BudgetWise AI - Smart Financial Tracking</title>
+    
+    <style>
+      /* Prevent flash of unstyled content */
+      html {
+        background-color: #F8F9FA;
+      }
+      /* Safe area padding for notched devices */
+      :root {
+        --sat: env(safe-area-inset-top);
+        --sar: env(safe-area-inset-right);
+        --sab: env(safe-area-inset-bottom);
+        --sal: env(safe-area-inset-left);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <!-- VitePWA auto-registers the service worker via the plugin, no manual registration needed -->
+  </body>
+</html>
