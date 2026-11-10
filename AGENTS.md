@@ -1,4 +1,4 @@
-# BudgetWise AI Agent Guidelines
+# Mango Agent Guidelines
 
 ## Build Commands
 

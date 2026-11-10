@@ -1,4 +1,4 @@
-# BudgetWise AI
+# Mango
 
 Smart Financial Tracking & Insights.
 

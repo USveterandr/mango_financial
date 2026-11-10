@@ -65,7 +65,7 @@ export function HelpCenter({ isOpen, onClose, onStartTutorial }: HelpCenterProps
             </div>
             <div>
               <h2 className="text-xl font-bold text-gray-900">Help Center</h2>
-              <p className="text-sm text-gray-500">Learn about BudgetWise features</p>
+              <p className="text-sm text-gray-500">Learn about Mango features</p>
             </div>
           </div>
           <button onClick={onClose} className="p-2 text-gray-400 hover:text-gray-600 hover:bg-white rounded-xl transition-all">

@@ -176,10 +176,10 @@ export const MonthlyBudgetSummary: React.FC<MonthlyBudgetSummaryProps> = ({
         <div className="mb-8 p-8 bg-white dark:bg-slate-900 border-b-2 border-gray-100 dark:border-slate-800 flex items-center justify-between rounded-t-3xl">
           <div className="flex items-center gap-4">
             <div className={cn("w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg", theme.primary)}>
-              <span className="text-white font-black text-2xl">B</span>
+              <span className="text-white font-black text-2xl">M</span>
             </div>
             <div>
-              <h1 className="text-3xl font-black text-gray-900 dark:text-white tracking-tighter">BudgetWise AI</h1>
+              <h1 className="text-3xl font-black text-gray-900 dark:text-white tracking-tighter">Mango</h1>
               <p className="text-sm font-bold text-emerald-600 uppercase tracking-widest">Financial Summary Report</p>
             </div>
           </div>

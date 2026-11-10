@@ -1,4 +1,4 @@
--- BudgetWise Invoicing System Database Schema
+-- Mango Invoicing System Database Schema
 -- Run this SQL in your Supabase SQL Editor
 
 -- =====================================================

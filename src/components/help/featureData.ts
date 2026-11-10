@@ -166,7 +166,7 @@ export const featureDocumentation = [
 export const tutorialSteps = [
   {
     id: 1,
-    title: 'Welcome to BudgetWise AI',
+    title: 'Welcome to Mango',
     description: "Let's take a quick tour of your financial command center. You'll learn how to track money, save automatically, and plan for the future.",
     target: null,
     action: 'acknowledge' as const,
@@ -251,7 +251,7 @@ export const tutorialSteps = [
   {
     id: 11,
     title: "You're Ready!",
-    description: "You've mastered BudgetWise AI! Here's your next steps: 1) Add your transactions regularly 2) Set monthly budgets 3) Explore Propel Features 4) Invite family members",
+    description: "You've mastered Mango! Here's your next steps: 1) Add your transactions regularly 2) Set monthly budgets 3) Explore Propel Features 4) Invite family members",
     target: null,
     action: 'complete' as const,
     optional: false,
@@ -273,14 +273,14 @@ export const faqData = [
   {
     id: 'getting-started',
     category: 'getting-started',
-    question: 'How do I get started with BudgetWise AI?',
+    question: 'How do I get started with Mango?',
     answer: 'Start by creating an account and adding your first transaction. Our interactive tutorial will guide you through the main features. Click the "Start Tutorial" button in the Help Center to begin.',
   },
   {
     id: 'connect-bank',
     category: 'accounts',
     question: 'Can I connect my bank account?',
-    answer: 'BudgetWise AI currently supports manual transaction entry and receipt scanning. Bank connection via Plaid is on our roadmap for future updates.',
+    answer: 'Mango currently supports manual transaction entry and receipt scanning. Bank connection via Plaid is on our roadmap for future updates.',
   },
   {
     id: 'data-security',
@@ -340,7 +340,7 @@ export const faqData = [
     id: 'roundups-invest',
     category: 'investing',
     question: 'Where does the round-up money go?',
-    answer: 'Round-up contributions are held in a separate account within BudgetWise and can be withdrawn anytime. Integration with investment platforms is coming soon.',
+    answer: 'Round-up contributions are held in a separate account within Mango and can be withdrawn anytime. Integration with investment platforms is coming soon.',
   },
 ];
 

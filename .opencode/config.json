@@ -1,5 +1,5 @@
 {
-  "name": "BudgetWise2026",
+  "name": "Mango",
   "description": "Budget tracking application",
   "extends": "../.config/opencode/opencode.json",
   "model": {

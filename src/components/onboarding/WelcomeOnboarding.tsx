@@ -153,7 +153,7 @@ export function WelcomeOnboarding({ isOpen, onComplete, onSkip }: WelcomeOnboard
                       <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center">
                         <Sparkles size={32} className="text-white" />
                       </div>
-                      <h2 className="text-2xl font-bold text-gray-900">Welcome to BudgetWise AI!</h2>
+                      <h2 className="text-2xl font-bold text-gray-900">Welcome to Mango!</h2>
                       <p className="text-gray-500 mt-2">Let's personalize your experience</p>
 
                       <div className="mt-4 h-14 flex items-center justify-center overflow-hidden">

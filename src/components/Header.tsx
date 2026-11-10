@@ -55,9 +55,9 @@ export function Header({
             </button>
             <div className="flex items-center gap-2">
               <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center", theme.primary)}>
-                <span className="text-white font-black text-sm">B</span>
+                <span className="text-white font-black text-sm">M</span>
               </div>
-              <span className="font-bold text-lg text-gray-900 dark:text-white hidden sm:inline-block">BudgetWise</span>
+              <span className="font-bold text-lg text-gray-900 dark:text-white hidden sm:inline-block">Mango</span>
             </div>
           </div>
 

@@ -62,7 +62,7 @@ const apiLimiter = rateLimit({
 
 async function startServer() {
   const isProduction = process.env.NODE_ENV === "production";
-  console.log(`Starting BudgetWise AI server (${isProduction ? 'production' : 'development'})...`);
+  console.log(`Starting Mango server (${isProduction ? 'production' : 'development'})...`);
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
 
@@ -168,7 +168,7 @@ async function startServer() {
           'Authorization': `Bearer ${openRouterKey}`,
           'Content-Type': 'application/json',
           'HTTP-Referer': process.env.BASE_URL || 'http://localhost:3000',
-          'X-Title': 'BudgetWise AI'
+          'X-Title': 'Mango'
         },
         body: JSON.stringify({
           model: 'google/gemini-2.0-flash-001',

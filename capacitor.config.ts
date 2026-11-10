@@ -1,8 +1,8 @@
 import { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.budgetwise.ai',
-  appName: 'BudgetWise AI',
+  appId: 'com.mangofinance.app',
+  appName: 'Mango',
   webDir: 'dist',
   server: {
     androidScheme: 'https'

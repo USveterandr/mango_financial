@@ -1,4 +1,4 @@
-package com.budgetwise.ai;
+package com.mangofinance.app;
 
 import com.getcapacitor.BridgeActivity;
 

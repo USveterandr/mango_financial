@@ -35,8 +35,8 @@ export default defineConfig(() => {
         ],
       },
       manifest: {
-        name: 'BudgetWise AI',
-        short_name: 'BudgetWise',
+        name: 'Mango',
+        short_name: 'Mango',
         description: 'AI-powered budget tracking and insights',
         theme_color: '#059669',
         background_color: '#F8F9FA',
@@ -108,8 +108,8 @@ export default defineConfig(() => {
         related_applications: [
           {
             platform: 'play',
-            url: 'https://play.google.com/store/apps/details?id=com.budgetwise.ai',
-            id: 'com.budgetwise.ai'
+            url: 'https://play.google.com/store/apps/details?id=com.mangofinance.app',
+            id: 'com.mangofinance.app'
           }
         ],
         prefer_related_applications: false

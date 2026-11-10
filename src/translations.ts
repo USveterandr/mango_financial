@@ -1,6 +1,6 @@
 export const translations = {
   en: {
-    title: "BudgetWise AI",
+    title: "Mango",
     aiPowered: "AI Powered",
     categories: "Categories",
     totalBalance: "Total Balance",
@@ -210,7 +210,7 @@ export const translations = {
     },
   },
   es: {
-    title: "BudgetWise AI",
+    title: "Mango",
     aiPowered: "Potenciado por IA",
     categories: "Categorías",
     totalBalance: "Saldo Total",

@@ -1,5 +1,5 @@
 {
-  "name": "BudgetWise AI",
-  "description": "Master your money with BudgetWise AI. Scan receipts, chat with our financial assistant, and get real-time insights.",
+  "name": "Mango",
+  "description": "Master your money with Mango. Scan receipts, chat with our financial assistant, and get real-time insights.",
   "requestFramePermissions": ["camera"]
 }

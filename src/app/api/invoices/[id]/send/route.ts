@@ -91,7 +91,7 @@ export async function POST(
                                 invoice.currency === 'CAD' ? 'C$' : '$';
 
         const emailVars = {
-          companyName: 'BudgetWise',
+          companyName: 'Mango',
           clientName: invoice.client.name,
           invoiceNumber: invoice.invoice_number,
           invoiceAmount: `${currencySymbol}${invoice.total_amount.toFixed(2)}`,
@@ -99,8 +99,8 @@ export async function POST(
             month: 'long', day: 'numeric', year: 'numeric' 
           }),
           invoiceLink: session.url || `${domain}/invoices/${invoice.id}`,
-          supportEmail: 'support@budgetwise.app',
-          companyAddress: 'BudgetWise Inc.',
+          supportEmail: process.env.SUPPORT_EMAIL || '',
+          companyAddress: 'Mango',
           items: invoice.items?.map((item: any) => ({
             description: item.description,
             quantity: item.quantity,

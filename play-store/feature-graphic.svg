@@ -21,7 +21,7 @@
   <circle cx="185" cy="250" r="90" stroke="url(#icon-grad)" stroke-width="12" stroke-dasharray="12 6" />
   <path d="M185 200V300M135 250H235" stroke="white" stroke-width="24" stroke-linecap="round" />
   <!-- App name -->
-  <text x="360" y="220" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800" fill="white">BudgetWise</text>
+  <text x="360" y="220" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800" fill="white">Mango</text>
   <text x="360" y="280" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800" fill="url(#icon-grad)">AI</text>
   <!-- Tagline -->
   <text x="360" y="340" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#9CA3AF">Smart Budget Tracking &bull; AI Insights &bull; Receipt Scanning</text>

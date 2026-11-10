@@ -1,4 +1,4 @@
-// Invoice Types for BudgetWise
+// Invoice Types for Mango
 
 export interface Client {
   id: string;

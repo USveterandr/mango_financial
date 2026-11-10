@@ -1,5 +1,5 @@
 -- ==========================================
--- NEON DATABASE SCHEMA FOR BUDGETWISE
+-- NEON DATABASE SCHEMA FOR MANGO
 -- Run this in your Neon SQL Editor
 -- ==========================================
 
