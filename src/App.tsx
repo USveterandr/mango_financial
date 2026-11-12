@@ -28,6 +28,7 @@ import { TaxCalculator } from './features/universal/components/TaxCalculator';
 import { Generator1099 } from './features/universal/components/Generator1099';
 import { AuditPrep } from './features/universal/components/AuditPrep';
 import { FinancialGoals } from './features/universal/components/FinancialGoals';
+import { MoneyToolsHub, MONEY_TOOLS } from './features/money-tools/MoneyToolsHub';
 
 const aiGenerate = async (prompt: string, systemPrompt?: string): Promise<string> => {
   try {
@@ -399,6 +400,7 @@ function AppContent() {
   const [isReceiptScannerOpen, setIsReceiptScannerOpen] = useState(false);
   const [isFridayMeetingOpen, setIsFridayMeetingOpen] = useState(false);
   const [isTaxCalculatorOpen, setIsTaxCalculatorOpen] = useState(false);
+  const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
@@ -1289,6 +1291,9 @@ function AppContent() {
       case 'fridayMeeting':
         setIsFridayMeetingOpen(true);
         break;
+      case 'moneyTools':
+        setIsMoneyToolsOpen(true);
+        break;
       case 'taxCalculator':
         setIsTaxCalculatorOpen(true);
         break;
@@ -1560,6 +1565,19 @@ function AppContent() {
             </motion.div>
             )}
             </AnimatePresence>
+
+            {/* 🥭 MONEY TOOLS */}
+            <button
+              onClick={() => setIsMoneyToolsOpen(true)}
+              className="w-full text-left rounded-3xl border border-emerald-100 dark:border-emerald-900/50 bg-gradient-to-r from-emerald-50 to-amber-50 dark:from-emerald-900/20 dark:to-amber-900/10 p-4 sm:p-5 flex items-center gap-4 hover:shadow-lg transition-all"
+            >
+              <span className="w-12 h-12 shrink-0 rounded-2xl bg-emerald-600 text-white flex items-center justify-center"><Wallet size={22} /></span>
+              <span className="flex-1 min-w-0">
+                <span className="block font-bold text-gray-900 dark:text-slate-100">Money Tools</span>
+                <span className="block text-xs text-gray-500 dark:text-slate-400 truncate">{MONEY_TOOLS.length} tools: debt payoff, leak detector, savings autopilot and more</span>
+              </span>
+              <ChevronRight size={20} className="text-gray-400 shrink-0" />
+            </button>
 
             {/* 📊 KEY METRICS (Compact) */}
             <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
@@ -3258,6 +3276,18 @@ function AppContent() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Money Tools */}
+      {isMoneyToolsOpen && (
+        <MoneyToolsHub
+          onClose={() => setIsMoneyToolsOpen(false)}
+          transactions={transactions}
+          categories={categories}
+          goals={goals}
+          currencySymbol={currencySymbol}
+          theme={theme}
+        />
       )}
 
       {/* Tax Calculator Modal */}
