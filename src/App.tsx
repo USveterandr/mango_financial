@@ -1233,6 +1233,16 @@ function AppContent() {
     }
   };
 
+  // Top-bar tabs: open the tab, or the plans window when the plan doesn't include it
+  const handleNavigateTab = (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => {
+    const gate = tab === 'employees' ? 'sharedBudgets' : tab === 'dashboard' ? null : 'invoicing';
+    if (gate && !canUseFeature(userProfile?.subscription || 'free', gate as any).allowed) {
+      setIsPricingModalOpen(true);
+      return;
+    }
+    setActiveTab(tab);
+  };
+
   const handleOpenFeature = useCallback((feature: string) => {
     setActiveFeature(feature);
     switch (feature) {
@@ -1458,6 +1468,8 @@ function AppContent() {
         onHelpClick={() => setIsHelpOpen(true)}
         onSignOut={handleSignOut}
         user={user}
+        activeTab={activeTab}
+        onNavigate={handleNavigateTab}
       />
 
       <main className="app-container w-full max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8 space-y-4 sm:space-y-6 pb-safe">
@@ -1512,7 +1524,9 @@ function AppContent() {
                     </p>
                   </motion.div>
                 </div>
-                <button className={cn("px-10 py-5 text-white font-black rounded-2xl shadow-2xl transition-all hover:scale-105 active:scale-95 uppercase tracking-widest text-[11px] ring-offset-2 ring-emerald-500/50 hover:ring-4", theme.primary, theme.shadow)}>
+                <button
+                  onClick={() => document.getElementById('tutorial-budget')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                  className={cn("px-10 py-5 text-white font-black rounded-2xl shadow-2xl transition-all hover:scale-105 active:scale-95 uppercase tracking-widest text-[11px] ring-offset-2 ring-emerald-500/50 hover:ring-4", theme.primary, theme.shadow)}>
                   {t.fixMyBudget}
                 </button>
               </div>

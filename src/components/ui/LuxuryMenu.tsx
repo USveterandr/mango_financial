@@ -67,11 +67,10 @@ function MenuItem({ icon: Icon, label, description, badge, badgeColor = 'bg-ambe
   return (
     <button
       onClick={onClick}
-      disabled={locked}
       className={cn(
         "w-full flex items-center gap-4 p-4 rounded-2xl transition-all duration-200",
         locked 
-          ? "opacity-50 cursor-not-allowed" 
+          ? "opacity-50 hover:opacity-70" 
           : "hover:bg-gradient-to-r hover:from-amber-50/50 hover:to-orange-50/50 active:scale-[0.98]"
       )}
     >
@@ -406,7 +405,7 @@ export function LuxuryMenu({
                         icon={item.icon}
                         label={item.label}
                         description={item.description}
-                        onClick={item.locked ? undefined : item.onClick}
+                        onClick={item.locked ? () => { onClose(); onOpenPricing(); } : item.onClick}
                         locked={item.locked}
                         planRequired={item.planRequired}
                       />
@@ -440,7 +439,7 @@ export function LuxuryMenu({
                             description={feature.description}
                             locked={isLocked}
                             planRequired={isLocked ? `${feature.plan}+` : undefined}
-                            onClick={!isLocked && feature.featureKey ? () => { onClose(); onOpenFeature(feature.featureKey); } : undefined}
+                            onClick={isLocked ? () => { onClose(); onOpenPricing(); } : () => { onClose(); onOpenFeature(feature.featureKey); }}
                           />
                         </motion.div>
                       );
@@ -494,7 +493,7 @@ export function LuxuryMenu({
                         label="What's New"
                         description="See the latest features"
                         isNew
-                        onClick={() => {}}
+                        onClick={() => { onClose(); onOpenHelp(); }}
                       />
                     </div>
                   </div>
