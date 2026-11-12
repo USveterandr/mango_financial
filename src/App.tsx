@@ -611,7 +611,44 @@ function AppContent() {
       }
 
       // 3. Transactions
-      const txData = await db.getTransactions(user.id);
+      let txData = await db.getTransactions(user.id);
+
+      // Expenses kept only on this device (an earlier save failed) are uploaded
+      // now, instead of being wiped when the cache is refreshed from the database.
+      try {
+        const cachedTxs = JSON.parse(localStorage.getItem(`transactions_${user.id}`) || '[]');
+        const savedIds = new Set(txData.map((doc: any) => doc.id));
+        const unsaved = Array.isArray(cachedTxs)
+          ? cachedTxs.filter((tx: any) =>
+              tx?.id && !savedIds.has(tx.id) && !deletingIdsRef.current.has(tx.id) &&
+              typeof tx.amount === 'number' && tx.description && tx.category)
+          : [];
+        let uploaded = 0;
+        for (const tx of unsaved) {
+          try {
+            await db.insertTransaction({
+              id: tx.id,
+              amount: tx.amount,
+              description: tx.description,
+              category: tx.category,
+              date: tx.date || new Date().toISOString(),
+              user_id: user.id,
+            });
+            uploaded++;
+          } catch (uploadError) {
+            console.error('Could not upload a locally saved transaction:', uploadError);
+          }
+        }
+        if (uploaded > 0) txData = await db.getTransactions(user.id);
+        if (uploaded < unsaved.length) {
+          // Keep what couldn't be uploaded on this device so nothing is lost
+          const leftover = unsaved.filter((tx: any) => !txData.some((doc: any) => doc.id === tx.id));
+          txData = [...leftover, ...txData];
+        }
+      } catch (syncError) {
+        console.warn('Could not check for unsaved transactions:', syncError);
+      }
+
       const txs = txData
         .filter((doc: any) => !deletingIdsRef.current.has(doc.id))
         .map((doc: any) => ({ id: doc.id, amount: doc.amount, description: doc.description, category: doc.category, date: doc.date }));
@@ -774,28 +811,32 @@ function AppContent() {
     }
   };
 
-  const handleAddTransaction = async (e: React.FormEvent) => {
+  const handleAddTransaction = async (e: React.FormEvent): Promise<boolean> => {
     e.preventDefault();
-    if (!amount || !description || !user) return;
+    if (!amount || !description || !user) return false;
 
     // Feature gating: check transaction limit
     const txCheck = canUseFeature(userProfile?.subscription || 'free', 'transactions', transactions.length);
     if (!txCheck.allowed) {
       setLimitWarning(t.limitReached('transactions', txCheck.limit!));
       setIsPricingModalOpen(true);
-      return;
+      return false;
     }
 
     setIsLoading(true);
     try {
-      // AI Categorization via server proxy
+      // AI Categorization via server proxy (skipped when a category was picked)
       let category = translations[language].other;
       
-      try {
+      if (!transactionCategory) try {
         const categoryNames = categories.map(c => c.name).join(", ");
-        const rawAiCategory = await aiGenerate(
-          translations[language].categorizePrompt(description, amount, categoryNames, currencySymbol)
-        );
+        // Never let a slow or missing AI service hold up saving the expense
+        const rawAiCategory = await Promise.race([
+          aiGenerate(
+            translations[language].categorizePrompt(description, amount, categoryNames, currencySymbol)
+          ),
+          new Promise<string>((_, reject) => setTimeout(() => reject(new Error('AI categorization timed out')), 8000)),
+        ]);
         
         const matchedCategory = categories.find(c => 
           c.name.toLowerCase() === rawAiCategory.trim().toLowerCase() ||
@@ -828,14 +869,29 @@ function AppContent() {
         return updated;
       });
 
-      await db.insertTransaction({
-        id: newTx.id,
-        amount: newTx.amount,
-        description: newTx.description,
-        category: newTx.category,
-        date: newTx.date,
-        user_id: user.id
-      });
+      try {
+        await db.insertTransaction({
+          id: newTx.id,
+          amount: newTx.amount,
+          description: newTx.description,
+          category: newTx.category,
+          date: newTx.date,
+          user_id: user.id
+        });
+      } catch (saveError) {
+        console.error('Error saving transaction:', saveError);
+        setTransactions(prev => {
+          const updated = prev.filter(t => t.id !== newTx.id);
+          localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
+          return updated;
+        });
+        setLimitWarning(
+          language === 'es'
+            ? 'No se pudo guardar este gasto. Revisa tu conexión e inténtalo de nuevo.'
+            : "This expense couldn't be saved. Check your connection and try again."
+        );
+        return false;
+      }
       
       // Award XP bounty and trigger confetti for completed Manual Mission quests
       if (description.includes('Manual Mission') && userProfile) {
@@ -857,8 +913,10 @@ function AppContent() {
       setTransactionDate(new Date().toISOString().split('T')[0]);
       setTransactionCategory('');
       setIsRecurring(false);
+      return true;
     } catch (error) {
       console.error('Error adding transaction:', error);
+      return false;
     } finally {
       setIsLoading(false);
     }
@@ -1086,6 +1144,11 @@ function AppContent() {
       setEditingTransaction(null);
     } catch (error) {
       console.error('Error updating transaction:', error);
+      setLimitWarning(
+        language === 'es'
+          ? 'No se pudo guardar el cambio. Inténtalo de nuevo.'
+          : "That change couldn't be saved. Please try again."
+      );
     } finally {
       setIsLoading(false);
     }
@@ -2497,8 +2560,8 @@ function AppContent() {
               <div className="p-6">
                 <form 
                   onSubmit={async (e) => {
-                    await handleAddTransaction(e);
-                    setIsAddTransactionModalOpen(false);
+                    const saved = await handleAddTransaction(e);
+                    if (saved) setIsAddTransactionModalOpen(false);
                   }} 
                   className="space-y-4"
                 >
