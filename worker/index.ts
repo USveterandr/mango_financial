@@ -1,0 +1,411 @@
+// Mango's Cloudflare Worker.
+//
+// Static files (the React app in ./dist) are served by Workers Static Assets.
+// Only requests under /api/ reach this script (see "run_worker_first" in
+// wrangler.jsonc). It runs the AI coach proxy and Stripe checkout, so the AI
+// and Stripe keys stay on the server.
+//
+// Secrets are set in Cloudflare: Workers & Pages > mango-financial >
+// Settings > Variables and Secrets. Never put them in a VITE_ variable or in git.
+
+import Stripe from 'stripe';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+interface RateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+export interface Env {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  AI_LIMITER?: RateLimiter;
+  API_LIMITER?: RateLimiter;
+
+  // Supabase (server side)
+  SUPABASE_URL?: string;
+  VITE_SUPABASE_URL?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+
+  // AI
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_MODEL?: string;
+
+  // Stripe
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PRICE_SOLO?: string;
+  STRIPE_PRICE_FAMILY?: string;
+  STRIPE_PRICE_STARTUP?: string;
+  STRIPE_PRICE_ENTERPRISE?: string;
+
+  // App
+  BASE_URL?: string;
+}
+
+// gemini-2.0-flash was shut down by Google on June 1, 2026. Override with GEMINI_MODEL.
+const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
+// Taken from OpenRouter's public model list on Nov 12, 2026. Override with OPENROUTER_MODEL.
+const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
+
+// Free trial lengths shown on Mango's pricing page (src/config/plans.ts).
+const TRIAL_DAYS: Record<string, number> = { solo: 7, family: 7, startup: 30, enterprise: 0 };
+
+const MAX_PROMPT_CHARS = 20_000;
+const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image
+
+// ---------- helpers ----------
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  });
+}
+
+function supabaseFor(env: Env): SupabaseClient | null {
+  const url = env.SUPABASE_URL || env.VITE_SUPABASE_URL || '';
+  const key = env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+// Reads "Authorization: Bearer <Supabase access token>" and returns the signed-in
+// user's id, or null. The browser never chooses whose account is used.
+async function userIdFrom(request: Request, db: SupabaseClient | null): Promise<string | null> {
+  const header = request.headers.get('Authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token || !db) return null;
+  const { data, error } = await db.auth.getUser(token);
+  return error || !data.user ? null : data.user.id;
+}
+
+async function allowed(limiter: RateLimiter | undefined, key: string): Promise<boolean> {
+  if (!limiter) return true;
+  try {
+    const { success } = await limiter.limit({ key });
+    return success;
+  } catch {
+    return true;
+  }
+}
+
+function priceIds(env: Env): Record<string, string> {
+  return {
+    solo: env.STRIPE_PRICE_SOLO || '',
+    family: env.STRIPE_PRICE_FAMILY || '',
+    startup: env.STRIPE_PRICE_STARTUP || '',
+    enterprise: env.STRIPE_PRICE_ENTERPRISE || '',
+  };
+}
+
+function stripeFor(env: Env): Stripe | null {
+  if (!env.STRIPE_SECRET_KEY) return null;
+  return new Stripe(env.STRIPE_SECRET_KEY, { httpClient: Stripe.createFetchHttpClient() });
+}
+
+function baseUrl(env: Env, request: Request): string {
+  return (env.BASE_URL || new URL(request.url).origin).replace(/\/+$/, '');
+}
+
+async function readJson(request: Request): Promise<any> {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+// ---------- AI ----------
+
+async function handleGemini(request: Request, env: Env, userId: string): Promise<Response> {
+  if (!env.GEMINI_API_KEY) return json({ error: 'The AI coach is not set up yet.' }, 503);
+  if (!(await allowed(env.AI_LIMITER, userId))) {
+    return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
+  }
+
+  const body = await readJson(request);
+  const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
+  const systemPrompt = typeof body?.systemPrompt === 'string' ? body.systemPrompt : '';
+  const multimodal = body?.multimodal;
+  if (!prompt) return json({ error: 'prompt is required' }, 400);
+  if (prompt.length + systemPrompt.length > MAX_PROMPT_CHARS) return json({ error: 'The request is too long.' }, 413);
+
+  const parts: any[] = [];
+  if (multimodal) {
+    const data = typeof multimodal.data === 'string' ? multimodal.data : '';
+    const mimeType = typeof multimodal.mimeType === 'string' ? multimodal.mimeType : '';
+    if (!data || !/^image\/(jpeg|png|webp|heic|heif)$/.test(mimeType)) {
+      return json({ error: 'Only JPEG, PNG, WebP or HEIC images are supported.' }, 400);
+    }
+    if (data.length > MAX_IMAGE_BASE64_CHARS) return json({ error: 'The image is too large.' }, 413);
+    parts.push({ inlineData: { mimeType, data } });
+  }
+  parts.push({ text: prompt });
+
+  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  const upstream = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+        generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+      }),
+    },
+  );
+
+  const data: any = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) {
+    console.error('Gemini error', upstream.status, data?.error?.message);
+    return json({ error: 'The AI service did not answer. Please try again.' }, 502);
+  }
+  const text = (data?.candidates?.[0]?.content?.parts || [])
+    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+    .join('');
+  return json({ text });
+}
+
+async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
+  if (!env.OPENROUTER_API_KEY) return json({ error: 'The backup AI service is not set up yet.' }, 503);
+  if (!(await allowed(env.AI_LIMITER, userId))) {
+    return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
+  }
+
+  const body = await readJson(request);
+  const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
+  const systemPrompt = typeof body?.systemPrompt === 'string' ? body.systemPrompt : '';
+  if (!prompt) return json({ error: 'prompt is required' }, 400);
+  if (prompt.length + systemPrompt.length > MAX_PROMPT_CHARS) return json({ error: 'The request is too long.' }, 413);
+
+  const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': baseUrl(env, request),
+      'X-Title': 'Mango',
+    },
+    body: JSON.stringify({
+      model: env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL,
+      messages: [
+        ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+        { role: 'user', content: prompt },
+      ],
+      max_tokens: 1000,
+    }),
+  });
+
+  const data: any = await upstream.json().catch(() => ({}));
+  if (!upstream.ok || data?.error) {
+    console.error('OpenRouter error', upstream.status, data?.error?.message);
+    return json({ error: 'The AI service did not answer. Please try again.' }, 502);
+  }
+  return json({ text: data?.choices?.[0]?.message?.content || '' });
+}
+
+// ---------- Stripe ----------
+
+async function handleCheckout(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+  const stripe = stripeFor(env);
+  if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
+
+  const body = await readJson(request);
+  const planId = typeof body?.planId === 'string' ? body.planId : '';
+  const priceId = priceIds(env)[planId];
+  if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
+
+  const { data: rows, error } = await db.from('user_profiles').select('stripe_customer_id').eq('id', userId);
+  if (error) {
+    console.error('Profile lookup failed', error.message);
+    return json({ error: 'Could not start checkout. Please try again.' }, 500);
+  }
+  let customerId: string | undefined = rows?.[0]?.stripe_customer_id || undefined;
+
+  if (!customerId) {
+    const customer = await stripe.customers.create({ metadata: { userId } });
+    customerId = customer.id;
+    await db
+      .from('user_profiles')
+      .update({ stripe_customer_id: customerId, updated_at: new Date().toISOString() })
+      .eq('id', userId);
+  }
+
+  const base = baseUrl(env, request);
+  const session = await stripe.checkout.sessions.create({
+    customer: customerId,
+    mode: 'subscription',
+    line_items: [{ price: priceId, quantity: 1 }],
+    success_url: `${base}/?checkout=success&plan=${encodeURIComponent(planId)}`,
+    cancel_url: `${base}/?checkout=cancel`,
+    client_reference_id: userId,
+    metadata: { userId, planId },
+    subscription_data: {
+      metadata: { userId, planId },
+      ...(TRIAL_DAYS[planId] ? { trial_period_days: TRIAL_DAYS[planId] } : {}),
+    },
+  });
+
+  return json({ url: session.url, sessionId: session.id });
+}
+
+async function handlePortal(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+  const stripe = stripeFor(env);
+  if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
+
+  const { data: rows } = await db.from('user_profiles').select('stripe_customer_id').eq('id', userId);
+  const customerId = rows?.[0]?.stripe_customer_id;
+  if (!customerId) return json({ error: 'No subscription found for this account.' }, 400);
+
+  const session = await stripe.billingPortal.sessions.create({
+    customer: customerId,
+    return_url: `${baseUrl(env, request)}/`,
+  });
+  return json({ url: session.url });
+}
+
+function planForPrice(env: Env, priceId: string | undefined): string | null {
+  if (!priceId) return null;
+  for (const [plan, id] of Object.entries(priceIds(env))) {
+    if (id && id === priceId) return plan;
+  }
+  return null;
+}
+
+async function handleWebhook(request: Request, env: Env, db: SupabaseClient | null): Promise<Response> {
+  const stripe = stripeFor(env);
+  if (!stripe || !env.STRIPE_WEBHOOK_SECRET) return new Response('Stripe is not configured', { status: 503 });
+  if (!db) return new Response('Database is not configured', { status: 503 });
+
+  const signature = request.headers.get('stripe-signature') || '';
+  const payload = await request.text();
+
+  let event: Stripe.Event;
+  try {
+    event = await stripe.webhooks.constructEventAsync(
+      payload,
+      signature,
+      env.STRIPE_WEBHOOK_SECRET,
+      undefined,
+      Stripe.createSubtleCryptoProvider(),
+    );
+  } catch (err: any) {
+    console.error('Webhook signature check failed', err?.message);
+    return new Response('Invalid signature', { status: 400 });
+  }
+
+  const now = new Date().toISOString();
+
+  switch (event.type) {
+    case 'checkout.session.completed': {
+      const session = event.data.object as Stripe.Checkout.Session;
+      const userId = session.metadata?.userId || session.client_reference_id;
+      const planId = session.metadata?.planId;
+      if (userId && planId && session.mode === 'subscription') {
+        await db
+          .from('user_profiles')
+          .update({
+            subscription: planId,
+            subscription_status: 'active',
+            stripe_customer_id: typeof session.customer === 'string' ? session.customer : session.customer?.id,
+            stripe_subscription_id:
+              typeof session.subscription === 'string' ? session.subscription : session.subscription?.id,
+            updated_at: now,
+          })
+          .eq('id', userId);
+      }
+      break;
+    }
+
+    case 'customer.subscription.updated':
+    case 'customer.subscription.deleted': {
+      const subscription = event.data.object as Stripe.Subscription;
+      const customerId = typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id;
+      const { data: rows } = await db.from('user_profiles').select('id').eq('stripe_customer_id', customerId);
+      const profileId = rows?.[0]?.id;
+      if (!profileId) break;
+
+      const ended = event.type === 'customer.subscription.deleted';
+      const status = ended ? 'canceled' : subscription.status;
+      const update: Record<string, unknown> = {
+        subscription_status: status,
+        stripe_subscription_id: ended ? null : subscription.id,
+        updated_at: now,
+      };
+      if (status === 'active' || status === 'trialing') {
+        const plan = planForPrice(env, subscription.items.data[0]?.price?.id);
+        if (plan) update.subscription = plan;
+      } else if (status === 'canceled' || status === 'unpaid' || status === 'incomplete_expired') {
+        update.subscription = 'free';
+      }
+      // past_due and incomplete keep the current plan while Stripe retries the card.
+      await db.from('user_profiles').update(update).eq('id', profileId);
+      break;
+    }
+  }
+
+  return json({ received: true });
+}
+
+// ---------- router ----------
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
+
+    try {
+      if (path === '/api/health' && request.method === 'GET') {
+        return json({
+          ok: true,
+          database: Boolean((env.SUPABASE_URL || env.VITE_SUPABASE_URL) && env.SUPABASE_SERVICE_ROLE_KEY),
+          gemini: Boolean(env.GEMINI_API_KEY),
+          openrouter: Boolean(env.OPENROUTER_API_KEY),
+          stripe: Boolean(env.STRIPE_SECRET_KEY),
+          stripeWebhook: Boolean(env.STRIPE_WEBHOOK_SECRET),
+          plans: Object.entries(priceIds(env))
+            .filter(([, id]) => Boolean(id))
+            .map(([plan]) => plan),
+        });
+      }
+
+      const db = supabaseFor(env);
+
+      // Stripe calls this one, signed with STRIPE_WEBHOOK_SECRET; no user token.
+      if (path === '/api/stripe/webhook' && request.method === 'POST') {
+        return await handleWebhook(request, env, db);
+      }
+
+      if (request.method !== 'POST') return json({ error: 'Not found' }, 404);
+
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+      if (!(await allowed(env.API_LIMITER, ip))) {
+        return json({ error: 'Too many requests. Please try again in a minute.' }, 429);
+      }
+
+      if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
+      const userId = await userIdFrom(request, db);
+      if (!userId) return json({ error: 'Please sign in again.' }, 401);
+
+      switch (path) {
+        case '/api/ai/generate':
+          return await handleGemini(request, env, userId);
+        case '/api/ai/openrouter':
+          return await handleOpenRouter(request, env, userId);
+        case '/api/create-checkout-session':
+          return await handleCheckout(request, env, db, userId);
+        case '/api/create-portal-session':
+          return await handlePortal(request, env, db, userId);
+        default:
+          return json({ error: 'Not found' }, 404);
+      }
+    } catch (err: any) {
+      console.error('Unhandled API error', path, err?.message);
+      return json({ error: 'Something went wrong. Please try again.' }, 500);
+    }
+  },
+};

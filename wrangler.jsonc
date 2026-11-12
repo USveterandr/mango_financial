@@ -1,15 +1,31 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "mango-financial",
+  "main": "./worker/index.ts",
   "compatibility_date": "2025-09-27",
   "observability": {
     "enabled": true
   },
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Only /api/ requests run the Worker script; everything else is the React app.
+    "run_worker_first": ["/api/*"]
   },
   "compatibility_flags": [
     "nodejs_compat"
-  ]
+  ],
+  // Rate limits: 20 AI calls per signed-in user and 100 API calls per IP each minute.
+  "ratelimits": [
+    { "name": "AI_LIMITER", "namespace_id": "4101", "simple": { "limit": 20, "period": 60 } },
+    { "name": "API_LIMITER", "namespace_id": "4102", "simple": { "limit": 100, "period": 60 } }
+  ],
+  // Keys (GEMINI_API_KEY, STRIPE_SECRET_KEY and the rest) are added in the
+  // Cloudflare dashboard as secrets, never here. keep_vars stops a deploy from
+  // wiping any that were added as plain text. See docs/BACKEND_SETUP.md.
+  "keep_vars": true,
+  "vars": {
+    "BASE_URL": "https://mango.isaac-trinidad.work"
+  }
 }

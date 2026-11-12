@@ -64,7 +64,66 @@ Firebase is only used to send push notifications to the Android app.
 5. That whole file, on one line, is the value of `FIREBASE_SERVICE_ACCOUNT_JSON`.
    Keep the file somewhere safe and delete the download once it is saved in your host.
 
-## 6. Enter the settings in your host
+## 6. Turn on the AI coaches and Stripe checkout (Cloudflare)
+
+Mango's Cloudflare Worker `mango-financial` serves the app and, since this
+change, also runs the server routes under `/api/`:
+
+| Route | What it does | Keys it needs |
+| --- | --- | --- |
+| `POST /api/ai/generate` | AI coaches, insights, chat, receipt scanning (Gemini) | `GEMINI_API_KEY` |
+| `POST /api/ai/openrouter` | Backup AI when Gemini fails | `OPENROUTER_API_KEY` |
+| `POST /api/create-checkout-session` | Starts a Stripe subscription checkout | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_*` |
+| `POST /api/create-portal-session` | Opens Stripe's page to manage a subscription | `STRIPE_SECRET_KEY` |
+| `POST /api/stripe/webhook` | Stripe tells Mango a payment went through or a plan changed | `STRIPE_WEBHOOK_SECRET` |
+| `GET /api/health` | Shows which keys are set (never their values) | none |
+
+All routes except the webhook and health check need a signed-in user, and the
+Worker reads which user from their Supabase session, never from the request body.
+
+### 6a. Run the billing guard migration
+
+In Supabase **SQL Editor**, run `supabase/migrations/20261112000005_billing_guard.sql`.
+It stops a signed-in user from giving their own account a paid plan from the browser.
+Only the Worker, after Stripe confirms payment, can change plans.
+
+### 6b. Set up Stripe
+
+1. In Stripe, open **Product catalog** and create four products with a monthly
+   recurring price each: Solo Saver $9.99, Family Finance $16.99,
+   Startup Sage $29.99, Enterprise Edge $79.99. Copy each price ID (`price_...`).
+   Free trials (7, 7, 30 and 0 days) are added by Mango at checkout, so don't add them in Stripe.
+2. Open **Developers > Webhooks**, add an endpoint at
+   `https://mango.isaac-trinidad.work/api/stripe/webhook`, and choose the events
+   `checkout.session.completed`, `customer.subscription.updated` and
+   `customer.subscription.deleted`. Copy its signing secret (`whsec_...`).
+3. Open **Settings > Billing > Customer portal** and turn the portal on, so
+   subscribers can manage or cancel.
+4. Copy the secret key from **Developers > API keys** (`sk_test_...` while testing, `sk_live_...` for real payments).
+
+### 6c. Add the keys in Cloudflare
+
+Open **Workers & Pages > mango-financial > Settings > Variables and Secrets**,
+click **Add**, choose type **Secret** for each, and save:
+
+| Name | Where to get it |
+| --- | --- |
+| `SUPABASE_URL` | Supabase **Project Settings > API**, Project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase **Project Settings > API Keys**, the `service_role` (secret) key |
+| `GEMINI_API_KEY` | Google AI Studio, **Get API key** |
+| `OPENROUTER_API_KEY` | openrouter.ai, **Keys** (optional backup) |
+| `STRIPE_SECRET_KEY` | Stripe **Developers > API keys** |
+| `STRIPE_WEBHOOK_SECRET` | the webhook endpoint from 6b |
+| `STRIPE_PRICE_SOLO`, `STRIPE_PRICE_FAMILY`, `STRIPE_PRICE_STARTUP`, `STRIPE_PRICE_ENTERPRISE` | the price IDs from 6b |
+
+These are runtime secrets, separate from the **Build** variables
+(`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`), which stay as they are.
+Never put a secret key in a `VITE_` variable. `BASE_URL` is already set in `wrangler.jsonc`.
+
+Secrets take effect without a rebuild. Check `https://mango.isaac-trinidad.work/api/health`:
+every key you added should read `true`.
+
+## 7. Enter the settings in another host
 
 Open your hosting provider's environment settings for Mango
 (Vercel: **Project > Settings > Environment Variables**;
@@ -72,10 +131,9 @@ Cloudflare: **Workers & Pages > your project > Settings > Variables and Secrets*
 Add each name from `.env.example` with its value, then redeploy.
 `VITE_` values are built into the app, so they only take effect after a new build.
 
-Leave `VITE_GEMINI_API_KEY` empty. The AI features then go through the server,
-which keeps the Gemini key private.
+The browser no longer calls Gemini directly, so there is no `VITE_GEMINI_API_KEY`.
 
-## 7. Check it works
+## 8. Check it works
 
 1. Open Mango and create an account.
 2. In Supabase, **Table Editor > user_profiles** should show one new row.
@@ -86,7 +144,7 @@ which keeps the Gemini key private.
 - Stripe keys and price IDs are separate. Use keys from a Stripe account meant for Mango.
 - The invoice email, recurring invoice and push notification routes in
   `src/app/api/` are written for a different server setup and are not served
-  by Mango's Express server yet. They are ready for the new variables, but they
+  by the Cloudflare Worker or Mango's Express server yet. They are ready for the new variables, but they
   won't run until they are wired in.
 - Those push notification routes use the Neon driver, so `DATABASE_URL` must be a
   Neon database if you turn them on.

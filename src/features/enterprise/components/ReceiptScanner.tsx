@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { aiGenerateMultimodal } from '../../../lib/api';
 
 // Define Transaction interface locally for self-containment, or import from a shared types file
 interface Transaction {
@@ -170,20 +171,8 @@ Example: [{"description":"Unknown - blurry receipt","amount":15.00,"category":"O
 
   // Attempt 1: Primary prompt with preprocessed image
   try {
-    const res = await fetch('/api/ai/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ 
-        prompt: primaryPrompt, 
-        multimodal: { data: base64Data, mimeType: 'image/jpeg' } 
-      }),
-    });
-    
-    if (!res.ok) throw new Error(`API returned ${res.status}`);
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    
-    const items = extractJsonArray(data.text);
+    const text = await aiGenerateMultimodal(primaryPrompt, base64Data, 'image/jpeg');
+    const items = extractJsonArray(text);
     if (items && items.length > 0) {
       return items;
     }
@@ -193,20 +182,8 @@ Example: [{"description":"Unknown - blurry receipt","amount":15.00,"category":"O
 
   // Attempt 2: Fallback prompt with enhanced instructions
   try {
-    const res = await fetch('/api/ai/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ 
-        prompt: fallbackPrompt, 
-        multimodal: { data: base64Data, mimeType: 'image/jpeg' } 
-      }),
-    });
-    
-    if (!res.ok) throw new Error(`API returned ${res.status}`);
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    
-    const items = extractJsonArray(data.text);
+    const text = await aiGenerateMultimodal(fallbackPrompt, base64Data, 'image/jpeg');
+    const items = extractJsonArray(text);
     if (items && items.length > 0) {
       return items;
     }

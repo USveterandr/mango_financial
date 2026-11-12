@@ -135,7 +135,7 @@ async function startServer() {
       let body: any;
 
       if (multimodal) {
-        url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiApiKey}`;
+        url = `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || 'gemini-3.6-flash'}:generateContent?key=${geminiApiKey}`;
         body = {
           contents: [{
             parts: [
@@ -145,7 +145,7 @@ async function startServer() {
           }]
         };
       } else {
-        url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiApiKey}`;
+        url = `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || 'gemini-3.6-flash'}:generateContent?key=${geminiApiKey}`;
         body = {
           contents: [{ parts: [{ text: prompt }] }],
           ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {})
@@ -189,7 +189,7 @@ async function startServer() {
           'X-Title': 'Mango'
         },
         body: JSON.stringify({
-          model: 'google/gemini-2.0-flash-001',
+          model: process.env.OPENROUTER_MODEL || 'google/gemini-omni-1.2-flash',
           messages: [
             ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
             { role: 'user', content: prompt }
@@ -343,7 +343,8 @@ async function startServer() {
       return res.status(500).json({ error: "Stripe is not configured." });
     }
 
-    const { userId, planId } = req.body;
+    const userId = await userIdFromRequest(req);
+    const { planId } = req.body;
     if (!userId) {
       return res.status(401).json({ error: "Authentication required." });
     }
@@ -400,7 +401,7 @@ async function startServer() {
       return res.status(500).json({ error: "Stripe is not configured." });
     }
 
-    const { userId } = req.body;
+    const userId = await userIdFromRequest(req);
     if (!userId) {
       return res.status(401).json({ error: "Authentication required." });
     }
