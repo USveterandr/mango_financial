@@ -1233,11 +1233,31 @@ function AppContent() {
     }
   };
 
-  // Top-bar tabs: open the tab, or the plans window when the plan doesn't include it
+  // Upgrade warning shown when someone opens a feature their plan doesn't include
+  const [upgradePrompt, setUpgradePrompt] = useState<{ feature: string; plan?: string } | null>(null);
+
+  const planDisplayName = (plan?: string) => {
+    const key = (plan || '').replace('+', '').trim().toLowerCase();
+    const names: Record<string, string> = {
+      solo: t.soloSaver,
+      family: t.familyFinance,
+      startup: t.startupSage,
+      enterprise: t.enterpriseEdge,
+    };
+    return names[key];
+  };
+
+  // Tabs: open the tab, or the upgrade warning when the plan doesn't include it
   const handleNavigateTab = (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => {
-    const gate = tab === 'employees' ? 'sharedBudgets' : tab === 'dashboard' ? null : 'invoicing';
-    if (gate && !canUseFeature(userProfile?.subscription || 'free', gate as any).allowed) {
-      setIsPricingModalOpen(true);
+    const gates = {
+      employees: { feature: 'sharedBudgets', plan: 'family', en: 'Employees', es: 'Empleados' },
+      invoices: { feature: 'invoicing', plan: 'startup', en: 'Invoices', es: 'Facturas' },
+      payroll: { feature: 'invoicing', plan: 'startup', en: 'Payroll', es: 'Nómina' },
+    } as const;
+    const gate = tab === 'dashboard' ? null : gates[tab];
+    if (gate && !canUseFeature(userProfile?.subscription || 'free', gate.feature).allowed) {
+      setIsMobileMenuOpen(false);
+      setUpgradePrompt({ feature: language === 'es' ? gate.es : gate.en, plan: gate.plan });
       return;
     }
     setActiveTab(tab);
@@ -1444,7 +1464,8 @@ function AppContent() {
         onOpenPricing={() => setIsPricingModalOpen(true)}
         onOpenHelp={() => setIsHelpOpen(true)}
         onOpenSettings={() => setIsCategoryModalOpen(true)}
-        onNavigate={(tab) => setActiveTab(tab)}
+        onNavigate={handleNavigateTab}
+        onLockedFeature={(feature, plan) => setUpgradePrompt({ feature, plan })}
         onOpenFeature={(feature) => {
           setIsMobileMenuOpen(false);
           handleOpenFeature(feature);
@@ -3116,6 +3137,55 @@ function AppContent() {
                   )}
                 >
                   {language === 'en' ? 'Confirm' : 'Confirmar'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Upgrade warning for paid features */}
+      <AnimatePresence>
+        {upgradePrompt && (
+          <div
+            className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+            onClick={() => setUpgradePrompt(null)}
+          >
+            <motion.div
+              role="alertdialog"
+              aria-labelledby="upgrade-prompt-title"
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              className="w-full max-w-sm bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100 rounded-3xl shadow-2xl p-6 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <ShieldAlert size={22} />
+                </div>
+                <h3 id="upgrade-prompt-title" className="text-lg font-bold">{t.upgradeRequired}</h3>
+              </div>
+              <p className="text-sm text-gray-600 dark:text-slate-300 leading-relaxed">
+                {language === 'es'
+                  ? `${upgradePrompt.feature} es una función de pago y tu plan actual no la incluye.${planDisplayName(upgradePrompt.plan) ? ` Actualiza a ${planDisplayName(upgradePrompt.plan)} o superior para desbloquearla.` : ' Actualiza tu plan para desbloquearla.'}`
+                  : `${upgradePrompt.feature} is a paid feature and your current plan doesn't include it.${planDisplayName(upgradePrompt.plan) ? ` Upgrade to ${planDisplayName(upgradePrompt.plan)} or higher to unlock it.` : ' Upgrade your plan to unlock it.'}`}
+              </p>
+              <div className="flex gap-2 pt-1">
+                <button
+                  onClick={() => setUpgradePrompt(null)}
+                  className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold text-gray-600 dark:text-slate-300 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 transition-colors"
+                >
+                  {language === 'es' ? 'Ahora no' : 'Not now'}
+                </button>
+                <button
+                  onClick={() => {
+                    setUpgradePrompt(null);
+                    setIsPricingModalOpen(true);
+                  }}
+                  className={cn("flex-1 px-4 py-3 rounded-xl text-sm font-bold text-white transition-all hover:opacity-90", theme.primary)}
+                >
+                  {t.upgradePlan}
                 </button>
               </div>
             </motion.div>
