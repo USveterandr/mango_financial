@@ -1,21 +1,37 @@
 import { supabase } from './supabase-auth';
 
+// An error from Mango's own server, with its HTTP status, so callers can tell
+// "the server isn't set up" or "too large" apart from "the AI couldn't read it".
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 // Calls Mango's own server (/api/...) with the signed-in user's Supabase token,
 // so the server knows who is asking. AI and Stripe keys never reach the browser.
 export async function apiPost<T = any>(path: string, body: unknown): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  const res = await fetch(path, {
+  let res: Response;
+  try {
+    res = await fetch(path, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify(body),
-  });
+    });
+  } catch {
+    throw new ApiError('Mango could not reach its server. Check your connection and try again.', 0);
+  }
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.error) {
-    throw new Error(json?.error || `Request failed (${res.status})`);
+    throw new ApiError(json?.error || `Request failed (${res.status})`, res.status);
   }
   return json as T;
 }

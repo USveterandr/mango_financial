@@ -52,7 +52,7 @@ const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 const TRIAL_DAYS: Record<string, number> = { solo: 7, family: 7, startup: 30, enterprise: 0 };
 
 const MAX_PROMPT_CHARS = 20_000;
-const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image
+const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
 
 // ---------- helpers ----------
 
@@ -135,8 +135,8 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
   if (multimodal) {
     const data = typeof multimodal.data === 'string' ? multimodal.data : '';
     const mimeType = typeof multimodal.mimeType === 'string' ? multimodal.mimeType : '';
-    if (!data || !/^image\/(jpeg|png|webp|heic|heif)$/.test(mimeType)) {
-      return json({ error: 'Only JPEG, PNG, WebP or HEIC images are supported.' }, 400);
+    if (!data || !/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(mimeType)) {
+      return json({ error: 'Only JPEG, PNG, WebP, HEIC images or PDF files are supported.' }, 400);
     }
     if (data.length > MAX_IMAGE_BASE64_CHARS) return json({ error: 'The image is too large.' }, 413);
     parts.push({ inlineData: { mimeType, data } });

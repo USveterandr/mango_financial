@@ -8,6 +8,7 @@ import {
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { aiGenerateMultimodal } from '../../../lib/api';
+import { prepareReceiptImage, receiptScanErrorMessage } from '../../../lib/receipt-image';
 
 // Define Transaction interface locally for self-containment, or import from a shared types file
 interface Transaction {
@@ -49,42 +50,6 @@ const CATEGORIES = [
 ];
 
 /**
- * Preprocesses an image for optimal OCR:
- * - Resizes to max 1600px (reduces payload, improves AI focus)
- * - Enhances contrast and brightness
- * - Converts to high-quality JPEG
- */
-function preprocessImageForOCR(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      const MAX_DIM = 1600;
-      let w = img.width;
-      let h = img.height;
-      if (w > MAX_DIM || h > MAX_DIM) {
-        const ratio = Math.min(MAX_DIM / w, MAX_DIM / h);
-        w = Math.round(w * ratio);
-        h = Math.round(h * ratio);
-      }
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) { reject(new Error('Canvas context unavailable')); return; }
-      // Draw with slight contrast/brightness boost for better OCR
-      ctx.filter = 'contrast(1.15) brightness(1.05)';
-      ctx.drawImage(img, 0, 0, w, h);
-      // High quality JPEG (0.92) - better for text/numbers than PNG
-      const base64 = canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
-      resolve(base64);
-      URL.revokeObjectURL(img.src);
-    };
-    img.onerror = () => reject(new Error('Failed to load image for preprocessing'));
-    img.src = URL.createObjectURL(file);
-  });
-}
-
-/**
  * Extracts JSON array from AI response text, handling markdown and edge cases.
  */
 function extractJsonArray(text: string): any[] | null {
@@ -107,22 +72,11 @@ function extractJsonArray(text: string): any[] | null {
 
 /**
  * Advanced OCR with image preprocessing, retry logic, and adaptive prompts.
- * Uses Gemini 2.0 Flash with structured output guidance.
+ * Sends the photo through Mango's server, which calls Gemini.
  */
 const performRealOCR = async (file: File, categories: string[]): Promise<Transaction[]> => {
-  // Step 1: Preprocess image for optimal OCR
-  let base64Data: string;
-  try {
-    base64Data = await preprocessImageForOCR(file);
-  } catch {
-    // Fallback: use raw base64 if preprocessing fails (e.g., PDF)
-    const reader = new FileReader();
-    base64Data = await new Promise<string>((resolve, reject) => {
-      reader.onloadend = () => resolve((reader.result as string).split(',')[1]);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
+  // Step 1: Shrink and sharpen the photo (PDFs are sent as they are)
+  const { data: base64Data, mimeType } = await prepareReceiptImage(file);
 
   const primaryPrompt = `You are an expert financial document OCR specialist. Analyze this image carefully and extract ALL financial data.
 
@@ -170,25 +124,22 @@ Categories available: ${categories.join(', ')}
 Example: [{"description":"Unknown - blurry receipt","amount":15.00,"category":"Other","date":"2026-03-28"}]`;
 
   // Attempt 1: Primary prompt with preprocessed image
-  try {
-    const text = await aiGenerateMultimodal(primaryPrompt, base64Data, 'image/jpeg');
+  // Server errors (not set up, signed out, too large) are thrown straight away.
+  {
+    const text = await aiGenerateMultimodal(primaryPrompt, base64Data, mimeType);
     const items = extractJsonArray(text);
     if (items && items.length > 0) {
       return items;
     }
-  } catch (err) {
-    console.warn('Primary OCR attempt failed:', err);
   }
 
   // Attempt 2: Fallback prompt with enhanced instructions
-  try {
-    const text = await aiGenerateMultimodal(fallbackPrompt, base64Data, 'image/jpeg');
+  {
+    const text = await aiGenerateMultimodal(fallbackPrompt, base64Data, mimeType);
     const items = extractJsonArray(text);
     if (items && items.length > 0) {
       return items;
     }
-  } catch (err) {
-    console.warn('Fallback OCR attempt failed:', err);
   }
 
   // All attempts failed
@@ -249,7 +200,10 @@ export function ReceiptScanner({
     } catch (error) {
       console.error('OCR failed:', error);
       setScanStep('error');
-      setErrorMessage("Oops! Our robots got confused by this document. Let's try another one!");
+      setErrorMessage(
+        receiptScanErrorMessage(error, 'en') ||
+        "Oops! Our robots got confused by this document. Let's try another one!"
+      );
     } finally {
       setIsScanning(false);
       URL.revokeObjectURL(url);
