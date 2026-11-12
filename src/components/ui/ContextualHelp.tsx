@@ -1,0 +1,261 @@
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { 
+  HelpCircle, X, Search, ChevronRight, MessageCircle, 
+  BookOpen, PlayCircle, ExternalLink, Phone, Mail,
+  LayoutDashboard, PieChart, Receipt, Users, Landmark
+} from 'lucide-react';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import { featureDocumentation } from '../help/featureData';
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+interface ContextualHelpProps {
+  currentView?: 'dashboard' | 'transactions' | 'invoices' | 'employees' | 'payroll' | 'tax' | 'settings';
+}
+
+export function ContextualHelp({ currentView = 'dashboard' }: ContextualHelpProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showContactOptions, setShowContactOptions] = useState(false);
+
+  const getContextualFeatures = () => {
+    const viewFeatureMap: Record<string, string[]> = {
+      dashboard: ['ai-dashboard', 'smart-budget', 'ai-insights', 'freedom-number', 'cashflow-prophet'],
+      transactions: ['transactions', 'document-scan'],
+      invoices: ['invoicing'],
+      employees: ['employees'],
+      payroll: ['payroll'],
+      tax: ['tax-vault', 'tax-report', 'tax-calculator', '1099-generator', 'audit-prep'],
+      settings: [],
+    };
+    
+    const featureSlugs = viewFeatureMap[currentView] || [];
+    return featureDocumentation.filter(f => featureSlugs.includes(f.slug));
+  };
+
+  const contextualFeatures = getContextualFeatures();
+  const searchResults = searchQuery 
+    ? featureDocumentation.filter(f => 
+        f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        f.description.toLowerCase().includes(searchQuery.toLowerCase())
+      )
+    : [];
+
+  const displayFeatures = searchQuery ? searchResults : contextualFeatures;
+
+  const quickActions = [
+    { icon: PlayCircle, label: 'Start Tutorial', color: 'bg-emerald-100 text-emerald-600' },
+    { icon: BookOpen, label: 'Browse All Features', color: 'bg-blue-100 text-blue-600' },
+    { icon: MessageCircle, label: 'Contact Support', color: 'bg-purple-100 text-purple-600' },
+  ];
+
+  return (
+    <>
+      <motion.button
+        initial={{ scale: 0 }}
+        animate={{ scale: 1 }}
+        whileHover={{ scale: 1.1 }}
+        whileTap={{ scale: 0.95 }}
+        onClick={() => setIsOpen(true)}
+        className="fixed bottom-6 right-6 z-50 w-14 h-14 bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-full shadow-lg hover:shadow-xl flex items-center justify-center transition-shadow"
+        aria-label="Open help"
+      >
+        <HelpCircle size={24} />
+      </motion.button>
+
+      <AnimatePresence>
+        {isOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-black/20 backdrop-blur-sm z-[60]"
+              onClick={() => setIsOpen(false)}
+            />
+            
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.95 }}
+              transition={{ duration: 0.2 }}
+              className="fixed bottom-24 right-6 z-[70] w-96 max-h-[70vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+            >
+              <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-gray-100">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center">
+                      <HelpCircle size={20} className="text-emerald-600" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-gray-900">Help Center</h3>
+                      <p className="text-xs text-gray-500">Get assistance anytime</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setIsOpen(false)}
+                    className="p-2 text-gray-400 hover:text-gray-600 hover:bg-white rounded-lg transition-colors"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder="Search for help..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm focus:ring-2 focus:ring-emerald-200 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                {displayFeatures.length > 0 ? (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+                      {searchQuery ? 'Search Results' : `Related to ${currentView}`}
+                    </p>
+                    {displayFeatures.slice(0, 5).map(feature => (
+                      <a
+                        key={feature.slug}
+                        href="#"
+                        className="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 transition-colors group"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center shrink-0">
+                          <LayoutDashboard size={16} className="text-emerald-600" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium text-gray-900 text-sm group-hover:text-emerald-600 transition-colors">
+                            {feature.name}
+                          </p>
+                          <p className="text-xs text-gray-500 truncate">{feature.description}</p>
+                        </div>
+                        <ChevronRight size={16} className="text-gray-300 group-hover:text-emerald-500 transition-colors" />
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-8">
+                    <div className="w-16 h-16 rounded-full bg-gray-100 flex items-center justify-center mx-auto mb-3">
+                      <Search size={24} className="text-gray-400" />
+                    </div>
+                    <p className="text-sm text-gray-500">No features found</p>
+                    <p className="text-xs text-gray-400 mt-1">Try a different search term</p>
+                  </div>
+                )}
+
+                {!searchQuery && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Quick Actions</p>
+                    {quickActions.map((action, index) => {
+                      const Icon = action.icon;
+                      return (
+                        <button
+                          key={index}
+                          className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 transition-colors"
+                        >
+                          <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center shrink-0", action.color)}>
+                            <Icon size={16} />
+                          </div>
+                          <span className="font-medium text-gray-900 text-sm">{action.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {!searchQuery && (
+                  <div className="pt-4 border-t border-gray-100">
+                    <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Need more help?</p>
+                    <div className="flex gap-2">
+                      <a
+                        href="mailto:isaac@isaac-trinidad.com"
+                        className="flex-1 flex items-center justify-center gap-2 p-3 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
+                      >
+                        <Mail size={16} className="text-gray-500" />
+                        <span className="text-sm text-gray-600">Email</span>
+                      </a>
+                      <button
+                        onClick={() => setShowContactOptions(true)}
+                        className="flex-1 flex items-center justify-center gap-2 p-3 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
+                      >
+                        <MessageCircle size={16} className="text-gray-500" />
+                        <span className="text-sm text-gray-600">Chat</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3 bg-gray-50 border-t border-gray-100">
+                <p className="text-xs text-center text-gray-400">
+                  Press <kbd className="px-1.5 py-0.5 bg-white rounded border border-gray-200 text-gray-600 font-mono">?</kbd> anywhere to open help
+                </p>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showContactOptions && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
+            onClick={() => setShowContactOptions(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 20 }}
+              className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full"
+              onClick={e => e.stopPropagation()}
+            >
+              <h3 className="text-lg font-bold text-gray-900 mb-4">Contact Support</h3>
+              <p className="text-sm text-gray-600 mb-4">
+                Our support team is available Monday-Friday, 9am-5pm EST.
+              </p>
+              <div className="space-y-3">
+                <a
+                  href="mailto:isaac@isaac-trinidad.com?subject=Help%20Request"
+                  className="flex items-center gap-3 p-4 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
+                >
+                  <Mail size={20} className="text-emerald-600" />
+                  <div>
+                    <p className="font-medium text-gray-900">Email Support</p>
+                    <p className="text-xs text-gray-500">isaac@isaac-trinidad.com</p>
+                  </div>
+                </a>
+                <a
+                  href="#"
+                  className="flex items-center gap-3 p-4 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
+                >
+                  <MessageCircle size={20} className="text-emerald-600" />
+                  <div>
+                    <p className="font-medium text-gray-900">Live Chat</p>
+                    <p className="text-xs text-gray-500">Available during business hours</p>
+                  </div>
+                </a>
+              </div>
+              <button
+                onClick={() => setShowContactOptions(false)}
+                className="w-full mt-4 py-2.5 text-gray-500 hover:text-gray-700 text-sm font-medium transition-colors"
+              >
+                Cancel
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}

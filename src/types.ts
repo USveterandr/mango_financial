@@ -1,0 +1,49 @@
+export interface Transaction {
+  id: string;
+  amount: number;
+  description: string;
+  category: string;
+  date: string;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  color: string;
+  budget: number;
+}
+
+export interface MonthlySummary {
+  month: string;
+  income: number;
+  expenses: number;
+}
+
+export interface UserProfile {
+  profession: string;
+  subscription: string;
+  isEarlyBird: boolean;
+  currency: string;
+  uid: string;
+  tutorialCompleted?: boolean;
+  autoInvest?: boolean;
+}
+
+export interface Goal {
+  id: string;
+  name: string;
+  targetAmount: number;
+  currentAmount: number;
+  deadline: string;
+  category: string;
+}
+
+export interface Message {
+  role: 'user' | 'model';
+  text: string;
+}
+export interface MonthlySummary {
+  month: string;
+  income: number;
+  expenses: number;
+}

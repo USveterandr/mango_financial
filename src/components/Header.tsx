@@ -1,0 +1,169 @@
+import React from 'react';
+import { Menu, Sun, Moon, Globe, CreditCard, Tag, HelpCircle, LogOut, User } from 'lucide-react';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+interface HeaderProps {
+  onMenuClick: () => void;
+  userProfile: any;
+  theme: any;
+  t: any;
+  setThemeMode: (mode: 'light' | 'dark') => void;
+  themeMode: 'light' | 'dark';
+  language: string;
+  setLanguage: (lang: 'en' | 'es') => void;
+  onPricingClick: () => void;
+  promoAvailable: boolean;
+  onCategoryClick: () => void;
+  onHelpClick: () => void;
+  onSignOut: () => void;
+  user: any;
+}
+
+export function Header({
+  onMenuClick,
+  userProfile,
+  theme,
+  t,
+  setThemeMode,
+  themeMode,
+  language,
+  setLanguage,
+  onPricingClick,
+  promoAvailable,
+  onCategoryClick,
+  onHelpClick,
+  onSignOut,
+  user,
+}: HeaderProps) {
+  return (
+    <header className="sticky top-0 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-gray-100 dark:border-slate-800">
+      <div className="app-container w-full mx-auto px-3 sm:px-4 md:px-6">
+        <div className="flex items-center justify-between h-16">
+          {/* Left: Menu + Logo */}
+          <div className="flex items-center gap-3">
+            <button
+              onClick={onMenuClick}
+              className="lg:hidden p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label="Open menu"
+            >
+              <Menu size={20} className="text-gray-600 dark:text-gray-300" />
+            </button>
+            <div className="flex items-center gap-2">
+              <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center", theme.primary)}>
+                <span className="text-white font-black text-sm">M</span>
+              </div>
+              <span className="font-bold text-lg text-gray-900 dark:text-white hidden sm:inline-block">Mango</span>
+            </div>
+          </div>
+
+          {/* Center: Navigation Tabs (desktop) */}
+          <nav className="hidden lg:flex items-center gap-1">
+            {['dashboard', 'employees', 'invoices', 'payroll'].map((tab) => (
+              <button
+                key={tab}
+                className={cn(
+                  "px-4 py-2 rounded-lg text-sm font-medium transition-colors capitalize",
+                  theme.bg === 'bg-white' 
+                    ? "text-gray-600 hover:text-gray-900 hover:bg-gray-100" 
+                    : "text-gray-400 hover:text-white hover:bg-slate-800"
+                )}
+              >
+                {tab}
+              </button>
+            ))}
+          </nav>
+
+          {/* Right: Actions */}
+          <div className="flex items-center gap-1 sm:gap-2">
+            {/* Theme Toggle */}
+            <button
+              onClick={() => setThemeMode(themeMode === 'light' ? 'dark' : 'light')}
+              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label="Toggle theme"
+            >
+              {themeMode === 'light' ? (
+                <Moon size={18} className="text-gray-500" />
+              ) : (
+                <Sun size={18} className="text-gray-400" />
+              )}
+            </button>
+
+            {/* Language Toggle */}
+            <div className="hidden md:flex bg-gray-100 dark:bg-slate-800 p-1 rounded-lg">
+              <button
+                onClick={() => setLanguage('en')}
+                className={cn(
+                  "px-2 py-1 rounded-md text-xs font-bold transition-all",
+                  language === 'en'
+                    ? "bg-white dark:bg-slate-700 shadow-sm text-gray-900 dark:text-white"
+                    : "text-gray-500 dark:text-gray-400"
+                )}
+              >
+                EN
+              </button>
+              <button
+                onClick={() => setLanguage('es')}
+                className={cn(
+                  "px-2 py-1 rounded-md text-xs font-bold transition-all",
+                  language === 'es'
+                    ? "bg-white dark:bg-slate-700 shadow-sm text-gray-900 dark:text-white"
+                    : "text-gray-500 dark:text-gray-400"
+                )}
+              >
+                ES
+              </button>
+            </div>
+
+            {/* Pricing */}
+            <button
+              onClick={onPricingClick}
+              className={cn("hidden sm:flex p-2 rounded-xl transition-all relative", theme.bg, theme.text)}
+            >
+              <CreditCard size={18} />
+              {userProfile?.subscription === 'free' && promoAvailable && (
+                <span className="absolute -top-1 -right-1 w-3 h-3 bg-rose-500 rounded-full" />
+              )}
+            </button>
+
+            {/* Categories */}
+            <button
+              onClick={onCategoryClick}
+              className={cn("hidden sm:flex p-2 rounded-xl transition-all", theme.bg, theme.text)}
+              title={t.manageCategories}
+            >
+              <Tag size={18} />
+            </button>
+
+            {/* Help */}
+            <button
+              onClick={onHelpClick}
+              className="hidden md:flex p-2 text-gray-400 hover:text-emerald-600 transition-colors"
+              title="Help Center"
+            >
+              <HelpCircle size={18} />
+            </button>
+
+            {/* Sign Out */}
+            <button
+              onClick={onSignOut}
+              className="hidden md:flex p-2 text-gray-400 hover:text-rose-600 transition-colors"
+              title={t.signOut}
+            >
+              <LogOut size={18} />
+            </button>
+
+            {/* Avatar */}
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center ml-1">
+              <User size={16} className="text-white" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+  );
+}

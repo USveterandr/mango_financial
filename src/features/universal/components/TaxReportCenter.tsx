@@ -1,0 +1,179 @@
+import React, { useMemo } from 'react';
+import { motion } from 'motion/react';
+import { FileText, Download, Calculator, Receipt, TrendingUp, AlertCircle } from 'lucide-react';
+
+interface TaxReportCenterProps {
+  transactions: any[];
+  totalIncome: number;
+  totalExpenses: number;
+  currencySymbol: string;
+  onOpenFeature?: (feature: string) => void;
+}
+
+export function TaxReportCenter({
+  transactions,
+  totalIncome,
+  totalExpenses,
+  currencySymbol,
+  onOpenFeature,
+}: TaxReportCenterProps) {
+  const taxData = useMemo(() => {
+    const now = new Date();
+    const yearStart = new Date(now.getFullYear(), 0, 1);
+    const ytdTransactions = transactions.filter((t: any) => new Date(t.date) >= yearStart);
+    
+    const ytdIncome = ytdTransactions
+      .filter((t: any) => t.category === 'Income' || t.category === 'Ingresos')
+      .reduce((sum: number, t: any) => sum + t.amount, 0);
+    
+    const ytdExpenses = ytdTransactions
+      .filter((t: any) => t.category !== 'Income' && t.category !== 'Ingresos')
+      .reduce((sum: number, t: any) => sum + Math.abs(t.amount), 0);
+    
+    const estimatedTax = ytdIncome * 0.25;
+    const netIncome = ytdIncome - ytdExpenses;
+    
+    const expensesByCategory = ytdTransactions
+      .filter((t: any) => t.category !== 'Income' && t.category !== 'Ingresos')
+      .reduce((acc: Record<string, number>, t: any) => {
+        acc[t.category] = (acc[t.category] || 0) + Math.abs(t.amount);
+        return acc;
+      }, {});
+
+    return {
+      ytdIncome,
+      ytdExpenses,
+      estimatedTax,
+      netIncome,
+      expensesByCategory,
+      ytdTransactionCount: ytdTransactions.length,
+    };
+  }, [transactions]);
+
+  const topDeductions = useMemo(() => {
+    return Object.entries(taxData.expensesByCategory)
+      .sort(([, a], [, b]) => (b as number) - (a as number))
+      .slice(0, 5)
+      .map(([category, amount]) => ({ category, amount }));
+  }, [taxData.expensesByCategory]);
+
+  return (
+    <div className="space-y-4 sm:space-y-6 h-full">
+      {/* Tax Summary Card */}
+      <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl p-6 border border-blue-100">
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-xl bg-blue-500 flex items-center justify-center">
+              <FileText size={24} className="text-white" />
+            </div>
+            <div>
+              <h4 className="font-bold text-lg text-blue-900">Tax Report</h4>
+              <p className="text-sm text-blue-600">{new Date().getFullYear()} YTD</p>
+            </div>
+          </div>
+          <motion.button
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors"
+          >
+            <Download size={16} />
+            Export
+          </motion.button>
+        </div>
+
+        {/* Tax Summary Grid - Responsive for all screens */}
+        <div className="w-full mb-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Income */}
+            <div className="bg-white rounded-xl p-4 shadow-sm hover:z-10 transition-all">
+              <p className="text-sm text-blue-600 font-semibold uppercase tracking-wider mb-2">Income</p>
+              <p className="text-2xl font-bold text-blue-900 break-words truncate" title={`${currencySymbol}${taxData.ytdIncome.toLocaleString()}`}>{currencySymbol}{taxData.ytdIncome.toLocaleString()}</p>
+            </div>
+            
+            {/* Expenses */}
+            <div className="bg-white rounded-xl p-4 shadow-sm hover:z-10 transition-all">
+              <p className="text-sm text-rose-600 font-semibold uppercase tracking-wider mb-2">Expenses</p>
+              <p className="text-2xl font-bold text-rose-700 break-words truncate" title={`${currencySymbol}${taxData.ytdExpenses.toLocaleString()}`}>{currencySymbol}{taxData.ytdExpenses.toLocaleString()}</p>
+            </div>
+            
+            {/* Est. Tax */}
+            <div className="bg-white rounded-xl p-4 shadow-sm hover:z-10 transition-all">
+              <p className="text-sm text-amber-600 font-semibold uppercase tracking-wider mb-2">Est. Tax</p>
+              <p className="text-2xl font-bold text-amber-700 break-words truncate" title={`${currencySymbol}${taxData.estimatedTax.toLocaleString()}`}>{currencySymbol}{taxData.estimatedTax.toLocaleString()}</p>
+            </div>
+            
+            {/* Net */}
+            <div className="bg-white rounded-xl p-4 shadow-sm hover:z-10 transition-all">
+              <p className="text-sm text-emerald-600 font-semibold uppercase tracking-wider mb-2">Net</p>
+              <p className="text-2xl font-bold text-emerald-700 break-words truncate" title={`${currencySymbol}${taxData.netIncome.toLocaleString()}`}>{currencySymbol}{taxData.netIncome.toLocaleString()}</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Top Deductions */}
+        <div className="bg-white rounded-xl p-4 shadow-sm">
+          <div className="flex items-center gap-2 mb-4">
+            <Receipt size={18} className="text-blue-600" />
+            <span className="font-semibold text-blue-900 text-sm">Top Deductions</span>
+          </div>
+          <div className="space-y-2">
+            {topDeductions.map((deduction, index) => (
+              <div key={index} className="flex items-center justify-between py-1 border-b border-gray-100 last:border-0">
+                <span className="text-sm text-blue-700">{deduction.category}</span>
+                <span className="text-sm font-bold text-blue-900">{currencySymbol}{deduction.amount.toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Quick Tax Tools - Fixed grid layout */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <motion.button
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.98 }}
+          onClick={() => onOpenFeature?.('taxCalculator')}
+          className="flex items-center gap-4 bg-white p-4 rounded-2xl border border-blue-100 shadow-sm hover:shadow-md transition-all"
+        >
+          <div className="w-12 h-12 rounded-xl bg-blue-100 flex items-center justify-center flex-shrink-0">
+            <Calculator size={24} className="text-blue-600" />
+          </div>
+          <div className="text-left min-w-0">
+            <p className="font-bold text-blue-900 text-base">Tax Calculator</p>
+            <p className="text-xs text-blue-500">Estimate quarterly</p>
+          </div>
+        </motion.button>
+
+        <motion.button
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.98 }}
+          onClick={() => onOpenFeature?.('generator1099')}
+          className="flex items-center gap-4 bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow-md transition-all"
+        >
+          <div className="w-12 h-12 rounded-xl bg-emerald-100 flex items-center justify-center flex-shrink-0">
+            <TrendingUp size={24} className="text-emerald-600" />
+          </div>
+          <div className="text-left min-w-0">
+            <p className="font-bold text-emerald-900 text-base">1099 Generator</p>
+            <p className="text-xs text-emerald-500">For contractors</p>
+          </div>
+        </motion.button>
+
+        <motion.button
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.98 }}
+          onClick={() => onOpenFeature?.('auditPrep')}
+          className="flex items-center gap-4 bg-white p-4 rounded-2xl border border-amber-100 shadow-sm hover:shadow-md transition-all"
+        >
+          <div className="w-12 h-12 rounded-xl bg-amber-100 flex items-center justify-center flex-shrink-0">
+            <AlertCircle size={24} className="text-amber-600" />
+          </div>
+          <div className="text-left min-w-0">
+            <p className="font-bold text-amber-900 text-base">Audit Prep</p>
+            <p className="text-xs text-amber-500">Organize records</p>
+          </div>
+        </motion.button>
+      </div>
+    </div>
+  );
+}

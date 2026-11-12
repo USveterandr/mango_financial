@@ -1,2 +1,3 @@
-# mango_financial
-An app that help individual track their expenses, create budget, and plan for retirement
+# Mango
+
+An app that helps people track their expenses, create a budget, and plan for retirement.

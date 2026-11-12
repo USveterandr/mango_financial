@@ -1,0 +1,5 @@
+{
+  "name": "Mango",
+  "description": "Master your money with Mango. Scan receipts, chat with our financial assistant, and get real-time insights.",
+  "requestFramePermissions": ["camera"]
+}
