@@ -5,7 +5,7 @@ import { getPlanConfig, canUseFeature } from './config/plans';
 import { detectDeviceCurrency, getCurrencySymbol, formatCurrencyValue } from './config/currency';
 import * as db from './lib/db';
 import { supabase } from './lib/supabase-auth';
-import { geminiGenerateText, geminiMultimodal } from './lib/gemini';
+import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiPost } from './lib/api';
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
 import { RoundUpWidget } from './features/universal/components/RoundUpWidget';
@@ -30,48 +30,7 @@ import { AuditPrep } from './features/universal/components/AuditPrep';
 import { FinancialGoals } from './features/universal/components/FinancialGoals';
 import { MoneyToolsHub, MONEY_TOOLS } from './features/money-tools/MoneyToolsHub';
 
-const aiGenerate = async (prompt: string, systemPrompt?: string): Promise<string> => {
-  try {
-    return await geminiGenerateText(prompt, systemPrompt);
-  } catch (error) {
-    console.warn('Direct Gemini failed, trying via API route...');
-    const res = await fetch('/api/ai/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, systemPrompt }),
-    });
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    return data.text || '';
-  }
-};
 
-const aiGenerateMultimodal = async (prompt: string, base64Data: string, mimeType: string): Promise<string> => {
-  try {
-    return await geminiMultimodal(prompt, base64Data, mimeType);
-  } catch (error) {
-    console.warn('Direct multimodal Gemini failed, trying via API route...');
-    const res = await fetch('/api/ai/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, multimodal: { data: base64Data, mimeType } }),
-    });
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    return data.text || '';
-  }
-};
-
-const aiOpenRouter = async (prompt: string, systemPrompt?: string): Promise<string> => {
-  const res = await fetch('/api/ai/openrouter', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, systemPrompt }),
-  });
-  const data = await res.json();
-  if (data.error) throw new Error(data.error);
-  return data.text || '';
-};
 import { 
   Plus, 
   Wallet, 
@@ -757,20 +716,15 @@ function AppContent() {
     setIsCheckoutLoading(true);
     setLimitWarning(null);
     try {
-      const res = await fetch('/api/create-checkout-session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ planId, userId: user.id }),
-      });
-      const data = await res.json();
+      const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId });
       if (data.url) {
         window.location.href = data.url;
       } else {
-        setLimitWarning(data.error || t.checkoutFailed);
+        setLimitWarning(t.checkoutFailed);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Checkout error:', error);
-      setLimitWarning(t.checkoutFailed);
+      setLimitWarning(error?.message || t.checkoutFailed);
     } finally {
       setIsCheckoutLoading(false);
     }
@@ -781,20 +735,16 @@ function AppContent() {
     if (!user) return;
     setIsCheckoutLoading(true);
     try {
-      const res = await fetch('/api/create-portal-session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: user.id }),
-      });
-      const data = await res.json();
+      const data = await apiPost<{ url?: string }>('/api/create-portal-session', {});
       if (data.url) {
         window.location.href = data.url;
       } else {
-        window.navigator.vibrate?.([100, 50, 100]);
-        setLimitWarning(data.error || t.checkoutFailed);
+        setLimitWarning(t.checkoutFailed);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Portal error:', error);
+      window.navigator.vibrate?.([100, 50, 100]);
+      setLimitWarning(error?.message || t.checkoutFailed);
     } finally {
       setIsCheckoutLoading(false);
     }

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import { translations, type Language } from './translations';
 import { canUseFeature } from './config/plans';
+import { aiGenerate, aiOpenRouter } from './lib/api';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { 
@@ -51,50 +52,6 @@ export interface Goal {
   currentAmount: number;
   deadline: string;
   completed: boolean;
-}
-
-// AI Helper functions
-async function aiGenerate(prompt: string, systemPrompt?: string): Promise<string> {
-  try {
-    const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
-    const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
-    
-    const contents = [{ role: 'user', parts: [{ text: prompt }] }];
-    if (systemPrompt) {
-      contents.unshift({ role: 'model', parts: [{ text: systemPrompt }] });
-    }
-
-    const response = await fetch(`${GEMINI_API_URL}?key=${GEMINI_API_KEY}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents, generationConfig: { temperature: 0.7, maxOutputTokens: 2048 } }),
-    });
-
-    if (!response.ok) throw new Error('Gemini API error');
-    const data = await response.json();
-    return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  } catch {
-    // Fallback to API route
-    const res = await fetch('/api/ai/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, systemPrompt }),
-    });
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    return data.text || '';
-  }
-}
-
-async function aiOpenRouter(prompt: string, systemPrompt?: string): Promise<string> {
-  const res = await fetch('/api/ai/openrouter', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, systemPrompt }),
-  });
-  const data = await res.json();
-  if (data.error) throw new Error(data.error);
-  return data.text || '';
 }
 
 interface FinancialContextType {
