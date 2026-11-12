@@ -22,6 +22,8 @@ interface HeaderProps {
   onHelpClick: () => void;
   onSignOut: () => void;
   user: any;
+  activeTab?: string;
+  onNavigate?: (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => void;
 }
 
 export function Header({
@@ -39,6 +41,8 @@ export function Header({
   onHelpClick,
   onSignOut,
   user,
+  activeTab,
+  onNavigate,
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-gray-100 dark:border-slate-800">
@@ -63,14 +67,17 @@ export function Header({
 
           {/* Center: Navigation Tabs (desktop) */}
           <nav className="hidden lg:flex items-center gap-1">
-            {['dashboard', 'employees', 'invoices', 'payroll'].map((tab) => (
+            {(['dashboard', 'employees', 'invoices', 'payroll'] as const).map((tab) => (
               <button
                 key={tab}
+                onClick={() => onNavigate?.(tab)}
+                aria-current={activeTab === tab ? 'page' : undefined}
                 className={cn(
                   "px-4 py-2 rounded-lg text-sm font-medium transition-colors capitalize",
                   theme.bg === 'bg-white' 
                     ? "text-gray-600 hover:text-gray-900 hover:bg-gray-100" 
-                    : "text-gray-400 hover:text-white hover:bg-slate-800"
+                    : "text-gray-400 hover:text-white hover:bg-slate-800",
+                  activeTab === tab && "text-emerald-600 dark:text-emerald-400"
                 )}
               >
                 {tab}

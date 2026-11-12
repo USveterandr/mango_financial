@@ -48,6 +48,7 @@ interface LuxuryMenuProps {
   onNavigate: (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => void;
   onOpenFeature: (feature: 'freedomNumber' | 'taxVault' | 'roundUps' | 'cashflowProphet' | 'familyHub' | 'invoices' | 'taxReports' | 'payroll' | 'vendorNegotiator' | 'departmentalBuckets' | 'receiptScanner' | 'fridayMeeting' | 'apiAccess' | 'dedicatedManager' | 'whiteLabel' | 'prioritySupport') => void;
   activeTab: string;
+  onLockedFeature?: (feature: string, planRequired?: string) => void;
 }
 
 interface MenuItemProps {
@@ -67,11 +68,10 @@ function MenuItem({ icon: Icon, label, description, badge, badgeColor = 'bg-ambe
   return (
     <button
       onClick={onClick}
-      disabled={locked}
       className={cn(
         "w-full flex items-center gap-4 p-4 rounded-2xl transition-all duration-200",
         locked 
-          ? "opacity-50 cursor-not-allowed" 
+          ? "opacity-50 hover:opacity-70" 
           : "hover:bg-gradient-to-r hover:from-amber-50/50 hover:to-orange-50/50 active:scale-[0.98]"
       )}
     >
@@ -155,7 +155,8 @@ export function LuxuryMenu({
   onOpenSettings,
   onNavigate,
   onOpenFeature,
-  activeTab
+  activeTab,
+  onLockedFeature
 }: LuxuryMenuProps) {
   const [activeSection, setActiveSection] = useState<'main' | 'features' | 'settings'>('main');
   const plan = getPlanConfig(userProfile?.subscription || 'free');
@@ -179,6 +180,13 @@ export function LuxuryMenu({
       document.body.style.overflow = '';
     };
   }, [isOpen]);
+
+  // A locked item explains that it needs a paid plan instead of doing nothing
+  const handleLocked = (label: string, planRequired?: string) => {
+    onClose();
+    if (onLockedFeature) onLockedFeature(label, planRequired);
+    else onOpenPricing();
+  };
 
   const handleNavigate = (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => {
     onNavigate(tab);
@@ -406,7 +414,7 @@ export function LuxuryMenu({
                         icon={item.icon}
                         label={item.label}
                         description={item.description}
-                        onClick={item.locked ? undefined : item.onClick}
+                        onClick={item.locked ? () => handleLocked(item.label, item.planRequired) : item.onClick}
                         locked={item.locked}
                         planRequired={item.planRequired}
                       />
@@ -440,7 +448,7 @@ export function LuxuryMenu({
                             description={feature.description}
                             locked={isLocked}
                             planRequired={isLocked ? `${feature.plan}+` : undefined}
-                            onClick={!isLocked && feature.featureKey ? () => { onClose(); onOpenFeature(feature.featureKey); } : undefined}
+                            onClick={isLocked ? () => handleLocked(feature.label, feature.plan) : () => { onClose(); onOpenFeature(feature.featureKey); }}
                           />
                         </motion.div>
                       );
@@ -494,7 +502,7 @@ export function LuxuryMenu({
                         label="What's New"
                         description="See the latest features"
                         isNew
-                        onClick={() => {}}
+                        onClick={() => { onClose(); onOpenHelp(); }}
                       />
                     </div>
                   </div>

@@ -1,6 +1,14 @@
 @import "tailwindcss";
 
 @layer base {
+  /* Light panels and fields that have no dark-mode background stay light in
+     dark mode, so give them dark text. Otherwise they inherit the page's light
+     dark-mode text and what people type is white on white. */
+  .bg-white:not([class*="dark:bg-"]),
+  :is(input, textarea, select):is(.bg-white, .bg-gray-50, .bg-gray-100):not([class*="dark:bg-"]) {
+    color: var(--color-gray-900);
+  }
+
   :root {
     --color-primary: #10b981;
     --color-secondary: #6366f1;
