@@ -113,6 +113,8 @@ export async function insertTransaction(tx: {
     .insert(tx)
     .select()
     .single();
+  // Surface the failure so the app can tell the person it wasn't saved
+  if (error) throw error;
   return data || null;
 }
 
@@ -124,6 +126,7 @@ export async function updateTransaction(id: string, updates: { amount?: number; 
     .eq('id', id)
     .select()
     .single();
+  if (error) throw error;
   return data || null;
 }
 
