@@ -9,9 +9,27 @@ import compression from "compression";
 import Stripe from "stripe";
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://tblltpsyidnidyokbtoj.supabase.co';
-const supabaseKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRibGx0cHN5aWRuaWR5b2tidG9qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM0MzYwOTcsImV4cCI6MjA4OTAxMjA5N30.BvS7wW6JjyVWLdWTZKKX8519smBqknkC_TjjkkKKLV0';
-const serverSupabase = createClient(supabaseUrl, supabaseKey);
+// Mango's own Supabase project (see docs/BACKEND_SETUP.md). The server uses the
+// service role key because row level security keeps the anon key to the
+// signed-in user's own rows. Never expose SUPABASE_SERVICE_ROLE_KEY to the browser.
+const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const serverSupabase = supabaseUrl && supabaseServiceKey
+  ? createClient(supabaseUrl, supabaseServiceKey, { auth: { persistSession: false, autoRefreshToken: false } })
+  : null;
+if (!serverSupabase) {
+  console.warn('Mango: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not set; the server runs without a database.');
+}
+
+// Reads "Authorization: Bearer <Supabase access token>" and returns the user's id,
+// or null when the token is missing or not valid.
+async function userIdFromRequest(req: express.Request): Promise<string | null> {
+  const header = String(req.headers['authorization'] || '');
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token || !serverSupabase) return null;
+  const { data, error } = await serverSupabase.auth.getUser(token);
+  return error || !data.user ? null : data.user.id;
+}
 
 // Stripe client
 const stripeSecretKey = process.env.STRIPE_SECRET_KEY || '';
@@ -262,8 +280,7 @@ async function startServer() {
   });
 
   app.post("/api/user/tutorial/progress", async (req, res) => {
-    const authHeader = req.headers['authorization'] || '';
-    const userId = authHeader.replace('Bearer ', '');
+    const userId = await userIdFromRequest(req);
     if (!userId) {
       return res.status(401).json({ error: 'Authentication required' });
     }
@@ -288,8 +305,7 @@ async function startServer() {
   });
 
   app.get("/api/user/tutorial/progress", async (req, res) => {
-    const authHeader = req.headers['authorization'] || '';
-    const userId = authHeader.replace('Bearer ', '');
+    const userId = await userIdFromRequest(req);
     if (!userId) {
       return res.status(401).json({ error: 'Authentication required' });
     }
@@ -517,14 +533,13 @@ async function startServer() {
     }
 
     if (!serverSupabase) {
-      console.error('Delete failed: Database not connected. VITE_SUPABASE_URL env var is not set.');
-      return res.status(500).json({ error: "Database not connected. Please check your VITE_SUPABASE_URL environment variable." });
+      console.error('Delete failed: Database not connected. SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not set.');
+      return res.status(500).json({ error: "Database not connected. Please check the SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY environment variables." });
     }
 
     try {
       // Verify the transaction belongs to the requesting user
-      const authHeader = req.headers['authorization'] || '';
-      const userId = authHeader.replace('Bearer ', '');
+      const userId = await userIdFromRequest(req);
       if (!userId) {
         return res.status(401).json({ error: "Authentication required." });
       }

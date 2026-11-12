@@ -1,3 +1,4 @@
+-- Push notification tables. Runs after 20261112000002_invoicing.sql.
 -- Push notification device tokens table
 CREATE TABLE IF NOT EXISTS device_tokens (
   id SERIAL PRIMARY KEY,

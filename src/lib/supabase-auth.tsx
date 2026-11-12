@@ -1,10 +1,18 @@
 import React from 'react';
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://tblltpsyidnidyokbtoj.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRibGx0cHN5aWRuaWR5b2tidG9qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM0MzYwOTcsImV4cCI6MjA4OTAxMjA5N30.BvS7wW6JjyVWLdWTZKKX8519smBqknkC_TjjkkKKLV0';
+// Mango's own Supabase project. Set both in .env (local) or your host's
+// environment settings. See docs/BACKEND_SETUP.md.
+const supabaseUrl: string = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseAnonKey: string = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 
-export const supabase: SupabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+if (!isSupabaseConfigured) {
+  console.error('Mango: VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are not set, so sign-in and saving are off. See docs/BACKEND_SETUP.md.');
+}
+
+// createClient needs a URL, so an unconfigured app gets a placeholder that never answers.
+export const supabase: SupabaseClient = createClient(supabaseUrl || 'https://supabase-not-configured.invalid', supabaseAnonKey || 'not-configured', {
   auth: {
     flowType: 'pkce',
     autoRefreshToken: true,
