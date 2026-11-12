@@ -6,6 +6,7 @@ import { detectDeviceCurrency, getCurrencySymbol, formatCurrencyValue } from './
 import * as db from './lib/db';
 import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiPost } from './lib/api';
+import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
 import { RoundUpWidget } from './features/universal/components/RoundUpWidget';
@@ -936,103 +937,92 @@ function AppContent() {
 
     setIsScanning(true);
     setOcrProgress(5);
+    const input = e.target;
     try {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
+      // Shrink phone photos before upload so they stay well under the server's size limit.
+      const { data: base64Data, mimeType } = await prepareReceiptImage(file);
+      setOcrProgress(15);
+      const categoryNames = categories.map(c => c.name).join(", ");
+
+      // 1. Store the document (best effort; a storage problem shouldn't stop the scan)
+      const docRef = {
+        id: crypto.randomUUID(),
+        user_id: user.id,
+        file_name: file.name,
+        file_type: mimeType,
+        file_data: `data:${mimeType};base64,${base64Data}`,
+        uploaded_at: new Date().toISOString()
+      };
+      db.insertDocument(docRef)
+        .then(saved => { if (saved) setUploadedDocuments(prev => [...prev, docRef.id]); })
+        .catch(err => console.error('Error storing receipt:', err));
+
+      // 2. Perform OCR with one retry. Server errors (not set up, signed out,
+      // too large) are thrown straight away so the person sees the real reason.
+      const getExtractedItems = async (prompt: string) => {
+        const text = await aiGenerateMultimodal(prompt, base64Data, mimeType);
         try {
-          const fullResult = reader.result as string;
-          setOcrProgress(15);
-          const base64Data = fullResult.split(',')[1];
-          const categoryNames = categories.map(c => c.name).join(", ");
-          
-          // 1. Store the document immediately for storage
-          const docRef = {
-            id: crypto.randomUUID(),
-            user_id: user.id,
-            file_name: file.name,
-            file_type: file.type,
-            file_data: fullResult,
-            uploaded_at: new Date().toISOString()
-          };
-          await db.insertDocument(docRef);
-          setUploadedDocuments(prev => [...prev, docRef.id]);
-
-          // 2. Perform Advanced OCR with auto-retry
-          const getExtractedItems = async (prompt: string) => {
-            try {
-              const text = await aiGenerateMultimodal(prompt, base64Data, file.type);
-              // More aggressive cleaning of the AI response to find the JSON array
-              const cleanText = text.replace(/```json/gi, '').replace(/```/g, '').trim();
-              const jsonMatch = cleanText.match(/\[[\s\S]*?\]/);
-
-              if (jsonMatch) {
-                const parsed = JSON.parse(jsonMatch[0]);
-                return Array.isArray(parsed) ? parsed : [];
-              }
-
-              if (cleanText.startsWith('[')) {
-                const parsed = JSON.parse(cleanText);
-                return Array.isArray(parsed) ? parsed : [];
-              }
-
-              console.warn('No JSON array found in OCR response:', text);
-              return [];
-            } catch (parseErr) {
-              console.error('Failed to parse OCR response:', parseErr);
-              return [];
-            }
-          };
-
-          // Attempt 1: primary prompt
-          setOcrProgress(45);
-          let items = await getExtractedItems(translations[language].scanPrompt(categoryNames));
-
-          // Attempt 2: fallback prompt if no items found
-          if (!items || items.length === 0) {
-            setOcrProgress(70);
-            console.warn('OCR Attempt 1 yielded no results. Retrying with fallback prompt...');
-            items = await getExtractedItems(translations[language].scanPromptFallback(categoryNames));
+          // More aggressive cleaning of the AI response to find the JSON array
+          const cleanText = text.replace(/```json/gi, '').replace(/```/g, '').trim();
+          const jsonMatch = cleanText.match(/\[[\s\S]*\]/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]);
+            return Array.isArray(parsed) ? parsed : [];
           }
-
-          if (items.length > 0) {
-            const mappedScannedTxs: Transaction[] = items.map((item: any) => ({
-              id: crypto.randomUUID(),
-              amount: Math.abs(parseFloat(item.amount)) || 0,
-              description: item.description || 'Scanned Item',
-              category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
-              date: item.date || new Date().toISOString()
-            }));
-
-            setPendingOcrTransactions(mappedScannedTxs);
-            setOcrProgress(100);
-            setIsVerifyModalOpen(true);
-            setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + 1 }));
-          } else {
-            throw new Error("No transactions could be identified even after retry.");
-          }
-        } catch (err) {
-          console.error('OCR Processing Error:', err);
-          setLimitWarning(
-            language === 'en'
-              ? 'Could not read the receipt clearly. Try a clearer photo or enter manually.'
-              : 'No se pudo leer el recibo con claridad. Intenta con una foto más clara.'
-          );
-          setTimeout(() => {
-            setIsAddTransactionModalOpen(true);
-          }, 2000);
+          console.warn('No JSON array found in OCR response:', text);
+          return [];
+        } catch (parseErr) {
+          console.error('Failed to parse OCR response:', parseErr);
+          return [];
         }
       };
-      reader.readAsDataURL(file);
+
+      // Attempt 1: primary prompt
+      setOcrProgress(45);
+      let items = await getExtractedItems(translations[language].scanPrompt(categoryNames));
+
+      // Attempt 2: fallback prompt if no items found
+      if (!items || items.length === 0) {
+        setOcrProgress(70);
+        console.warn('OCR Attempt 1 yielded no results. Retrying with fallback prompt...');
+        items = await getExtractedItems(translations[language].scanPromptFallback(categoryNames));
+      }
+
+      if (items.length > 0) {
+        const mappedScannedTxs: Transaction[] = items.map((item: any) => ({
+          id: crypto.randomUUID(),
+          amount: Math.abs(parseFloat(item.amount)) || 0,
+          description: item.description || 'Scanned Item',
+          category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
+          date: item.date || new Date().toISOString()
+        }));
+
+        setPendingOcrTransactions(mappedScannedTxs);
+        setOcrProgress(100);
+        setIsVerifyModalOpen(true);
+        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + 1 }));
+      } else {
+        setLimitWarning(
+          language === 'en'
+            ? 'Could not read the receipt clearly. Try a clearer photo or enter manually.'
+            : 'No se pudo leer el recibo con claridad. Intenta con una foto más clara.'
+        );
+        setTimeout(() => {
+          setIsAddTransactionModalOpen(true);
+        }, 2000);
+      }
     } catch (error) {
       console.error('Error scanning receipt:', error);
-      setOcrProgress(0);
       // Play preloaded error sound
       (errorAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
-      setLimitWarning(language === 'en' ? 'Scanning failed. Please ensure the photo is clear.' : 'Error al escanear. Asegúrate de que la foto sea clara.');
+      setLimitWarning(
+        receiptScanErrorMessage(error, language) ||
+        (language === 'en' ? 'Scanning failed. Please ensure the photo is clear.' : 'Error al escanear. Asegúrate de que la foto sea clara.')
+      );
     } finally {
       setIsScanning(false);
       setOcrProgress(0);
-      e.target.value = '';
+      input.value = '';
     }
   };
 
