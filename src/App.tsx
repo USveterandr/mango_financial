@@ -18,6 +18,7 @@ import { HelpCenter } from './components/help/HelpCenter';
 import { TutorialWizard } from './components/onboarding/TutorialWizard';
 import { ContextualHelp } from './components/ui/ContextualHelp';
 import { LuxuryMenu } from './components/ui/LuxuryMenu';
+import { InstallAppButton } from './components/InstallAppButton';
 import { Header } from './components/Header';
 import { VendorNegotiator } from './features/entrepreneur/components/VendorNegotiator';
 import { DepartmentalBuckets } from './features/enterprise/components/DepartmentalBuckets';
@@ -1411,6 +1412,9 @@ function AppContent() {
             <p className="text-sm text-gray-500 mt-1 font-medium">Your Money, AI-Powered.</p>
           </div>
           <AuthModal />
+          <div className="mt-4">
+            <InstallAppButton strings={t.install} variant="wide" />
+          </div>
         </div>
       </div>
     );

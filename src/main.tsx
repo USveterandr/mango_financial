@@ -4,6 +4,8 @@ import App from './App.tsx';
 import './index.css';
 import { registerSW } from 'virtual:pwa-register';
 import { AuthProvider } from './lib/supabase-auth';
+// Listen for the browser's install event before React renders.
+import './lib/installPrompt';
 
 registerSW({
   immediate: true,

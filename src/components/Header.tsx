@@ -2,6 +2,7 @@ import React from 'react';
 import { Menu, Sun, Moon, Globe, CreditCard, Tag, HelpCircle, LogOut, User } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { InstallAppButton } from './InstallAppButton';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -87,6 +88,9 @@ export function Header({
 
           {/* Right: Actions */}
           <div className="flex items-center gap-1 sm:gap-2">
+            {/* Install Mango as an app (hidden once installed) */}
+            {t?.install && <InstallAppButton strings={t.install} variant="compact" />}
+
             {/* Theme Toggle */}
             <button
               onClick={() => setThemeMode(themeMode === 'light' ? 'dark' : 'light')}
