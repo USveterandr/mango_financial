@@ -25,6 +25,9 @@ interface AuthContextType {
   user: User | null;
   isLoading: boolean;
   isCallback: boolean;
+  /** A sign-in that came back with an error and left the user signed out. */
+  authError: string | null;
+  clearAuthError: () => void;
   signUp: (email: string, password: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
@@ -33,49 +36,98 @@ interface AuthContextType {
 
 const AuthContext = React.createContext<AuthContextType | null>(null);
 
+// Parameters Supabase adds to the address when a sign-in returns, in the
+// query (PKCE) or after the # (implicit flow).
+const AUTH_URL_KEYS = [
+  'code', 'error', 'error_code', 'error_description',
+  'access_token', 'refresh_token', 'expires_in', 'expires_at',
+  'token_type', 'provider_token', 'provider_refresh_token', 'type',
+];
+
+function authParams(): { search: URLSearchParams; hash: URLSearchParams } {
+  return {
+    search: new URLSearchParams(window.location.search),
+    hash: new URLSearchParams(window.location.hash.replace(/^#/, '')),
+  };
+}
+
+function hasAuthParamsInUrl(): boolean {
+  const { search, hash } = authParams();
+  return AUTH_URL_KEYS.some((k) => search.has(k) || hash.has(k));
+}
+
+function authErrorCodeInUrl(): string | null {
+  const { search, hash } = authParams();
+  return search.get('error_code') || hash.get('error_code') || search.get('error') || hash.get('error');
+}
+
+// Removes the sign-in parameters and keeps anything else, like ?checkout=success.
+function removeAuthParamsFromUrl() {
+  const { search, hash } = authParams();
+  AUTH_URL_KEYS.forEach((k) => {
+    search.delete(k);
+    hash.delete(k);
+  });
+  const query = search.toString();
+  const fragment = hash.toString();
+  window.history.replaceState(
+    window.history.state,
+    document.title,
+    window.location.pathname + (query ? `?${query}` : '') + (fragment ? `#${fragment}` : ''),
+  );
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = React.useState<User | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isCallback, setIsCallback] = React.useState(false);
+  const [authError, setAuthError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    const hash = window.location.hash;
-    const hasAuthParams = hash.includes('access_token=') || hash.includes('code=') || hash.includes('error=');
-    
+    const hasAuthParams = hasAuthParamsInUrl();
+    const errorCode = authErrorCodeInUrl();
+
     if (hasAuthParams) {
       setIsCallback(true);
     }
+
+    // Runs once Supabase has read the address (and swapped any ?code= for a session).
+    const finishCallback = (signedIn: boolean) => {
+      if (!hasAuthParams) return;
+      setIsCallback(false);
+      // An old or reused Google sign-in page (back button, restored tab) comes back
+      // with an error such as bad_oauth_state. If the user is still signed in it
+      // changes nothing, so only mention it when they ended up signed out.
+      if (errorCode && !signedIn) {
+        console.warn('Mango: sign-in returned', errorCode);
+        setAuthError("Sign-in didn't finish. Please try again.");
+      }
+      removeAuthParamsFromUrl();
+    };
 
     supabase.auth.getSession()
       .then(({ data: { session } }) => {
         setUser(session?.user ?? null);
         setIsLoading(false);
-        if (hasAuthParams) {
-          setIsCallback(false);
-          window.history.replaceState({}, document.title, window.location.pathname);
-        }
+        finishCallback(Boolean(session));
       })
       .catch((error) => {
         console.error('Failed to get session:', error);
         setUser(null);
         setIsLoading(false);
-        if (hasAuthParams) {
-          setIsCallback(false);
-          window.history.replaceState({}, document.title, window.location.pathname);
-        }
+        finishCallback(false);
       });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(session?.user ?? null);
       setIsLoading(false);
-      if (event === 'SIGNED_IN' && hasAuthParams) {
-        setIsCallback(false);
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
+      if (event === 'SIGNED_IN') setAuthError(null);
     });
 
     return () => subscription.unsubscribe();
   }, []);
+
+  const clearAuthError = React.useCallback(() => setAuthError(null), []);
 
   const signUp = async (email: string, password: string) => {
     const { error } = await supabase.auth.signUp({ email, password });
@@ -107,7 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, isCallback, signUp, signIn, signInWithGoogle, signOut }}>
+    <AuthContext.Provider value={{ user, isLoading, isCallback, authError, clearAuthError, signUp, signIn, signInWithGoogle, signOut }}>
       {children}
     </AuthContext.Provider>
   );
