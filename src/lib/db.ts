@@ -320,11 +320,11 @@ export async function getInvoiceCountThisMonth(userId: string): Promise<number> 
 
 export async function getEarlyBirdCount() {
   if (!supabase) return 0;
-  const { count, error } = await supabase
-    .from('user_profiles')
-    .select('*', { count: 'exact', head: true })
-    .eq('is_early_bird', true);
-  return count || 0;
+  // Profiles are private to each user, so the count comes from a database
+  // function (supabase/migrations/20261112000004_security.sql).
+  const { data, error } = await supabase.rpc('early_bird_count');
+  if (error) console.warn('getEarlyBirdCount error:', error);
+  return typeof data === 'number' ? data : 0;
 }
 
 export async function getEarlyBirdRemaining() {

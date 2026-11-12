@@ -78,3 +78,6 @@ IMPROVEMENT_SUGGESTIONS.md
 .dev.vars*
 !.dev.vars.example
 !.env.example
+
+# Firebase config for the Android app (download from your own Firebase project)
+android/app/google-services.json

@@ -1,5 +1,5 @@
--- Mango Invoicing System Database Schema
--- Run this SQL in your Supabase SQL Editor
+-- Mango invoicing, documents, company info and employees.
+-- Runs after 20261112000001_core.sql.
 
 -- =====================================================
 -- CLIENTS TABLE
@@ -127,12 +127,22 @@ CREATE INDEX IF NOT EXISTS idx_recurring_user_id ON recurring_invoices(user_id);
 
 -- Function to get next invoice number
 CREATE OR REPLACE FUNCTION get_next_invoice_number(p_user_id TEXT)
-RETURNS TEXT AS $$
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
   v_seq INTEGER;
   v_prefix TEXT;
   v_number TEXT;
 BEGIN
+  -- Signed-in users may only number their own invoices; the server
+  -- (service role, no auth.uid()) may number anyone's.
+  IF auth.uid() IS NOT NULL AND p_user_id <> auth.uid()::text THEN
+    RAISE EXCEPTION 'not allowed';
+  END IF;
+
   SELECT last_number + 1, COALESCE(prefix, 'INV')
   INTO v_seq, v_prefix
   FROM invoice_sequences
@@ -151,7 +161,7 @@ BEGIN
   v_number := v_prefix || '-' || TO_CHAR(CURRENT_DATE, 'YYYYMM') || '-' || LPAD(v_seq::TEXT, 4, '0');
   RETURN v_number;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 -- Function to update updated_at timestamp
 CREATE OR REPLACE FUNCTION update_updated_at_column()
@@ -266,3 +276,20 @@ CREATE TABLE IF NOT EXISTS employees (
 CREATE INDEX IF NOT EXISTS idx_employees_user_id ON employees(user_id);
 CREATE INDEX IF NOT EXISTS idx_employees_status ON employees(status);
 CREATE INDEX IF NOT EXISTS idx_employees_department ON employees(department);
+
+-- =====================================================
+-- INVOICE REMINDERS (max 3 per invoice, enforced by the API)
+-- =====================================================
+CREATE TABLE IF NOT EXISTS invoice_reminders (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  invoice_id UUID REFERENCES invoices(id) ON DELETE CASCADE NOT NULL,
+  reminder_type VARCHAR(50) DEFAULT 'overdue',
+  status VARCHAR(20) DEFAULT 'sent',
+  sent_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_invoice_reminders_invoice_id ON invoice_reminders(invoice_id);
+
+DROP TRIGGER IF EXISTS update_employees_updated_at ON employees;
+CREATE TRIGGER update_employees_updated_at BEFORE UPDATE ON employees
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
