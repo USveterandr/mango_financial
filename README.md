@@ -1,5 +1,3 @@
 # Mango
 
-Smart Financial Tracking & Insights.
-
-Triggered fresh deployment at $(date -u +%Y-%m-%d)
+An app that helps people track their expenses, create a budget, and plan for retirement.
