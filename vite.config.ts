@@ -16,25 +16,26 @@ export default defineConfig(() => {
       srcDir: 'src',
       outDir: 'dist',
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'icon.svg', 'apple-touch-icon.png'],
+      includeAssets: ['favicon.svg', 'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
         globDirectory: 'dist',
         skipWaiting: true,
         clientsClaim: true,
-        navigateFallbackDenylist: [/^\/auth\//],
+        // Never answer API calls or sign-in callbacks from the cache.
+        navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
         runtimeCaching: [
           {
-            urlPattern: /^\/auth\//,
-            handler: 'NetworkOnly',
-          },
-          {
-            urlPattern: /^\/api\//,
+            // Workbox tests a RegExp against the full URL, so match the path instead.
+            urlPattern: ({ url }) =>
+              url.origin === self.location.origin &&
+              (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/')),
             handler: 'NetworkOnly',
           },
         ],
       },
       manifest: {
+        id: '/',
         name: 'Mango',
         short_name: 'Mango',
         description: 'AI-powered budget tracking and insights',
@@ -70,49 +71,9 @@ export default defineConfig(() => {
             src: 'icon.svg',
             sizes: 'any',
             type: 'image/svg+xml',
-            purpose: 'any maskable'
+            purpose: 'any'
           }
         ],
-        screenshots: [
-          {
-            src: 'screenshot-wide.png',
-            sizes: '1920x1080',
-            type: 'image/png',
-            form_factor: 'wide',
-            label: 'Dashboard view'
-          },
-          {
-            src: 'screenshot-narrow.png',
-            sizes: '1080x1920',
-            type: 'image/png',
-            form_factor: 'narrow',
-            label: 'Mobile dashboard'
-          }
-        ],
-        shortcuts: [
-          {
-            name: 'Add Transaction',
-            short_name: 'Add',
-            description: 'Quick add a new transaction',
-            url: '/?action=add',
-            icons: [{ src: 'icon-192.png', sizes: '192x192' }]
-          },
-          {
-            name: 'View Dashboard',
-            short_name: 'Dashboard',
-            description: 'Open your financial dashboard',
-            url: '/',
-            icons: [{ src: 'icon-192.png', sizes: '192x192' }]
-          }
-        ],
-        related_applications: [
-          {
-            platform: 'play',
-            url: 'https://play.google.com/store/apps/details?id=com.mangofinance.app',
-            id: 'com.mangofinance.app'
-          }
-        ],
-        prefer_related_applications: false
       }
     }),
   ];
