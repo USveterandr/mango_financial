@@ -83,7 +83,7 @@ export function ContextualHelp({ currentView = 'dashboard' }: ContextualHelpProp
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
               transition={{ duration: 0.2 }}
-              className="fixed bottom-24 right-6 z-[70] w-96 max-h-[70vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+              className="fixed bottom-24 right-4 sm:right-6 z-[70] w-[calc(100vw-2rem)] sm:w-96 max-h-[70vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col"
             >
               <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-gray-100">
                 <div className="flex items-center justify-between mb-3">
