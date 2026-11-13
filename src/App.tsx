@@ -7,6 +7,7 @@ import * as db from './lib/db';
 import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiPost } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
+import { parseScanResult } from './lib/receipt-parse';
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
 import { RoundUpWidget } from './features/universal/components/RoundUpWidget';
@@ -961,20 +962,9 @@ function AppContent() {
       // too large) are thrown straight away so the person sees the real reason.
       const getExtractedItems = async (prompt: string) => {
         const text = await aiGenerateMultimodal(prompt, base64Data, mimeType);
-        try {
-          // More aggressive cleaning of the AI response to find the JSON array
-          const cleanText = text.replace(/```json/gi, '').replace(/```/g, '').trim();
-          const jsonMatch = cleanText.match(/\[[\s\S]*\]/);
-          if (jsonMatch) {
-            const parsed = JSON.parse(jsonMatch[0]);
-            return Array.isArray(parsed) ? parsed : [];
-          }
-          console.warn('No JSON array found in OCR response:', text);
-          return [];
-        } catch (parseErr) {
-          console.error('Failed to parse OCR response:', parseErr);
-          return [];
-        }
+        const entries = parseScanResult(text);
+        if (entries.length === 0) console.warn('No transactions found in OCR response:', text);
+        return entries;
       };
 
       // Attempt 1: primary prompt

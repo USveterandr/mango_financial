@@ -1,3 +1,4 @@
+import { SCAN_JSON_SPEC } from './lib/receipt-parse';
 export const translations = {
   en: {
     title: "Mango",
@@ -84,28 +85,17 @@ export const translations = {
     scanning: "Scanning...",
     scanPrompt: (categories: string) =>
       `You are an expert financial OCR agent. Analyze this document (receipt, invoice, bank statement, or bill).
-      1. Identify the document type.
-      2. Extract every individual transaction or line item.
-      3. For each item, provide:
-         - description: The merchant name or item description.
-         - amount: The numeric value (positive for expenses, negative for income/credits).
-         - category: Must be exactly one of these: ${categories}.
-         - date: YYYY-MM-DD format.
-      
-      If it is a bank statement, extract each ledger entry. If it is an invoice, extract the total and line items.
-      Respond ONLY with a valid JSON array: [{"description": "...", "amount": 0.00, "category": "...", "date": "YYYY-MM-DD"}]`,
+      Find the merchant, the date, and the subtotal, tax, tip and TOTAL lines.
+      The category must be exactly one of these: ${categories}.
+
+      ${SCAN_JSON_SPEC}`,
     scanPromptFallback: (categories: string) =>
-      `The previous scan failed to find clear data. Perform a deep structural analysis of this image.
-      Search for any currency patterns, dates, and vendor names.
-      Look for:
-      - "Total", "Balance Due", "Paid", "Amount"
-      - "Date", "Transaction Date"
-      - Vendor names at the top or bottom.
-      Extract as many transactions as possible. Use the category "Other" if unclear.
-      Valid categories: ${categories}.
-      
-      If you see a total, include it as a separate entry. Even partial information is useful.
-      Respond ONLY with a valid JSON array, e.g.: [{"description":"item","amount":9.99,"category":"Other","date":"2026-01-01"}]`,
+      `The previous scan failed to find clear data. Look again carefully at every part of this image.
+      Search for the vendor name, the date, and the lines "Subtotal", "Tax", "Tip", "Total", "Balance Due", "Amount Paid".
+      If unsure of the category, use "Other". Valid categories: ${categories}.
+      Even partial information is useful.
+
+      ${SCAN_JSON_SPEC}`,
     clearFilter: "Clear Filter",
     dateRange: "Date Range",
     signInWithGoogle: "Sign in with Google",
@@ -314,25 +304,18 @@ export const translations = {
     scanReceipt: "Escanear Documento",
     scanning: "Escaneando...",
     scanPrompt: (categories: string) =>
-      `Analiza esta imagen. Puede ser un recibo, un estado de cuenta bancario, una factura o cualquier documento financiero.
-      Extrae TODOS los artículos o transacciones encontradas. Para cada artículo extrae:
-      1. Comercio o Descripción (el nombre/título más relevante)
-      2. Monto Total (como un número, sin símbolos de moneda)
-      3. Categoría (debe ser una de: ${categories})
-      4. Fecha (formato YYYY-MM-DD, usa hoy si no se encuentra)
-      
-      Si no es un documento financiero, intenta extraer una descripción y establece el monto en 0.
-      Responde ÚNICAMENTE con un array JSON válido: [{"description": "...", "amount": 0.00, "category": "...", "date": "YYYY-MM-DD"}]`,
+      `Analiza este documento (recibo, factura o estado de cuenta).
+      Busca el comercio, la fecha y las líneas de subtotal, impuesto, propina y TOTAL.
+      La categoría debe ser exactamente una de: ${categories}.
+      Escribe los textos (merchant, description) tal como aparecen en el documento.
+
+      ${SCAN_JSON_SPEC}`,
     scanPromptFallback: (categories: string) =>
-      `Esta imagen puede contener datos financieros como un recibo, factura o estado de cuenta.
-      Mira cuidadosamente TODOS los números y texto. Extrae cada transacción o artículo con:
-      - description: qué se compró o pagó
-      - amount: el valor numérico (sin símbolos de moneda, usa valor absoluto)
-      - category: una de: ${categories}
-      - date: YYYY-MM-DD (usa hoy si no está claro)
-      
-      Si ves un total, inclúyelo como entrada separada. Incluso información parcial es útil.
-      Responde ÚNICAMENTE con un array JSON válido, ej: [{"description":"artículo","amount":9.99,"category":"Other","date":"2026-01-01"}]`,
+      `El escaneo anterior no encontró datos claros. Mira con cuidado toda la imagen.
+      Busca el comercio, la fecha y las líneas "Subtotal", "Impuesto", "Tax", "Propina", "Total".
+      Si no estás seguro de la categoría, usa "Other". Categorías válidas: ${categories}.
+
+      ${SCAN_JSON_SPEC}`,
     clearFilter: "Limpiar Filtro",
     dateRange: "Rango de Fechas",
     signInWithGoogle: "Iniciar sesión con Google",

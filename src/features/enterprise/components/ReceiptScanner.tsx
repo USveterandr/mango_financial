@@ -9,6 +9,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { aiGenerateMultimodal } from '../../../lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from '../../../lib/receipt-image';
+import { parseScanResult, SCAN_JSON_SPEC } from '../../../lib/receipt-parse';
 
 // Define Transaction interface locally for self-containment, or import from a shared types file
 interface Transaction {
@@ -50,27 +51,6 @@ const CATEGORIES = [
 ];
 
 /**
- * Extracts JSON array from AI response text, handling markdown and edge cases.
- */
-function extractJsonArray(text: string): any[] | null {
-  const clean = text.replace(/```json/gi, '').replace(/```/g, '').trim();
-  // Try to find a JSON array
-  const match = clean.match(/\[[\s\S]*\]/);
-  if (match) {
-    try { return JSON.parse(match[0]); } catch { /* fall through */ }
-  }
-  if (clean.startsWith('[')) {
-    try { return JSON.parse(clean); } catch { /* fall through */ }
-  }
-  // Try to find JSON in common wrapper patterns
-  const wrapperMatch = clean.match(/(?:items|transactions|data)\s*:\s*(\[[\s\S]*\])/i);
-  if (wrapperMatch) {
-    try { return JSON.parse(wrapperMatch[1]); } catch { /* fall through */ }
-  }
-  return null;
-}
-
-/**
  * Advanced OCR with image preprocessing, retry logic, and adaptive prompts.
  * Sends the photo through Mango's server, which calls Gemini.
  */
@@ -78,56 +58,25 @@ const performRealOCR = async (file: File, categories: string[]): Promise<Transac
   // Step 1: Shrink and sharpen the photo (PDFs are sent as they are)
   const { data: base64Data, mimeType } = await prepareReceiptImage(file);
 
-  const primaryPrompt = `You are an expert financial document OCR specialist. Analyze this image carefully and extract ALL financial data.
+  const primaryPrompt = `You are an expert financial document OCR specialist. Analyze this image carefully.
+Look at the ENTIRE document and find the merchant/store name, the date, and the subtotal, tax, tip and TOTAL lines.
+Even if the image is blurry, angled, or low quality, do your best to extract what's visible.
+"category" must be the best match from: ${categories.join(', ')}. If no date is visible, use today's date.
 
-DOCUMENT ANALYSIS INSTRUCTIONS:
-1. Look at the ENTIRE document - top to bottom, left to right
-2. Identify: merchant/store name, date, individual items, subtotal, tax, tip, and total
-3. Even if the image is blurry, angled, or low quality, do your best to extract what's visible
-
-EXTRACTION RULES:
-- For each line item or charge, create a separate entry
-- "description": Use the merchant name for the total, or item description for line items
-- "amount": The numeric value as a positive number (e.g., 12.99). Do NOT include currency symbols.
-- "category": Choose the BEST match from: ${categories.join(', ')}
-- "date": Extract the date in YYYY-MM-DD format. If no date visible, use today's date.
-
-IMPORTANT:
-- Extract EVERYTHING visible, even partial data
-- If you see a "Total" line, include it as a separate entry with the merchant name as description
-- For receipts with multiple items, extract each item separately PLUS the total
-- If the document is a bank statement, extract each transaction row
-- If it's an invoice, extract line items and the total amount due
-- Return ONLY a valid JSON array, nothing else
-
-Example output format:
-[{"description":"Starbucks Coffee","amount":5.49,"category":"Meals & Entertainment","date":"2026-03-28"},{"description":"Total - Starbucks","amount":5.49,"category":"Meals & Entertainment","date":"2026-03-28"}]`;
+${SCAN_JSON_SPEC}`;
 
   const fallbackPrompt = `CRITICAL: The previous scan did not find clear data. Perform an EXTREMELY thorough analysis of this document.
+Look at every part of the image for a merchant name, a date, and the Subtotal, Tax, Tip and Total lines.
+Use "Other" as the category if you're unsure. Categories available: ${categories.join(', ')}.
+Better to extract something imperfect than nothing at all.
 
-DEEP SCAN INSTRUCTIONS:
-1. Look at EVERY part of the image - corners, edges, faded text, stamps
-2. Search for ANY numbers that could be amounts (look for $, €, £, ¥ symbols)
-3. Search for ANY text that could be a merchant name or vendor
-4. Search for ANY date patterns (MM/DD/YYYY, DD-MM-YY, etc.)
-5. Look for keywords: Total, Subtotal, Tax, Tip, Balance, Due, Paid, Amount, Cash, Card
-
-EXTRACTION RULES:
-- Even if you can only read PARTIAL information, extract what you CAN see
-- Use "Other" as the category if you're unsure
-- If you see a total amount, create an entry with description "Unknown Merchant" or whatever text is visible
-- Better to extract something imperfect than nothing at all
-- Return ONLY a valid JSON array
-
-Categories available: ${categories.join(', ')}
-
-Example: [{"description":"Unknown - blurry receipt","amount":15.00,"category":"Other","date":"2026-03-28"}]`;
+${SCAN_JSON_SPEC}`;
 
   // Attempt 1: Primary prompt with preprocessed image
   // Server errors (not set up, signed out, too large) are thrown straight away.
   {
     const text = await aiGenerateMultimodal(primaryPrompt, base64Data, mimeType);
-    const items = extractJsonArray(text);
+    const items = parseScanResult(text);
     if (items && items.length > 0) {
       return items;
     }
@@ -136,7 +85,7 @@ Example: [{"description":"Unknown - blurry receipt","amount":15.00,"category":"O
   // Attempt 2: Fallback prompt with enhanced instructions
   {
     const text = await aiGenerateMultimodal(fallbackPrompt, base64Data, mimeType);
-    const items = extractJsonArray(text);
+    const items = parseScanResult(text);
     if (items && items.length > 0) {
       return items;
     }
