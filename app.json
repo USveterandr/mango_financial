@@ -1,0 +1,68 @@
+{
+  "expo": {
+    "name": "Mango",
+    "slug": "mango-budget",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "mango",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0F172A"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.mango.budget",
+      "usesAppleSignIn": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Mango uses your camera to scan paper receipts, bills, invoices, and bank statements so you don't have to type transactions by hand.",
+        "NSPhotoLibraryUsageDescription": "Mango accesses your photo library when you choose to import receipt photos or statement images.",
+        "NSFaceIDUsageDescription": "Mango uses Face ID to lock and protect your financial data when the app is in the background.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "app.mango.budget",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0F172A"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-apple-authentication",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Mango uses Face ID to protect your financial transactions and documents."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Mango accesses your photos when you select a receipt or statement to import.",
+          "cameraPermission": "Mango uses the camera to scan receipts, bills, and financial documents."
+        }
+      ],
+      [
+        "react-native-document-scanner-plugin",
+        {
+          "cameraPermission": "Mango uses the camera to auto-detect document edges and remove shadows when scanning receipts."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
+
