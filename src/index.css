@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Dark mode follows the .dark class on <html> (set from the theme toggle),
+   not only the device setting, so the in-app toggle works. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @layer base {
   /* Light panels and fields that have no dark-mode background stay light in
      dark mode, so give them dark text. Otherwise they inherit the page's light

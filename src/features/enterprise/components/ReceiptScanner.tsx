@@ -9,7 +9,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { aiGenerateMultimodal } from '../../../lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from '../../../lib/receipt-image';
-import { parseScanResult, SCAN_JSON_SPEC } from '../../../lib/receipt-parse';
+import { parseScanResult, SCAN_JSON_SPEC, type ScannedEntry } from '../../../lib/receipt-parse';
 
 // Define Transaction interface locally for self-containment, or import from a shared types file
 interface Transaction {
@@ -54,7 +54,7 @@ const CATEGORIES = [
  * Advanced OCR with image preprocessing, retry logic, and adaptive prompts.
  * Sends the photo through Mango's server, which calls Gemini.
  */
-const performRealOCR = async (file: File, categories: string[]): Promise<Transaction[]> => {
+const performRealOCR = async (file: File, categories: string[]): Promise<ScannedEntry[]> => {
   // Step 1: Shrink and sharpen the photo (PDFs are sent as they are)
   const { data: base64Data, mimeType } = await prepareReceiptImage(file);
 
