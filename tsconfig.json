@@ -23,5 +23,10 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  // src/app holds Next.js-style API routes that are not served by the
+  // Cloudflare Worker or the Express server yet (see docs/BACKEND_SETUP.md),
+  // and App-bugs.tsx is an intentional bug fixture for agent validation.
+  // Neither is part of the shipped app, so the type check skips them.
+  "exclude": ["src/app", "App-bugs.tsx"]
 }
