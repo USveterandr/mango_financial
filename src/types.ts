@@ -27,6 +27,9 @@ export interface UserProfile {
   uid: string;
   tutorialCompleted?: boolean;
   autoInvest?: boolean;
+  // Gamification points, awarded for completed quests (see App.tsx).
+  // Stored in the user_profiles.xp column (migration 20261112000006).
+  xp?: number;
 }
 
 export interface Goal {
