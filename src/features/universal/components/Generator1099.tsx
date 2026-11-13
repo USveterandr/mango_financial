@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { FileText, Download, CheckCircle2 } from 'lucide-react';
+import { downloadCsv } from '../../../lib/csv';
 
 interface Generator1099Props {
   transactions: any[];
@@ -22,6 +23,16 @@ export function Generator1099({ transactions, currencySymbol, theme }: Generator
       .sort(([, a], [, b]) => b - a);
   }, [transactions]);
 
+  // A list to check with an accountant, not a filing: the IRS takes 1099s
+  // through FIRE or IRIS, which need payee tax IDs Mango doesn't keep.
+  const exportList = () => {
+    const year = new Date().getFullYear();
+    downloadCsv(`mango-1099-candidates-${year}.csv`, [
+      ['Payee (as entered)', 'Total paid', 'Threshold'],
+      ...contractorPayments.map(([vendor, total]) => [vendor, Math.round(total * 100) / 100, threshold]),
+    ]);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -29,9 +40,14 @@ export function Generator1099({ transactions, currencySymbol, theme }: Generator
           <h3 className="font-bold text-lg">Eligible Vendors</h3>
           <p className="text-sm text-gray-500">Payments exceeding {currencySymbol}{threshold} threshold</p>
         </div>
-        <button className={`flex items-center gap-2 px-4 py-2 rounded-xl text-white font-bold text-sm ${theme.primary} shadow-lg ${theme.shadow}`}>
+        <button
+          type="button"
+          onClick={exportList}
+          disabled={contractorPayments.length === 0}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-white font-bold text-sm ${theme.primary} shadow-lg ${theme.shadow} disabled:opacity-50`}
+        >
           <Download size={16} />
-          Export IRS File
+          Export list (CSV)
         </button>
       </div>
 

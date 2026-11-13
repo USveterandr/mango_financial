@@ -15,12 +15,28 @@ function cn(...inputs: ClassValue[]) {
 
 interface ContextualHelpProps {
   currentView?: 'dashboard' | 'transactions' | 'invoices' | 'employees' | 'payroll' | 'tax' | 'settings';
+  onStartTutorial?: () => void;
+  onBrowseFeatures?: () => void;
 }
 
-export function ContextualHelp({ currentView = 'dashboard' }: ContextualHelpProps) {
+const SUPPORT_EMAIL = 'isaac@isaac-trinidad.com';
+
+export function ContextualHelp({ currentView = 'dashboard', onStartTutorial, onBrowseFeatures }: ContextualHelpProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showContactOptions, setShowContactOptions] = useState(false);
+
+  // "?" opens help from anywhere, as the panel footer says, except while typing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '?' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+      setIsOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const getContextualFeatures = () => {
     const viewFeatureMap: Record<string, string[]> = {
@@ -48,10 +64,10 @@ export function ContextualHelp({ currentView = 'dashboard' }: ContextualHelpProp
   const displayFeatures = searchQuery ? searchResults : contextualFeatures;
 
   const quickActions = [
-    { icon: PlayCircle, label: 'Start Tutorial', color: 'bg-emerald-100 text-emerald-600' },
-    { icon: BookOpen, label: 'Browse All Features', color: 'bg-blue-100 text-blue-600' },
-    { icon: MessageCircle, label: 'Contact Support', color: 'bg-purple-100 text-purple-600' },
-  ];
+    onStartTutorial && { icon: PlayCircle, label: 'Start Tutorial', color: 'bg-emerald-100 text-emerald-600', onClick: () => { setIsOpen(false); onStartTutorial(); } },
+    onBrowseFeatures && { icon: BookOpen, label: 'Browse All Features', color: 'bg-blue-100 text-blue-600', onClick: () => { setIsOpen(false); onBrowseFeatures(); } },
+    { icon: MessageCircle, label: 'Contact Support', color: 'bg-purple-100 text-purple-600', onClick: () => setShowContactOptions(true) },
+  ].filter(Boolean) as { icon: React.ElementType; label: string; color: string; onClick: () => void }[];
 
   return (
     <>
@@ -159,6 +175,8 @@ export function ContextualHelp({ currentView = 'dashboard' }: ContextualHelpProp
                       return (
                         <button
                           key={index}
+                          type="button"
+                          onClick={action.onClick}
                           className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50 transition-colors"
                         >
                           <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center shrink-0", action.color)}>
@@ -176,19 +194,12 @@ export function ContextualHelp({ currentView = 'dashboard' }: ContextualHelpProp
                     <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Need more help?</p>
                     <div className="flex gap-2">
                       <a
-                        href="mailto:isaac@isaac-trinidad.com"
+                        href={`mailto:${SUPPORT_EMAIL}`}
                         className="flex-1 flex items-center justify-center gap-2 p-3 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
                       >
                         <Mail size={16} className="text-gray-500" />
-                        <span className="text-sm text-gray-600">Email</span>
+                        <span className="text-sm text-gray-600">Email support</span>
                       </a>
-                      <button
-                        onClick={() => setShowContactOptions(true)}
-                        className="flex-1 flex items-center justify-center gap-2 p-3 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
-                      >
-                        <MessageCircle size={16} className="text-gray-500" />
-                        <span className="text-sm text-gray-600">Chat</span>
-                      </button>
                     </div>
                   </div>
                 )}
@@ -222,27 +233,17 @@ export function ContextualHelp({ currentView = 'dashboard' }: ContextualHelpProp
             >
               <h3 className="text-lg font-bold text-gray-900 mb-4">Contact Support</h3>
               <p className="text-sm text-gray-600 mb-4">
-                Our support team is available Monday-Friday, 9am-5pm EST.
+                Email us your question and we'll reply as soon as we can.
               </p>
               <div className="space-y-3">
                 <a
-                  href="mailto:isaac@isaac-trinidad.com?subject=Help%20Request"
+                  href={`mailto:${SUPPORT_EMAIL}?subject=Help%20Request`}
                   className="flex items-center gap-3 p-4 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
                 >
                   <Mail size={20} className="text-emerald-600" />
                   <div>
                     <p className="font-medium text-gray-900">Email Support</p>
-                    <p className="text-xs text-gray-500">isaac@isaac-trinidad.com</p>
-                  </div>
-                </a>
-                <a
-                  href="#"
-                  className="flex items-center gap-3 p-4 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
-                >
-                  <MessageCircle size={20} className="text-emerald-600" />
-                  <div>
-                    <p className="font-medium text-gray-900">Live Chat</p>
-                    <p className="text-xs text-gray-500">Available during business hours</p>
+                    <p className="text-xs text-gray-500">{SUPPORT_EMAIL}</p>
                   </div>
                 </a>
               </div>

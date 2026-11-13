@@ -171,12 +171,82 @@ export default function App() {
   );
 }
 
+// Shown after the user opens a "reset password" email link.
+function SetNewPasswordSheet() {
+  const { isPasswordRecovery, updatePassword } = useAuth();
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [error, setError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  if (!isPasswordRecovery) return null;
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (password.length < 6) return setError('Use at least 6 characters.');
+    if (password !== confirm) return setError("The two passwords don't match.");
+    setIsSaving(true);
+    try {
+      await updatePassword(password);
+    } catch (err: any) {
+      setError(err?.message || "Couldn't save your new password. Please try again.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="new-password-title">
+      <div className="absolute inset-0 bg-black/40" />
+      <form
+        onSubmit={save}
+        className="relative w-full max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4"
+        style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+      >
+        <h3 id="new-password-title" className="text-lg font-bold text-gray-900 dark:text-white">Choose a new password</h3>
+        <input
+          type="password"
+          autoComplete="new-password"
+          placeholder="New password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white"
+          required
+          minLength={6}
+        />
+        <input
+          type="password"
+          autoComplete="new-password"
+          placeholder="Type it again"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white"
+          required
+          minLength={6}
+        />
+        {error && <p className="text-sm text-rose-600" role="alert">{error}</p>}
+        <button
+          type="submit"
+          disabled={isSaving}
+          className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl disabled:opacity-50"
+        >
+          {isSaving ? 'Saving...' : 'Save new password'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
 function AuthModal() {
-  const { signIn, signUp, signInWithGoogle, authError, clearAuthError } = useAuth();
-  const [isSignUp, setIsSignUp] = useState(false);
+  const { signIn, signUp, signInWithGoogle, sendPasswordReset, authError, clearAuthError } = useAuth();
+  const [mode, setMode] = useState<'signIn' | 'signUp' | 'reset'>('signIn');
+  const isSignUp = mode === 'signUp';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  // Good news (check your email), shown in green rather than as an error.
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (authError) {
@@ -189,11 +259,15 @@ function AuthModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setNotice('');
     setIsLoading(true);
     try {
-      if (isSignUp) {
+      if (mode === 'reset') {
+        await sendPasswordReset(email);
+        setNotice('If that email has a Mango account, a link to choose a new password is on its way.');
+      } else if (isSignUp) {
         await signUp(email, password);
-        setError('Check your email for a confirmation link.');
+        setNotice('Check your email for a confirmation link.');
       } else {
         await signIn(email, password);
       }
@@ -218,9 +292,10 @@ function AuthModal() {
   return (
     <div className="bg-white rounded-2xl shadow-xl border border-gray-100 p-6">
       <h2 className="text-xl font-bold mb-4 text-center">
-        {isSignUp ? 'Create Account' : 'Sign In'}
+        {mode === 'reset' ? 'Reset Password' : isSignUp ? 'Create Account' : 'Sign In'}
       </h2>
-      
+
+      {mode !== 'reset' && (<>
       <button
         type="button"
         onClick={handleGoogleSignIn}
@@ -244,20 +319,40 @@ function AuthModal() {
           <span className="px-2 bg-white text-gray-500">or</span>
         </div>
       </div>
+      </>)}
+
+      {mode === 'reset' && (
+        <p className="text-sm text-gray-500 mb-4 text-center">
+          Enter your email and we'll send you a link to choose a new password.
+        </p>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
           <input
             type="email"
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
             required
           />
         </div>
+        {mode !== 'reset' && (
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-sm font-medium text-gray-700">Password</label>
+            {mode === 'signIn' && (
+              <button
+                type="button"
+                onClick={() => { setMode('reset'); setError(''); setNotice(''); }}
+                className="text-xs text-emerald-600 font-medium hover:underline"
+              >
+                Forgot password?
+              </button>
+            )}
+          </div>
           <input
             type="password"
             value={password}
@@ -265,25 +360,28 @@ function AuthModal() {
             className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
             required
             minLength={6}
+            autoComplete={isSignUp ? 'new-password' : 'current-password'}
           />
         </div>
-        {error && <p className="text-red-500 text-sm">{error}</p>}
+        )}
+        {error && <p className="text-red-500 text-sm" role="alert">{error}</p>}
+        {notice && <p className="text-emerald-700 text-sm" role="status">{notice}</p>}
         <button
           type="submit"
           disabled={isLoading}
           className="w-full bg-emerald-600 text-white py-2 rounded-xl font-medium hover:bg-emerald-700 disabled:opacity-50"
         >
-          {isLoading ? 'Please wait...' : isSignUp ? 'Sign Up' : 'Sign In'}
+          {isLoading ? 'Please wait...' : mode === 'reset' ? 'Send Reset Link' : isSignUp ? 'Sign Up' : 'Sign In'}
         </button>
       </form>
       <p className="mt-4 text-center text-sm text-gray-600">
-        {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
+        {mode === 'signIn' ? "Don't have an account?" : 'Already have an account?'}{' '}
         <button
           type="button"
-          onClick={() => setIsSignUp(!isSignUp)}
+          onClick={() => { setMode(mode === 'signIn' ? 'signUp' : 'signIn'); setError(''); setNotice(''); }}
           className="text-emerald-600 font-medium hover:underline"
         >
-          {isSignUp ? 'Sign In' : 'Sign Up'}
+          {mode === 'signIn' ? 'Sign Up' : 'Sign In'}
         </button>
       </p>
     </div>
@@ -3262,6 +3360,9 @@ function AppContent() {
         onChange={handlePreferencesChange}
       />
 
+      {/* After a "reset password" email link */}
+      <SetNewPasswordSheet />
+
       {/* Typed-in entry that matches one already saved */}
       {manualDuplicate && (
         <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
@@ -3703,7 +3804,11 @@ function AppContent() {
       )}
 
       {/* Contextual Help Button */}
-      <ContextualHelp currentView="dashboard" />
+      <ContextualHelp
+        currentView="dashboard"
+        onStartTutorial={() => setIsTutorialOpen(true)}
+        onBrowseFeatures={() => setIsHelpOpen(true)}
+      />
     </div>
   );
 }

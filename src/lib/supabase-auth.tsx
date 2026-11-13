@@ -32,6 +32,11 @@ interface AuthContextType {
   signIn: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
+  /** Emails a link that lets the user choose a new password. */
+  sendPasswordReset: (email: string) => Promise<void>;
+  /** True after the user opened that link, until they set the new password. */
+  isPasswordRecovery: boolean;
+  updatePassword: (password: string) => Promise<void>;
 }
 
 const AuthContext = React.createContext<AuthContextType | null>(null);
@@ -82,6 +87,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = React.useState(true);
   const [isCallback, setIsCallback] = React.useState(false);
   const [authError, setAuthError] = React.useState<string | null>(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = React.useState(false);
 
   React.useEffect(() => {
     const hasAuthParams = hasAuthParamsInUrl();
@@ -122,6 +128,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(session?.user ?? null);
       setIsLoading(false);
       if (event === 'SIGNED_IN') setAuthError(null);
+      if (event === 'PASSWORD_RECOVERY') setIsPasswordRecovery(true);
+      if (event === 'SIGNED_OUT') setIsPasswordRecovery(false);
     });
 
     return () => subscription.unsubscribe();
@@ -153,13 +161,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
   };
 
+  const sendPasswordReset = async (email: string) => {
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/`,
+    });
+    if (error) throw error;
+  };
+
+  const updatePassword = async (password: string) => {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw error;
+    setIsPasswordRecovery(false);
+  };
+
   const signOut = async () => {
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, isCallback, authError, clearAuthError, signUp, signIn, signInWithGoogle, signOut }}>
+    <AuthContext.Provider value={{ user, isLoading, isCallback, authError, clearAuthError, signUp, signIn, signInWithGoogle, signOut, sendPasswordReset, isPasswordRecovery, updatePassword }}>
       {children}
     </AuthContext.Provider>
   );

@@ -434,8 +434,8 @@ function MeetingModal({
                 <div className="flex items-center gap-3 p-3 bg-blue-50 rounded-xl">
                   <TrendingUp size={20} className="text-blue-600" />
                   <div>
-                    <p className="font-semibold text-sm text-blue-800">Balance trending up</p>
-                    <p className="text-xs text-blue-600">+{currencySymbol}{Math.floor(Math.random() * 500) + 100} this week</p>
+                    <p className="font-semibold text-sm text-blue-800">Family balance</p>
+                    <p className="text-xs text-blue-600">{currencySymbol}{Math.round(familyBalance).toLocaleString()}</p>
                   </div>
                 </div>
                 
