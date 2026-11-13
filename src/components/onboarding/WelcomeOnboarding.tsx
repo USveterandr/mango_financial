@@ -34,15 +34,20 @@ const PROFESSIONS = [
   { id: 'investor', label: 'Investor', icon: TrendingUp, color: 'from-emerald-500 to-teal-500', description: 'Portfolio tracking and investment analytics' },
 ];
 
+// The ten most traded currencies plus the Dominican peso; more are in
+// Currency & region once inside the app.
 const CURRENCIES = [
   { code: 'USD', symbol: '$', label: 'US Dollar' },
   { code: 'EUR', symbol: '€', label: 'Euro' },
-  { code: 'GBP', symbol: '£', label: 'British Pound' },
-  { code: 'CAD', symbol: 'C$', label: 'Canadian Dollar' },
-  { code: 'AUD', symbol: 'A$', label: 'Australian Dollar' },
-  { code: 'MXN', symbol: 'MX$', label: 'Mexican Peso' },
-  { code: 'BRL', symbol: 'R$', label: 'Brazilian Real' },
   { code: 'JPY', symbol: '¥', label: 'Japanese Yen' },
+  { code: 'GBP', symbol: '£', label: 'British Pound' },
+  { code: 'CNY', symbol: '¥', label: 'Chinese Yuan' },
+  { code: 'AUD', symbol: 'A$', label: 'Australian Dollar' },
+  { code: 'CAD', symbol: 'C$', label: 'Canadian Dollar' },
+  { code: 'CHF', symbol: 'Fr', label: 'Swiss Franc' },
+  { code: 'HKD', symbol: 'HK$', label: 'Hong Kong Dollar' },
+  { code: 'SGD', symbol: 'S$', label: 'Singapore Dollar' },
+  { code: 'DOP', symbol: 'RD$', label: 'Dominican Peso' },
 ];
 
 const FINANCIAL_GOALS = [
@@ -292,6 +297,10 @@ export function WelcomeOnboarding({ isOpen, onComplete, onSkip }: WelcomeOnboard
                         );
                       })}
                     </div>
+
+                    <p className="text-xs text-gray-400 text-center">
+                      More currencies, your country and number style are in Currency &amp; region after setup.
+                    </p>
 
                     <p className="text-sm text-gray-400 text-center">
                       Step {step + 1} of {totalSteps}
