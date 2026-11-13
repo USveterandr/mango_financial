@@ -391,7 +391,19 @@ function AppContent() {
   const [pendingOcrTransactions, setPendingOcrTransactions] = useState<any[]>([]);
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
-  const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>('system');
+  // The theme choice is kept on this device; 'system' follows the phone or computer setting.
+  const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>(() => {
+    try {
+      const saved = localStorage.getItem('mango-theme');
+      return saved === 'light' || saved === 'dark' ? saved : 'system';
+    } catch {
+      return 'system';
+    }
+  });
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
+  const resolvedTheme: 'light' | 'dark' = themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
   const [goals, setGoals] = useState<Goal[]>([
     { id: '1', name: 'Emergency Fund', target_amount: 10000, current_amount: 3200, type: 'emergency' },
     { id: '2', name: 'House Down Payment', target_amount: 50000, current_amount: 15000, type: 'savings' },
@@ -476,23 +488,26 @@ function AppContent() {
     }
   };
 
-  // Apply dark mode class to document element
+  // Follow the device setting while the theme is 'system'.
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Apply the theme: Tailwind's dark: classes key off the .dark class on <html>.
   useEffect(() => {
     const root = window.document.documentElement;
-    if (themeMode === 'dark') {
-      root.classList.add('dark');
-    } else if (themeMode === 'light') {
-      root.classList.remove('dark');
-    } else {
-      // Handle 'system' preference
-      const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (isDark) {
-        root.classList.add('dark');
-      } else {
-        root.classList.remove('dark');
-      }
+    root.classList.toggle('dark', resolvedTheme === 'dark');
+    root.style.colorScheme = resolvedTheme;
+    try {
+      if (themeMode === 'system') localStorage.removeItem('mango-theme');
+      else localStorage.setItem('mango-theme', themeMode);
+    } catch {
+      // Private browsing can block storage; the theme still applies for this visit.
     }
-  }, [themeMode]);
+  }, [resolvedTheme, themeMode]);
 
   const handleSignInPopup = async () => {
     setLoginError(null);
@@ -1527,7 +1542,7 @@ function AppContent() {
         theme={theme}
         t={t}
         setThemeMode={setThemeMode}
-        themeMode={themeMode}
+        themeMode={resolvedTheme}
         language={language}
         setLanguage={setLanguage}
         onPricingClick={() => setIsPricingModalOpen(true)}
