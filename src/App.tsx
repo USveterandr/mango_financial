@@ -4,6 +4,7 @@ import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature } from './config/plans';
 import { detectDeviceCurrency, getCurrencySymbol, formatCurrencyValue } from './config/currency';
 import * as db from './lib/db';
+import { findDuplicate } from './lib/duplicates';
 import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiPost } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
@@ -77,7 +78,8 @@ import {
   Sun,
   Moon,
   Monitor,
-  Flame
+  Flame,
+  AlertTriangle
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { TransactionList } from './TransactionList';
@@ -390,6 +392,10 @@ function AppContent() {
   const errorAudio = useRef<HTMLAudioElement | null>(null);
   const [pendingOcrTransactions, setPendingOcrTransactions] = useState<any[]>([]);
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
+  // A typed-in entry that matches one already saved waits here for "Save anyway".
+  const [manualDuplicate, setManualDuplicate] = useState<Transaction | null>(null);
+  // Set when Confirm is pressed on scanned items that match saved ones.
+  const [ocrDuplicatePrompt, setOcrDuplicatePrompt] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
   // The theme choice is kept on this device; 'system' follows the phone or computer setting.
   const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'system'>(() => {
@@ -508,6 +514,10 @@ function AppContent() {
       // Private browsing can block storage; the theme still applies for this visit.
     }
   }, [resolvedTheme, themeMode]);
+
+  // A changed entry needs a fresh duplicate check.
+  useEffect(() => { setManualDuplicate(null); }, [amount, description, transactionDate]);
+  useEffect(() => { setOcrDuplicatePrompt(false); }, [pendingOcrTransactions]);
 
   const handleSignInPopup = async () => {
     setLoginError(null);
@@ -828,9 +838,25 @@ function AppContent() {
     }
   };
 
-  const handleAddTransaction = async (e: React.FormEvent): Promise<boolean> => {
-    e.preventDefault();
+  const handleAddTransaction = async (
+    e?: React.FormEvent,
+    options: { allowDuplicate?: boolean } = {}
+  ): Promise<boolean> => {
+    e?.preventDefault();
     if (!amount || !description || !user) return false;
+
+    // Ask first when this looks like an entry that's already saved.
+    if (!options.allowDuplicate) {
+      const match = findDuplicate(
+        { amount: parseFloat(amount), description, date: transactionDate || new Date().toISOString() },
+        transactions
+      );
+      if (match) {
+        setManualDuplicate(match);
+        return false;
+      }
+    }
+    setManualDuplicate(null);
 
     // Feature gating: check transaction limit
     const txCheck = canUseFeature(userProfile?.subscription || 'free', 'transactions', transactions.length);
@@ -1031,12 +1057,44 @@ function AppContent() {
     }
   };
 
-  const handleConfirmOcr = async () => {
+  // Scanned items that match an entry already saved, by scanned item id.
+  const ocrDuplicates = useMemo(() => {
+    const found = new Map<string, Transaction>();
+    for (const tx of pendingOcrTransactions) {
+      const match = findDuplicate<Transaction>(tx, transactions);
+      if (match) found.set(tx.id, match);
+    }
+    return found;
+  }, [pendingOcrTransactions, transactions]);
+
+  const shortDate = (date: string) => {
+    const bare = /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T12:00:00` : date;
+    const d = new Date(bare);
+    return Number.isNaN(d.getTime())
+      ? date
+      : d.toLocaleDateString(language === 'es' ? 'es' : 'en-US', { month: 'short', day: 'numeric' });
+  };
+
+  const handleConfirmOcr = async (mode: 'check' | 'skipDuplicates' | 'saveAll' = 'check') => {
     if (!user || pendingOcrTransactions.length === 0) return;
+
+    if (mode === 'check' && ocrDuplicates.size > 0) {
+      setOcrDuplicatePrompt(true);
+      return;
+    }
+    setOcrDuplicatePrompt(false);
+    const toSave = mode === 'skipDuplicates'
+      ? pendingOcrTransactions.filter(tx => !ocrDuplicates.has(tx.id))
+      : pendingOcrTransactions;
+    if (toSave.length === 0) {
+      setIsVerifyModalOpen(false);
+      setPendingOcrTransactions([]);
+      return;
+    }
     
     setIsLoading(true);
     try {
-      for (const tx of pendingOcrTransactions) {
+      for (const tx of toSave) {
         await db.insertTransaction({
           ...tx,
           user_id: user.id
@@ -1044,14 +1102,14 @@ function AppContent() {
       }
       
       setTransactions(prev => {
-        const updated = [...pendingOcrTransactions, ...prev];
+        const updated = [...toSave, ...prev];
         localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
         return updated;
       });
       
       // Award XP for verifying/saving scanned data
       if (userProfile) {
-        await updateProfile({ xp: (userProfile.xp || 0) + (pendingOcrTransactions.length * 10) });
+        await updateProfile({ xp: (userProfile.xp || 0) + (toSave.length * 10) });
       }
 
       window.navigator.vibrate?.(10);
@@ -3017,14 +3075,50 @@ function AppContent() {
                       <button 
                         onClick={() => setPendingOcrTransactions(prev => prev.filter((_, i) => i !== idx))}
                         className="p-2 text-gray-400 hover:text-rose-600 transition-colors"
+                        aria-label="Remove"
                       >
                         <Trash2 size={18} />
                       </button>
                     </div>
+                    {ocrDuplicates.has(tx.id) && (() => {
+                      const match = ocrDuplicates.get(tx.id)!;
+                      return (
+                        <p className="sm:col-span-11 flex items-start gap-2 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                          <span>{t.duplicates.scanRow(formatCurrency(match.amount), match.description, shortDate(match.date))}</span>
+                        </p>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>
 
+              {ocrDuplicatePrompt ? (
+                <div className="pt-6 border-t border-gray-100 mt-4 space-y-3">
+                  <p className="flex items-start gap-2 text-sm font-medium text-amber-800">
+                    <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                    <span>{t.duplicates.scanSummary(ocrDuplicates.size)}</span>
+                  </p>
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmOcr('saveAll')}
+                      disabled={isLoading}
+                      className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold rounded-xl transition-all disabled:opacity-50"
+                    >
+                      {t.duplicates.saveAll}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmOcr('skipDuplicates')}
+                      disabled={isLoading}
+                      className={cn("flex-1 py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2", theme.primary, theme.shadow, theme.hover)}
+                    >
+                      {isLoading ? <Loader2 size={18} className="animate-spin" /> : t.duplicates.skipDuplicates}
+                    </button>
+                  </div>
+                </div>
+              ) : (
               <div className="flex gap-3 pt-6 border-t border-gray-100 mt-4">
                 <button 
                   type="button"
@@ -3037,17 +3131,57 @@ function AppContent() {
                   {t.cancel}
                 </button>
                 <button 
-                  onClick={handleConfirmOcr}
+                  onClick={() => handleConfirmOcr()}
                   disabled={isLoading || pendingOcrTransactions.length === 0}
                   className={cn("flex-1 py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2", theme.primary, theme.shadow, theme.hover)}
                 >
                   {isLoading ? <Loader2 size={18} className="animate-spin" /> : t.confirmAndSave}
                 </button>
               </div>
+              )}
             </motion.div>
           </div>
         )}
       </AnimatePresence>
+
+      {/* Typed-in entry that matches one already saved */}
+      {manualDuplicate && (
+        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setManualDuplicate(null)} />
+          <div
+            className="relative w-full max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl"
+            style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+          >
+            <div className="flex items-center gap-2 mb-3 text-amber-600">
+              <AlertTriangle size={20} />
+              <h3 id="duplicate-title" className="text-lg font-bold text-gray-900 dark:text-white">{t.duplicates.title}</h3>
+            </div>
+            <p className="text-sm text-gray-600 dark:text-slate-300 mb-6">
+              {t.duplicates.manual(formatCurrency(manualDuplicate.amount), manualDuplicate.description, shortDate(manualDuplicate.date))}
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setManualDuplicate(null)}
+                className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 font-bold rounded-xl transition-all"
+              >
+                {t.duplicates.dontSave}
+              </button>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={async () => {
+                  const saved = await handleAddTransaction(undefined, { allowDuplicate: true });
+                  if (saved) setIsAddTransactionModalOpen(false);
+                }}
+                className={cn("flex-1 py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50", theme.primary, theme.shadow, theme.hover)}
+              >
+                {t.duplicates.saveAnyway}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Pricing Modal */}
       <AnimatePresence>
