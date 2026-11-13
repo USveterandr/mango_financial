@@ -359,7 +359,10 @@ table thead {
     width: 100%;
     max-width: 100%;
     margin: 0 auto;
-    padding: 0 16px;
+    padding-left: 16px;
+    padding-right: 16px;
+    /* Room to scroll the last cards clear of the round + and chat buttons. */
+    padding-bottom: 8rem;
   }
 }
 
@@ -369,7 +372,10 @@ table thead {
     width: 100%;
     max-width: 100%;
     margin: 0 auto;
-    padding: 0 12px;
+    padding-left: 12px;
+    padding-right: 12px;
+    /* Room to scroll the last cards clear of the round + and chat buttons. */
+    padding-bottom: 8rem;
   }
 }
 
