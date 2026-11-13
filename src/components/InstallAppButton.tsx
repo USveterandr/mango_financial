@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Share, X, CheckCircle2 } from 'lucide-react';
 import { promptInstall, useInstallApp, type InstallMode } from '../lib/installPrompt';
 
@@ -84,16 +85,18 @@ export function InstallAppButton({ strings, variant = 'compact' }: InstallAppBut
           </button>
         ))}
 
-      {showSteps && (
+      {/* Rendered into <body>: the header's blur effect would otherwise trap this
+          full-screen sheet inside the 64px header bar. */}
+      {showSteps && createPortal(
         <div
-          className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/50 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="install-mango-title"
           onClick={() => setShowSteps(false)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100 shadow-2xl p-5"
+            className="w-full max-w-sm max-h-full overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100 shadow-2xl p-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3 mb-3">
@@ -150,7 +153,8 @@ export function InstallAppButton({ strings, variant = 'compact' }: InstallAppBut
               {strings.done}
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
