@@ -26,7 +26,8 @@ import {
   Phone,
   Mail,
   ExternalLink,
-  Check
+  Check,
+  Globe,
 } from 'lucide-react';
 import { ProfileAvatarUpload } from '../settings/ProfileAvatarUpload';
 import { clsx, type ClassValue } from 'clsx';
@@ -52,6 +53,7 @@ interface LuxuryMenuProps {
   avatarUrl?: string | null;
   onAvatarClick?: () => void;
   onAvatarUpdated?: (url: string | null) => void;
+  onOpenPreferences?: () => void;
 }
 
 interface MenuItemProps {
@@ -162,7 +164,8 @@ export function LuxuryMenu({
   onLockedFeature,
   avatarUrl,
   onAvatarClick,
-  onAvatarUpdated
+  onAvatarUpdated,
+  onOpenPreferences
 }: LuxuryMenuProps) {
   const [activeSection, setActiveSection] = useState<'main' | 'features' | 'settings'>('main');
   const plan = getPlanConfig(userProfile?.subscription || 'free');
@@ -491,6 +494,12 @@ export function LuxuryMenu({
                     </div>
                     
                     <div className="space-y-1">
+                      <MenuItem
+                        icon={Globe}
+                        label="Currency & Region"
+                        description="Currency, country, language and look"
+                        onClick={() => onOpenPreferences?.()}
+                      />
                       <MenuItem
                         icon={Settings}
                         label="Account Settings"

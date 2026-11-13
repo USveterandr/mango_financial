@@ -2,7 +2,8 @@ import React, { Component, useEffect, useState, useRef, useMemo, useCallback } f
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature } from './config/plans';
-import { detectDeviceCurrency, getCurrencySymbol, formatCurrencyValue } from './config/currency';
+import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
+import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
 import { supabase } from './lib/supabase-auth';
@@ -289,10 +290,34 @@ function AuthModal() {
   );
 }
 
+// Country and number style picked in Currency & region, kept on this device.
+// (Currency itself is saved to the profile, so it follows the account.)
+const REGION_PREFS_KEY = 'mango-region';
+
+function loadRegionPrefs(): { country: string; numberFormat: NumberFormatMode } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REGION_PREFS_KEY) || 'null');
+    if (saved && typeof saved.country === 'string' && getCountryInfo(saved.country)) {
+      return { country: saved.country, numberFormat: saved.numberFormat === 'device' ? 'device' : 'country' };
+    }
+  } catch { /* storage blocked or bad JSON */ }
+  return { country: detectDeviceCountry(), numberFormat: 'device' };
+}
+
 function AppContent() {
   const { user, isLoading: isAuthLoading, isCallback, signIn, signUp, signOut } = useAuth();
 
-  const [language, setLanguage] = useState<Language>('en');
+  const [language, setLanguage] = useState<Language>(() => {
+    try {
+      const saved = localStorage.getItem('mango-language');
+      if (saved === 'en' || saved === 'es') return saved;
+    } catch { /* storage blocked */ }
+    return typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('es') ? 'es' : 'en';
+  });
+  // Country and number style live on this device (see loadRegionPrefs).
+  const [country, setCountry] = useState<string>(() => loadRegionPrefs().country);
+  const [numberFormat, setNumberFormat] = useState<NumberFormatMode>(() => loadRegionPrefs().numberFormat);
+  const [isPreferencesOpen, setIsPreferencesOpen] = useState(false);
   const isAuthReady = !isAuthLoading;
   const [activeTab, setActiveTab] = useState<'dashboard' | 'employees' | 'invoices' | 'payroll'>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -543,6 +568,28 @@ function AppContent() {
       return next;
     });
   }, [user]);
+
+  // Keep the language and region choices for the next visit.
+  useEffect(() => {
+    try { localStorage.setItem('mango-language', language); } catch { /* storage blocked */ }
+    document.documentElement.lang = language;
+  }, [language]);
+
+  useEffect(() => {
+    try { localStorage.setItem(REGION_PREFS_KEY, JSON.stringify({ country, numberFormat })); } catch { /* storage blocked */ }
+  }, [country, numberFormat]);
+
+  const handlePreferencesChange = (updates: Partial<AppPreferencesValue>) => {
+    if (updates.country !== undefined) setCountry(updates.country);
+    if (updates.numberFormat !== undefined) setNumberFormat(updates.numberFormat);
+    if (updates.language !== undefined) setLanguage(updates.language);
+    if (updates.themeMode !== undefined) setThemeMode(updates.themeMode);
+    if (updates.currency !== undefined && updates.currency !== currency) {
+      setCurrency(updates.currency);
+      // Saved to the profile so it follows the account to other devices.
+      updateProfile({ currency: updates.currency });
+    }
+  };
 
   const handleSignOut = async () => {
     try {
@@ -1478,7 +1525,17 @@ function AppContent() {
     currentPage * itemsPerPage
   ), [filteredTransactions, currentPage, itemsPerPage]);
 
-  const formatCurrency = useCallback((amount: number | string) => formatCurrencyValue(amount, currency), [currency]);
+  // The locale amounts are written in: the chosen country's, or the device's.
+  const displayLocale = useMemo(() => {
+    const locale = numberFormat === 'country' ? getCountryInfo(country)?.locale || null : null;
+    setPreferredLocale(locale);
+    return locale;
+  }, [country, numberFormat]);
+
+  const formatCurrency = useCallback(
+    (amount: number | string) => formatCurrencyValue(amount, currency, displayLocale || undefined),
+    [currency, displayLocale]
+  );
 
   // Memoize all financial metrics in a single pass
   const financialMetrics = useMemo(() => {
@@ -1606,6 +1663,7 @@ function AppContent() {
         avatarUrl={profilePhotoUrl}
         onAvatarClick={() => { setIsMobileMenuOpen(false); setIsPhotoModalOpen(true); }}
         onAvatarUpdated={handleAvatarUpdated}
+        onOpenPreferences={() => { setIsMobileMenuOpen(false); setIsPreferencesOpen(true); }}
         onNavigate={handleNavigateTab}
         onLockedFeature={(feature, plan) => setUpgradePrompt({ feature, plan })}
         onOpenFeature={(feature) => {
@@ -1630,6 +1688,7 @@ function AppContent() {
         onCategoryClick={() => setIsCategoryModalOpen(true)}
         onHelpClick={() => setIsHelpOpen(true)}
         onSignOut={handleSignOut}
+        onPreferencesClick={() => setIsPreferencesOpen(true)}
         user={user}
         activeTab={activeTab}
         onNavigate={handleNavigateTab}
@@ -2368,7 +2427,7 @@ function AppContent() {
                               {(t.categories_list as any)[tx.category] || tx.category}
                             </span>
                             <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
-                              {new Date(tx.date).toLocaleDateString()}
+                              {new Date(tx.date).toLocaleDateString(displayLocale || undefined)}
                             </span>
                           </div>
                         </div>
@@ -3194,6 +3253,14 @@ function AppContent() {
           </div>
         </div>
       )}
+
+      {/* Currency, country, number style, language and appearance */}
+      <AppPreferences
+        isOpen={isPreferencesOpen}
+        onClose={() => setIsPreferencesOpen(false)}
+        value={{ country, currency, numberFormat, language, themeMode }}
+        onChange={handlePreferencesChange}
+      />
 
       {/* Typed-in entry that matches one already saved */}
       {manualDuplicate && (

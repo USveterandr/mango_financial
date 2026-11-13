@@ -373,19 +373,39 @@ export function getCurrencyInfo(currencyCode: string): CurrencyInfo {
 }
 
 // Get currency name
-export function getCurrencyName(currencyCode: string): string {
-  const locale = detectDeviceLocale();
+export function getCurrencyName(currencyCode: string, locale?: string): string {
   try {
-    return new Intl.DisplayNames([locale], { type: 'currency' }).of(currencyCode) || currencyCode;
+    return new Intl.DisplayNames([locale || getDisplayLocale()], { type: 'currency' }).of(currencyCode) || currencyCode;
   } catch {
     return currencyCode;
+  }
+}
+
+// The locale the user picked for numbers (from their country), or null to
+// follow the device. App.tsx sets it from the saved preferences, so every
+// amount in the app formats the same way.
+let preferredLocale: string | null = null;
+
+export function setPreferredLocale(locale: string | null) {
+  preferredLocale = locale && isSupportedLocale(locale) ? locale : null;
+}
+
+export function getDisplayLocale(): string {
+  return preferredLocale || detectDeviceLocale();
+}
+
+export function isSupportedLocale(locale: string): boolean {
+  try {
+    return Intl.NumberFormat.supportedLocalesOf([locale]).length > 0;
+  } catch {
+    return false;
   }
 }
 
 // Format currency value
 export function formatCurrencyValue(amount: number | string, currencyCode: string, locale?: string): string {
   const num = typeof amount === 'number' ? amount : (parseFloat(amount) || 0);
-  const resolvedLocale = locale || detectDeviceLocale();
+  const resolvedLocale = locale || getDisplayLocale();
   
   try {
     return new Intl.NumberFormat(resolvedLocale, {
@@ -466,3 +486,26 @@ export const POPULAR_CURRENCIES = [
   { code: 'LBP', name: 'Lebanese Pound', flag: '🇱🇧' },
   { code: 'MAD', name: 'Moroccan Dirham', flag: '🇲🇦' },
 ];
+
+// The ten most traded currencies in the world (BIS triennial survey),
+// plus the Dominican peso, shown first in the currency picker.
+export const TOP_CURRENCIES = ['USD', 'EUR', 'JPY', 'GBP', 'CNY', 'AUD', 'CAD', 'CHF', 'HKD', 'SGD', 'DOP'];
+
+// Flag shown beside each top currency.
+export const TOP_CURRENCY_FLAGS: Record<string, string> = {
+  USD: '🇺🇸', EUR: '🇪🇺', JPY: '🇯🇵', GBP: '🇬🇧', CNY: '🇨🇳', AUD: '🇦🇺',
+  CAD: '🇨🇦', CHF: '🇨🇭', HKD: '🇭🇰', SGD: '🇸🇬', DOP: '🇩🇴',
+};
+
+// Every currency used by a country in the list, A to Z, for "More currencies".
+export const ALL_CURRENCY_CODES: string[] = Array.from(
+  new Set(ALL_COUNTRIES.map(c => c.currency))
+).sort();
+
+// The country this device seems to be in, for a first guess.
+export function detectDeviceCountry(): string {
+  const locale = detectDeviceLocale();
+  const region = locale.split('-')[1]?.toUpperCase();
+  if (region && ALL_COUNTRIES.some(c => c.code === region)) return region;
+  return detectCountryFromTimezone() || 'US';
+}

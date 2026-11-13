@@ -22,6 +22,7 @@ interface HeaderProps {
   onCategoryClick: () => void;
   onHelpClick: () => void;
   onSignOut: () => void;
+  onPreferencesClick?: () => void;
   user: any;
   activeTab?: string;
   onNavigate?: (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => void;
@@ -43,6 +44,7 @@ export function Header({
   onCategoryClick,
   onHelpClick,
   onSignOut,
+  onPreferencesClick,
   user,
   activeTab,
   onNavigate,
@@ -106,6 +108,16 @@ export function Header({
               ) : (
                 <Sun size={18} className="text-gray-400" />
               )}
+            </button>
+
+            {/* Currency & region */}
+            <button
+              onClick={onPreferencesClick}
+              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              title={language === 'es' ? 'Moneda y región' : 'Currency & region'}
+              aria-label={language === 'es' ? 'Moneda y región' : 'Currency & region'}
+            >
+              <Globe size={18} className="text-gray-500 dark:text-gray-400" />
             </button>
 
             {/* Language Toggle */}
