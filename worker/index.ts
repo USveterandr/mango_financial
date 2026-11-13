@@ -118,6 +118,19 @@ async function readJson(request: Request): Promise<any> {
 
 // ---------- AI ----------
 
+// Says why Gemini refused, in plain words, without passing on Google's own text.
+function geminiErrorMessage(status: number, data: any): string {
+  const reason = `${data?.error?.status || ''} ${JSON.stringify(data?.error?.details || '')}`;
+  if (/API_KEY_INVALID|API key not valid/i.test(reason + (data?.error?.message || ''))) {
+    return 'Google rejected the AI key. Check GEMINI_API_KEY.';
+  }
+  if (status === 403) return "Google refused the AI key. Its Google Cloud project may have billing turned off or the API disabled.";
+  if (status === 429) return "The AI key's free quota is used up for now. Try again later.";
+  if (status === 404) return 'The AI model was not found.';
+  if (status === 400) return 'Google could not read this request.';
+  return 'The AI service did not answer. Please try again.';
+}
+
 async function handleGemini(request: Request, env: Env, userId: string): Promise<Response> {
   if (!env.GEMINI_API_KEY) return json({ error: 'The AI coach is not set up yet.' }, 503);
   if (!(await allowed(env.AI_LIMITER, userId))) {
@@ -159,8 +172,8 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
 
   const data: any = await upstream.json().catch(() => ({}));
   if (!upstream.ok) {
-    console.error('Gemini error', upstream.status, data?.error?.message);
-    return json({ error: 'The AI service did not answer. Please try again.' }, 502);
+    console.error('Gemini error', upstream.status, data?.error?.status, data?.error?.message);
+    return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
   }
   const text = (data?.candidates?.[0]?.content?.parts || [])
     .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
