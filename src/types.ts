@@ -27,6 +27,8 @@ export interface UserProfile {
   uid: string;
   tutorialCompleted?: boolean;
   autoInvest?: boolean;
+  // Profile photo shown in the header and menu (user_profiles.avatar_url).
+  avatarUrl?: string | null;
   // Gamification points, awarded for completed quests (see App.tsx).
   // Stored in the user_profiles.xp column (migration 20261112000006).
   xp?: number;
