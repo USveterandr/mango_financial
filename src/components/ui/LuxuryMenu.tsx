@@ -49,6 +49,9 @@ interface LuxuryMenuProps {
   onOpenFeature: (feature: 'freedomNumber' | 'taxVault' | 'roundUps' | 'cashflowProphet' | 'familyHub' | 'invoices' | 'taxReports' | 'payroll' | 'vendorNegotiator' | 'departmentalBuckets' | 'receiptScanner' | 'fridayMeeting' | 'apiAccess' | 'dedicatedManager' | 'whiteLabel' | 'prioritySupport') => void;
   activeTab: string;
   onLockedFeature?: (feature: string, planRequired?: string) => void;
+  avatarUrl?: string | null;
+  onAvatarClick?: () => void;
+  onAvatarUpdated?: (url: string | null) => void;
 }
 
 interface MenuItemProps {
@@ -156,7 +159,10 @@ export function LuxuryMenu({
   onNavigate,
   onOpenFeature,
   activeTab,
-  onLockedFeature
+  onLockedFeature,
+  avatarUrl,
+  onAvatarClick,
+  onAvatarUpdated
 }: LuxuryMenuProps) {
   const [activeSection, setActiveSection] = useState<'main' | 'features' | 'settings'>('main');
   const plan = getPlanConfig(userProfile?.subscription || 'free');
@@ -336,17 +342,24 @@ export function LuxuryMenu({
               </button>
               
               <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-400 to-amber-500 flex items-center justify-center shadow-xl ring-4 ring-amber-100">
-                  {user?.user_metadata?.avatar_url ? (
+                <button
+                  type="button"
+                  onClick={onAvatarClick}
+                  className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-400 to-amber-500 flex items-center justify-center shadow-xl ring-4 ring-amber-100 hover:ring-amber-200 transition-all"
+                  title="Change profile photo"
+                  aria-label="Change profile photo"
+                >
+                  {avatarUrl ? (
                     <img 
-                      src={user.user_metadata.avatar_url} 
-                      alt={user.email}
+                      src={avatarUrl} 
+                      alt=""
                       className="w-full h-full rounded-2xl object-cover"
+                      referrerPolicy="no-referrer"
                     />
                   ) : (
                     <User size={28} className="text-white" />
                   )}
-                </div>
+                </button>
                 <div>
                   <p className="font-bold text-gray-900 text-lg">
                     {user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Welcome'}
@@ -472,7 +485,8 @@ export function LuxuryMenu({
                       <ProfileAvatarUpload 
                         userId={user?.id || ''} 
                         userEmail={user?.email}
-                        currentAvatarUrl={user?.user_metadata?.avatar_url || user?.photoURL}
+                        currentAvatarUrl={avatarUrl}
+                        onAvatarUpdated={onAvatarUpdated}
                       />
                     </div>
                     

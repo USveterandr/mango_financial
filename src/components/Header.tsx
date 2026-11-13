@@ -25,6 +25,8 @@ interface HeaderProps {
   user: any;
   activeTab?: string;
   onNavigate?: (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => void;
+  avatarUrl?: string | null;
+  onAvatarClick?: () => void;
 }
 
 export function Header({
@@ -44,6 +46,8 @@ export function Header({
   user,
   activeTab,
   onNavigate,
+  avatarUrl,
+  onAvatarClick,
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-gray-100 dark:border-slate-800">
@@ -168,10 +172,20 @@ export function Header({
               <LogOut size={18} />
             </button>
 
-            {/* Avatar */}
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center ml-1">
-              <User size={16} className="text-white" />
-            </div>
+            {/* Avatar: tap to change the profile photo */}
+            <button
+              type="button"
+              onClick={onAvatarClick}
+              className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center ml-1 ring-2 ring-transparent hover:ring-emerald-300 focus-visible:ring-emerald-400 transition-all"
+              title="Change profile photo"
+              aria-label="Change profile photo"
+            >
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              ) : (
+                <User size={16} className="text-white" />
+              )}
+            </button>
           </div>
         </div>
       </div>

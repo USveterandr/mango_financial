@@ -23,6 +23,7 @@ import { ContextualHelp } from './components/ui/ContextualHelp';
 import { LuxuryMenu } from './components/ui/LuxuryMenu';
 import { InstallAppButton } from './components/InstallAppButton';
 import { Header } from './components/Header';
+import { ProfileAvatarUpload } from './components/settings/ProfileAvatarUpload';
 import { VendorNegotiator } from './features/entrepreneur/components/VendorNegotiator';
 import { DepartmentalBuckets } from './features/enterprise/components/DepartmentalBuckets';
 import { ReceiptScanner } from './features/enterprise/components/ReceiptScanner';
@@ -295,6 +296,7 @@ function AppContent() {
   const isAuthReady = !isAuthLoading;
   const [activeTab, setActiveTab] = useState<'dashboard' | 'employees' | 'invoices' | 'payroll'>('dashboard');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isPhotoModalOpen, setIsPhotoModalOpen] = useState(false);
 
   // Handle Stripe checkout return URLs
   useEffect(() => {
@@ -527,6 +529,21 @@ function AppContent() {
     setLoginError(null);
   };
 
+  // The photo shown for the user: the one they chose, else their Google picture.
+  const profilePhotoUrl: string | null =
+    userProfile?.avatarUrl || user?.user_metadata?.avatar_url || user?.user_metadata?.picture || null;
+
+  const handleAvatarUpdated = useCallback((url: string | null) => {
+    setUserProfile(prev => {
+      if (!prev) return prev;
+      const next = { ...prev, avatarUrl: url };
+      if (user) {
+        try { localStorage.setItem(`profile_${user.id}`, JSON.stringify(next)); } catch { /* storage full or blocked */ }
+      }
+      return next;
+    });
+  }, [user]);
+
   const handleSignOut = async () => {
     try {
       await signOut();
@@ -572,7 +589,8 @@ function AppContent() {
           currency: profileDoc.currency || detectDeviceCurrency(),
           uid: profileDoc.id,
           tutorialCompleted: profileDoc.tutorial_completed || false,
-          autoInvest: profileDoc.auto_invest || false
+          autoInvest: profileDoc.auto_invest || false,
+          avatarUrl: profileDoc.avatar_url || null
         };
         setUserProfile(profile);
         if (profileDoc.currency) setCurrency(profileDoc.currency);
@@ -600,7 +618,8 @@ function AppContent() {
           currency: detectedCurrency,
           uid: user.id,
           tutorialCompleted: false,
-          autoInvest: false
+          autoInvest: false,
+          avatarUrl: null
         };
         setUserProfile(profile);
         localStorage.setItem(`profile_${user.id}`, JSON.stringify(profile));
@@ -1584,6 +1603,9 @@ function AppContent() {
         onOpenPricing={() => setIsPricingModalOpen(true)}
         onOpenHelp={() => setIsHelpOpen(true)}
         onOpenSettings={() => setIsCategoryModalOpen(true)}
+        avatarUrl={profilePhotoUrl}
+        onAvatarClick={() => { setIsMobileMenuOpen(false); setIsPhotoModalOpen(true); }}
+        onAvatarUpdated={handleAvatarUpdated}
         onNavigate={handleNavigateTab}
         onLockedFeature={(feature, plan) => setUpgradePrompt({ feature, plan })}
         onOpenFeature={(feature) => {
@@ -1611,6 +1633,8 @@ function AppContent() {
         user={user}
         activeTab={activeTab}
         onNavigate={handleNavigateTab}
+        avatarUrl={profilePhotoUrl}
+        onAvatarClick={() => setIsPhotoModalOpen(true)}
       />
 
       <main className="app-container w-full max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8 space-y-4 sm:space-y-6 pb-safe">
@@ -3143,6 +3167,33 @@ function AppContent() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Profile photo: opened by tapping the photo in the header or menu */}
+      {isPhotoModalOpen && user && (
+        <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Profile photo">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setIsPhotoModalOpen(false)} />
+          <div
+            className="relative w-full max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl"
+            style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+          >
+            <button
+              type="button"
+              onClick={() => setIsPhotoModalOpen(false)}
+              className="absolute top-4 right-4 p-2 rounded-full text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-slate-800"
+              aria-label="Close"
+            >
+              <X size={18} />
+            </button>
+            <ProfileAvatarUpload
+              userId={user.id}
+              userEmail={user.email}
+              currentAvatarUrl={profilePhotoUrl}
+              startWithOptions
+              onAvatarUpdated={(url) => { handleAvatarUpdated(url); setIsPhotoModalOpen(false); }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Typed-in entry that matches one already saved */}
       {manualDuplicate && (

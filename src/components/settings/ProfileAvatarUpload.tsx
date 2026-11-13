@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { Upload, X, Check, Loader2, User, Trash2, Image } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
@@ -10,26 +10,48 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+// Pictures the avatars bucket accepts (see the hardening migration).
+const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const EXTENSIONS: Record<string, string> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+};
+
+// The storage path of a photo this user uploaded, or null for anything else
+// (a Google picture, or no photo), so only their own uploads get deleted.
+function ownStoragePath(url: string | null, userId: string): string | null {
+  if (!url || !userId) return null;
+  const marker = '/storage/v1/object/public/avatars/';
+  const at = url.indexOf(marker);
+  if (at === -1) return null;
+  const path = decodeURIComponent(url.slice(at + marker.length).split('?')[0]);
+  return path.startsWith(`${userId}/`) ? path : null;
+}
+
 interface ProfileAvatarUploadProps {
   userId: string;
   userEmail?: string;
   currentAvatarUrl?: string | null;
   onAvatarUpdated?: (avatarUrl: string | null) => void;
+  // Open straight to the choices (used when the photo itself was tapped).
+  startWithOptions?: boolean;
 }
 
 export function ProfileAvatarUpload({ 
   userId, 
   userEmail,
   currentAvatarUrl,
-  onAvatarUpdated
+  onAvatarUpdated,
+  startWithOptions = false
 }: ProfileAvatarUploadProps) {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(currentAvatarUrl || null);
   const [isUploading, setIsUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
-  const [showOptions, setShowOptions] = useState(false);
+  const [showOptions, setShowOptions] = useState(startWithOptions);
+  const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    loadUserProfile();
+    if (userId) loadUserProfile();
   }, [userId]);
 
   const loadUserProfile = async () => {
@@ -49,27 +71,30 @@ export function ProfileAvatarUpload({
       if (user) {
         const googleAvatar = user.user_metadata?.avatar_url || user.user_metadata?.picture;
         if (googleAvatar) {
+          const saved = await db.updateUserProfile(userId, { avatar_url: googleAvatar });
+          if (!saved) throw new Error('Profile not saved');
           setAvatarUrl(googleAvatar);
-          await db.updateUserProfile(userId, { avatar_url: googleAvatar });
           onAvatarUpdated?.(googleAvatar);
           setShowOptions(false);
         } else {
-          alert('No Google profile picture found. Please upload a photo instead.');
+          setError('No Google profile picture found. Please upload a photo instead.');
         }
       }
     } catch (error) {
       console.error('Failed to get Google avatar:', error);
+      setError('Could not save your photo. Please try again.');
     }
   };
 
   const handleFileUpload = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      alert('Please upload an image file (JPG, PNG, GIF)');
+    setError(null);
+    if (!ALLOWED_TYPES.includes(file.type)) {
+      setError('Please choose a JPG, PNG, WEBP or GIF picture.');
       return;
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      alert('File size must be less than 5MB');
+      setError('The picture must be smaller than 5 MB.');
       return;
     }
 
@@ -77,22 +102,17 @@ export function ProfileAvatarUpload({
     setShowOptions(false);
 
     try {
-      const fileExt = file.name.split('.').pop();
+      const fileExt = EXTENSIONS[file.type] || 'jpg';
       const fileName = `${userId}/avatar_${Date.now()}.${fileExt}`;
 
-      // Delete old avatar if exists
-      if (avatarUrl) {
-        const oldPath = avatarUrl.split('/').pop();
-        if (oldPath) {
-          await supabase.storage.from('avatars').remove([`${userId}/${oldPath}`]);
-        }
-      }
+      const oldPath = ownStoragePath(avatarUrl, userId);
 
       const { error: uploadError } = await supabase.storage
         .from('avatars')
         .upload(fileName, file, {
           cacheControl: '3600',
           upsert: true,
+          contentType: file.type,
         });
 
       if (uploadError) {
@@ -104,14 +124,21 @@ export function ProfileAvatarUpload({
         .getPublicUrl(fileName);
 
       const newAvatarUrl = urlData.publicUrl;
+      const saved = await db.updateUserProfile(userId, { avatar_url: newAvatarUrl });
+      if (!saved) throw new Error('Profile not saved');
       setAvatarUrl(newAvatarUrl);
-      await db.updateUserProfile(userId, { avatar_url: newAvatarUrl });
       onAvatarUpdated?.(newAvatarUrl);
+
+      // Clear out the previous upload only once the new one is saved.
+      if (oldPath) {
+        await supabase.storage.from('avatars').remove([oldPath]);
+      }
     } catch (error) {
       console.error('Failed to upload avatar:', error);
-      alert('Failed to upload avatar. Please try again.');
+      setError('Could not upload your photo. Please try again.');
     } finally {
       setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -124,18 +151,18 @@ export function ProfileAvatarUpload({
 
   const removeAvatar = async () => {
     try {
-      if (avatarUrl) {
-        const path = avatarUrl.split('/').pop();
-        if (path) {
-          await supabase.storage.from('avatars').remove([`${userId}/${path}`]);
-        }
+      const path = ownStoragePath(avatarUrl, userId);
+      const saved = await db.updateUserProfile(userId, { avatar_url: null });
+      if (!saved) throw new Error('Profile not saved');
+      if (path) {
+        await supabase.storage.from('avatars').remove([path]);
       }
-      await db.updateUserProfile(userId, { avatar_url: null });
       setAvatarUrl(null);
       onAvatarUpdated?.(null);
       setShowOptions(false);
     } catch (error) {
       console.error('Failed to remove avatar:', error);
+      setError('Could not remove your photo. Please try again.');
     }
   };
 
@@ -148,9 +175,9 @@ export function ProfileAvatarUpload({
 
   return (
     <div className="space-y-4">
-      <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+      <p className="text-xs font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">
         Profile Photo
-      </label>
+      </p>
       
       <div className="flex items-center gap-4">
         {/* Avatar Preview */}
@@ -182,7 +209,7 @@ export function ProfileAvatarUpload({
           {!showOptions ? (
             <button
               type="button"
-              onClick={() => setShowOptions(true)}
+              onClick={() => { setError(null); setShowOptions(true); }}
               className={cn(
                 "px-4 py-2 rounded-xl font-semibold text-sm transition-all",
                 "bg-gray-100 hover:bg-gray-200 text-gray-700"
@@ -218,7 +245,7 @@ export function ProfileAvatarUpload({
                 onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
                 onDragLeave={() => setDragActive(false)}
                 onDrop={handleDrop}
-                onClick={() => document.getElementById('avatar-upload')?.click()}
+                onClick={() => fileInputRef.current?.click()}
                 className={cn(
                   "w-full flex items-center gap-3 px-4 py-2.5 rounded-xl border-2 border-dashed cursor-pointer transition-all",
                   dragActive 
@@ -227,9 +254,9 @@ export function ProfileAvatarUpload({
                 )}
               >
                 <input
-                  id="avatar-upload"
+                  ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -264,6 +291,10 @@ export function ProfileAvatarUpload({
           )}
         </div>
       </div>
+
+      {error && (
+        <p className="text-sm text-rose-600" role="alert">{error}</p>
+      )}
     </div>
   );
 }
