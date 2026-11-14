@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -109,7 +110,12 @@ export default function SignInScreen() {
         <ScrollView contentContainerStyle={styles.container}>
           <View style={styles.brandHeader}>
             <View style={styles.logoCircle}>
-              <Ionicons name="scan-outline" size={34} color={MANGO_COLORS.bgPrimary} />
+              <Image
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
+                source={require('../../assets/icon.png')}
+                style={styles.logoImage}
+                resizeMode="cover"
+              />
             </View>
             <Text style={styles.brandName}>Mango</Text>
             <Text style={styles.tagline}>
@@ -241,10 +247,15 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 22,
-    backgroundColor: MANGO_COLORS.mangoAmber,
+    backgroundColor: '#047857',
     justifyContent: 'center',
     alignItems: 'center',
+    overflow: 'hidden',
     marginBottom: 14,
+  },
+  logoImage: {
+    width: 68,
+    height: 68,
   },
   brandName: {
     fontSize: 32,
