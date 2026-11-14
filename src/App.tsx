@@ -984,13 +984,13 @@ function AppContent() {
   };
 
   // Stripe checkout - redirects user to Stripe payment page
-  const handleSubscribe = async (planId: string) => {
+  const handleSubscribe = async (planId: string, noCard = false) => {
     if (!user || planId === 'free' || planId === userProfile?.subscription) return;
     
     setIsCheckoutLoading(true);
     setLimitWarning(null);
     try {
-      const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId });
+      const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId, noCard });
       if (data.url) {
         window.location.href = data.url;
       } else {
@@ -3559,6 +3559,21 @@ function AppContent() {
                               ? t.manageSubscription 
                               : t.subscribe}
                         </button>
+
+                        {userProfile?.subscription !== plan.id && (
+                          <div className="mt-3 text-center">
+                            <button
+                              onClick={() => handleSubscribe(plan.id, true)}
+                              disabled={isCheckoutLoading}
+                              className="text-xs font-semibold text-gray-500 hover:text-gray-800 underline underline-offset-2 transition-colors"
+                            >
+                              {t.tryFreeNoCard}
+                            </button>
+                            <p className="mt-1 text-[11px] leading-snug text-gray-400">
+                              {t.oneTimeDiscountNote}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
