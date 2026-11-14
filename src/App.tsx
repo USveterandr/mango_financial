@@ -3366,9 +3366,9 @@ function AppContent() {
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
                       { id: 'solo', name: t.soloSaver, price: formatCurrency('9.97'), trial: true, features: t.features.solo },
-                      { id: 'family', name: t.familyFinance, price: formatCurrency('19.97'), trial: true, features: t.features.family },
-                      { id: 'startup', name: t.startupSage, price: formatCurrency('49.97'), trial: true, features: t.features.startup },
-                      { id: 'enterprise', name: t.enterpriseEdge, price: formatCurrency('99.97'), trial: false, features: t.features.enterprise },
+                      { id: 'family', name: t.familyFinance, price: formatCurrency('16.97'), trial: true, features: t.features.family },
+                      { id: 'startup', name: t.startupSage, price: formatCurrency('29.97'), trial: true, features: t.features.startup },
+                      { id: 'enterprise', name: t.enterpriseEdge, price: formatCurrency('79.97'), trial: false, features: t.features.enterprise },
                     ].map((plan) => (
                       <div 
                         key={plan.id}
