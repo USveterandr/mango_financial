@@ -47,7 +47,7 @@ Open **Project Settings > API**. You need three values:
 | Variable | Where it comes from |
 | --- | --- |
 | `VITE_SUPABASE_URL` and `SUPABASE_URL` | Project URL (same value for both) |
-| `VITE_SUPABASE_ANON_KEY` | the `anon` `public` key |
+| `VITE_SUPABASE_ANON_KEY` | the `publishable` key (`sb_publishable_...`, replaces the legacy `anon` key) |
 | `SUPABASE_SERVICE_ROLE_KEY` | the `service_role` key. Server only. Never put it in a `VITE_` variable |
 
 ## 5. Create the Firebase project (push notifications)
