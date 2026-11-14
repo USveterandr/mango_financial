@@ -90,8 +90,8 @@ Only the Worker, after Stripe confirms payment, can change plans.
 ### 6b. Set up Stripe
 
 1. In Stripe, open **Product catalog** and create four products with a monthly
-   recurring price each: Solo Saver $9.99, Family Finance $16.99,
-   Startup Sage $29.99, Enterprise Edge $79.99. Copy each price ID (`price_...`).
+   recurring price each: Solo Saver $9.97, Family Finance $16.97,
+   Startup Sage $29.97, Enterprise Edge $79.97. Copy each price ID (`price_...`).
    Free trials (7, 7, 30 and 0 days) are added by Mango at checkout, so don't add them in Stripe.
 2. Open **Developers > Webhooks**, add an endpoint at
    `https://mango.isaac-trinidad.work/api/stripe/webhook`, and choose the events
