@@ -1,4 +1,5 @@
 import React, { Component, useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature } from './config/plans';
@@ -1597,8 +1598,8 @@ function AppContent() {
       <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md">
           <div className="text-center mb-6">
-            <div className="w-16 h-16 bg-emerald-100 rounded-2xl flex items-center justify-center text-emerald-600 mx-auto mb-4">
-              <Wallet size={32} />
+            <div className="w-16 h-16 bg-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-emerald-600/20">
+              <MangoLogo size={44} title="Mango" />
             </div>
             <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
             <p className="text-sm text-gray-500 mt-1 font-medium">Your Money, AI-Powered.</p>
