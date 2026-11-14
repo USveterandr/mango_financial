@@ -1,3 +1,4 @@
+import { MangoLogo } from './MangoLogo';
 import React from 'react';
 import { Menu, Sun, Moon, Globe, CreditCard, Tag, HelpCircle, LogOut, User } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
@@ -65,8 +66,8 @@ export function Header({
               <Menu size={20} className="text-gray-600 dark:text-gray-300" />
             </button>
             <div className="flex items-center gap-2">
-              <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center", theme.primary)}>
-                <span className="text-white font-black text-sm">M</span>
+              <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-emerald-600">
+                <MangoLogo size={24} />
               </div>
               <span className="font-bold text-lg text-gray-900 dark:text-white hidden sm:inline-block">Mango</span>
             </div>
