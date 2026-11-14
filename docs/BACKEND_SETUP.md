@@ -83,7 +83,7 @@ Worker reads which user from their Supabase session, never from the request body
 
 ### 6a. Run the billing guard migration
 
-In Supabase **SQL Editor**, run `supabase/migrations/20261112000005_billing_guard.sql`.
+In Supabase **SQL Editor**, run `supabase/migrations/20261112035416_billing_guard.sql`.
 It stops a signed-in user from giving their own account a paid plan from the browser.
 Only the Worker, after Stripe confirms payment, can change plans.
 
@@ -94,12 +94,27 @@ Only the Worker, after Stripe confirms payment, can change plans.
    Startup Sage $29.97, Enterprise Edge $79.97. Copy each price ID (`price_...`).
    Free trials (7, 7, 30 and 0 days) are added by Mango at checkout, so don't add them in Stripe.
 2. Open **Developers > Webhooks**, add an endpoint at
-   `https://mango.isaac-trinidad.work/api/stripe/webhook`, and choose the events
-   `checkout.session.completed`, `customer.subscription.updated` and
-   `customer.subscription.deleted`. Copy its signing secret (`whsec_...`).
+   `https://mango.isaac-trinidad.work/api/stripe/webhook`, and choose these events:
+   `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `customer.subscription.paused`,
+   `customer.subscription.resumed`, `invoice.paid`, `invoice.payment_failed`,
+   `charge.dispute.created`, `charge.refunded` and `radar.early_fraud_warning.created`.
+   Copy its signing secret (`whsec_...`).
 3. Open **Settings > Billing > Customer portal** and turn the portal on, so
-   subscribers can manage or cancel.
-4. Copy the secret key from **Developers > API keys** (`sk_test_...` while testing, `sk_live_...` for real payments).
+   subscribers can switch plans, update their card or cancel.
+4. Create a **restricted key** in **Developers > API keys** (`rk_test_...` while
+   testing, `rk_live_...` for real payments) instead of using the full secret key.
+   Give it **Write** on Customers, Checkout Sessions and Customer portal, and
+   **Read** on Subscriptions. If a payment step fails with a permission error,
+   Stripe's logs name the missing permission. Put it in
+   `STRIPE_SECRET_KEY`; Mango accepts either kind.
+5. Sales tax: Mango doesn't turn on Stripe Tax. If you need to charge tax, add a
+   tax registration in **Tax > Registrations** first; turning tax on without one
+   collects nothing.
+
+`/api/health` shows `stripeMode` as `test` or `live`, from the key's prefix,
+so you can see which mode is set without showing the key.
 
 ### 6c. Add the keys in Cloudflare
 

@@ -221,6 +221,22 @@ async function handleOpenRouter(request: Request, env: Env, userId: string): Pro
 
 // ---------- Stripe ----------
 
+// Tags Mango's subscription checkouts in the Stripe Dashboard so this flow can
+// be told apart from any other (API version 2026-03-25.dahlia and later).
+const CHECKOUT_INTEGRATION_ID = 'mango_subscription_checkout_qmvtrzkp';
+
+// A user who already pays (or is in a free trial) manages the plan in the
+// Stripe customer portal instead of starting a second subscription.
+const LIVE_STATUSES = new Set(['active', 'trialing', 'past_due']);
+
+// 'test' or 'live' from the key's prefix (sk_test_, rk_live_ ...), never the key itself.
+function stripeMode(env: Env): 'test' | 'live' | null {
+  const key = env.STRIPE_SECRET_KEY || '';
+  if (/^(sk|rk)_test_/.test(key)) return 'test';
+  if (/^(sk|rk)_live_/.test(key)) return 'live';
+  return null;
+}
+
 async function handleCheckout(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
@@ -230,13 +246,23 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   const priceId = priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
 
-  const { data: rows, error } = await db.from('user_profiles').select('stripe_customer_id').eq('id', userId);
+  const { data: rows, error } = await db
+    .from('user_profiles')
+    .select('stripe_customer_id, stripe_subscription_id, subscription_status')
+    .eq('id', userId);
   if (error) {
     console.error('Profile lookup failed', error.message);
     return json({ error: 'Could not start checkout. Please try again.' }, 500);
   }
-  let customerId: string | undefined = rows?.[0]?.stripe_customer_id || undefined;
+  const row = rows?.[0];
+  if (row?.stripe_subscription_id && LIVE_STATUSES.has(row.subscription_status || '')) {
+    return json(
+      { error: 'You already have a subscription. Use Manage subscription to change your plan.', manage: true },
+      409,
+    );
+  }
 
+  let customerId: string | undefined = row?.stripe_customer_id || undefined;
   if (!customerId) {
     const customer = await stripe.customers.create({ metadata: { userId } });
     customerId = customer.id;
@@ -247,6 +273,7 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   }
 
   const base = baseUrl(env, request);
+  // No payment_method_types: Stripe shows the methods turned on in the Dashboard.
   const session = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',
@@ -255,6 +282,7 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
     cancel_url: `${base}/?checkout=cancel`,
     client_reference_id: userId,
     metadata: { userId, planId },
+    integration_identifier: CHECKOUT_INTEGRATION_ID,
     subscription_data: {
       metadata: { userId, planId },
       ...(TRIAL_DAYS[planId] ? { trial_period_days: TRIAL_DAYS[planId] } : {}),
@@ -287,6 +315,66 @@ function planForPrice(env: Env, priceId: string | undefined): string | null {
   return null;
 }
 
+function idOf(value: string | { id: string } | null | undefined): string | undefined {
+  if (!value) return undefined;
+  return typeof value === 'string' ? value : value.id;
+}
+
+// Finds the Mango user who owns a Stripe customer. The customer id saved at
+// checkout is the link; the user id in metadata is only a fallback.
+async function profileForCustomer(
+  db: SupabaseClient,
+  customerId: string | undefined,
+  fallbackUserId?: string | null,
+): Promise<string | null> {
+  if (customerId) {
+    const { data } = await db.from('user_profiles').select('id').eq('stripe_customer_id', customerId);
+    if (data?.[0]?.id) return data[0].id;
+  }
+  return fallbackUserId || null;
+}
+
+// Reads the subscription fresh from Stripe and saves its state, so events that
+// arrive late or out of order can't leave an old status behind.
+async function syncSubscription(
+  stripe: Stripe,
+  env: Env,
+  db: SupabaseClient,
+  subscriptionId: string,
+  fallbackUserId?: string | null,
+): Promise<void> {
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  const customerId = idOf(subscription.customer);
+  const profileId = await profileForCustomer(db, customerId, fallbackUserId ?? subscription.metadata?.userId);
+  if (!profileId) {
+    console.warn('No Mango profile for Stripe customer', customerId);
+    return;
+  }
+
+  const status = subscription.status;
+  const ended = status === 'canceled' || status === 'incomplete_expired';
+  const update: Record<string, unknown> = {
+    subscription_status: status,
+    stripe_customer_id: customerId,
+    stripe_subscription_id: ended ? null : subscription.id,
+    updated_at: new Date().toISOString(),
+  };
+  if (status === 'active' || status === 'trialing') {
+    const plan = planForPrice(env, subscription.items.data[0]?.price?.id);
+    if (plan) update.subscription = plan;
+  } else if (ended || status === 'unpaid') {
+    update.subscription = 'free';
+  }
+  // past_due and incomplete keep the current plan while Stripe retries the card.
+  const { error } = await db.from('user_profiles').update(update).eq('id', profileId);
+  if (error) throw new Error(`Profile update failed: ${error.message}`);
+}
+
+function subscriptionOfInvoice(invoice: any): string | undefined {
+  // Newer API versions move the subscription under parent.subscription_details.
+  return idOf(invoice?.parent?.subscription_details?.subscription) || idOf(invoice?.subscription);
+}
+
 async function handleWebhook(request: Request, env: Env, db: SupabaseClient | null): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe || !env.STRIPE_WEBHOOK_SECRET) return new Response('Stripe is not configured', { status: 503 });
@@ -309,54 +397,49 @@ async function handleWebhook(request: Request, env: Env, db: SupabaseClient | nu
     return new Response('Invalid signature', { status: 400 });
   }
 
-  const now = new Date().toISOString();
-
-  switch (event.type) {
-    case 'checkout.session.completed': {
-      const session = event.data.object as Stripe.Checkout.Session;
-      const userId = session.metadata?.userId || session.client_reference_id;
-      const planId = session.metadata?.planId;
-      if (userId && planId && session.mode === 'subscription') {
-        await db
-          .from('user_profiles')
-          .update({
-            subscription: planId,
-            subscription_status: 'active',
-            stripe_customer_id: typeof session.customer === 'string' ? session.customer : session.customer?.id,
-            stripe_subscription_id:
-              typeof session.subscription === 'string' ? session.subscription : session.subscription?.id,
-            updated_at: now,
-          })
-          .eq('id', userId);
+  try {
+    switch (event.type) {
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded': {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const subscriptionId = idOf(session.subscription as any);
+        if (session.mode === 'subscription' && subscriptionId) {
+          await syncSubscription(stripe, env, db, subscriptionId, session.client_reference_id || session.metadata?.userId);
+        }
+        break;
       }
-      break;
-    }
 
-    case 'customer.subscription.updated':
-    case 'customer.subscription.deleted': {
-      const subscription = event.data.object as Stripe.Subscription;
-      const customerId = typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id;
-      const { data: rows } = await db.from('user_profiles').select('id').eq('stripe_customer_id', customerId);
-      const profileId = rows?.[0]?.id;
-      if (!profileId) break;
-
-      const ended = event.type === 'customer.subscription.deleted';
-      const status = ended ? 'canceled' : subscription.status;
-      const update: Record<string, unknown> = {
-        subscription_status: status,
-        stripe_subscription_id: ended ? null : subscription.id,
-        updated_at: now,
-      };
-      if (status === 'active' || status === 'trialing') {
-        const plan = planForPrice(env, subscription.items.data[0]?.price?.id);
-        if (plan) update.subscription = plan;
-      } else if (status === 'canceled' || status === 'unpaid' || status === 'incomplete_expired') {
-        update.subscription = 'free';
+      case 'customer.subscription.created':
+      case 'customer.subscription.updated':
+      case 'customer.subscription.deleted':
+      case 'customer.subscription.paused':
+      case 'customer.subscription.resumed': {
+        const subscription = event.data.object as Stripe.Subscription;
+        await syncSubscription(stripe, env, db, subscription.id);
+        break;
       }
-      // past_due and incomplete keep the current plan while Stripe retries the card.
-      await db.from('user_profiles').update(update).eq('id', profileId);
-      break;
+
+      case 'invoice.paid':
+      case 'invoice.payment_failed': {
+        const subscriptionId = subscriptionOfInvoice(event.data.object);
+        if (subscriptionId) await syncSubscription(stripe, env, db, subscriptionId);
+        break;
+      }
+
+      // Money at risk: logged so they show in Cloudflare's logs. Disputes and
+      // fraud warnings are answered in the Stripe Dashboard.
+      case 'charge.dispute.created':
+      case 'charge.refunded':
+      case 'radar.early_fraud_warning.created': {
+        const obj = event.data.object as { id: string; customer?: unknown; charge?: unknown };
+        console.warn('Stripe risk event', event.type, obj.id, idOf(obj.charge as any) || '', idOf(obj.customer as any) || '');
+        break;
+      }
     }
+  } catch (err: any) {
+    // A 500 makes Stripe retry the event later.
+    console.error('Webhook handling failed', event.type, event.id, err?.message);
+    return new Response('Webhook handling failed', { status: 500 });
   }
 
   return json({ received: true });
@@ -379,6 +462,7 @@ export default {
           gemini: Boolean(env.GEMINI_API_KEY),
           openrouter: Boolean(env.OPENROUTER_API_KEY),
           stripe: Boolean(env.STRIPE_SECRET_KEY),
+          stripeMode: stripeMode(env),
           stripeWebhook: Boolean(env.STRIPE_WEBHOOK_SECRET),
           plans: Object.entries(priceIds(env))
             .filter(([, id]) => Boolean(id))

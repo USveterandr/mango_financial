@@ -422,11 +422,16 @@ function AppContent() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isPhotoModalOpen, setIsPhotoModalOpen] = useState(false);
 
+  // Set when the user comes back from Stripe Checkout; the plan is saved by
+  // Stripe's webhook, which can land a few seconds after the redirect.
+  const checkoutReturnRef = useRef(false);
+
   // Handle Stripe checkout return URLs
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const checkoutStatus = params.get('checkout');
     if (checkoutStatus === 'success') {
+      checkoutReturnRef.current = true;
       const plan = params.get('plan');
       if (plan) {
         setSubscriptionSuccess(plan);
@@ -476,6 +481,36 @@ function AppContent() {
     receiptScans: 0,
   });
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+  // After Stripe Checkout, re-read the plan until the webhook has saved it.
+  useEffect(() => {
+    if (!user || !checkoutReturnRef.current) return;
+    checkoutReturnRef.current = false;
+    let cancelled = false;
+    let tries = 0;
+    const startPlan = userProfile?.subscription;
+    const check = async () => {
+      if (cancelled) return;
+      tries += 1;
+      try {
+        const doc = await db.getUserProfile(user.id);
+        if (doc?.subscription && doc.subscription !== startPlan) {
+          setUserProfile(prev => {
+            const next = prev ? { ...prev, subscription: doc.subscription } : prev;
+            if (next) localStorage.setItem(`profile_${user.id}`, JSON.stringify(next));
+            return next;
+          });
+          return;
+        }
+      } catch {
+        // Try again below.
+      }
+      if (tries < 8) setTimeout(check, 3000);
+    };
+    setTimeout(check, 2000);
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
   const [promoAvailable, setPromoAvailable] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryColor, setNewCategoryColor] = useState('#64748B');
@@ -736,7 +771,8 @@ function AppContent() {
           uid: profileDoc.id,
           tutorialCompleted: profileDoc.tutorial_completed || false,
           autoInvest: profileDoc.auto_invest || false,
-          avatarUrl: profileDoc.avatar_url || null
+          avatarUrl: profileDoc.avatar_url || null,
+          xp: profileDoc.xp || 0
         };
         setUserProfile(profile);
         if (profileDoc.currency) setCurrency(profileDoc.currency);
@@ -765,7 +801,8 @@ function AppContent() {
           uid: user.id,
           tutorialCompleted: false,
           autoInvest: false,
-          avatarUrl: null
+          avatarUrl: null,
+          xp: 0
         };
         setUserProfile(profile);
         localStorage.setItem(`profile_${user.id}`, JSON.stringify(profile));
@@ -960,6 +997,12 @@ function AppContent() {
         setLimitWarning(t.checkoutFailed);
       }
     } catch (error: any) {
+      if (error?.status === 409) {
+        // Already subscribed: change plans in Stripe's customer portal instead.
+        setIsCheckoutLoading(false);
+        await handleManageSubscription();
+        return;
+      }
       console.error('Checkout error:', error);
       setLimitWarning(error?.message || t.checkoutFailed);
     } finally {
