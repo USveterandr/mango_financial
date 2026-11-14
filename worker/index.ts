@@ -38,6 +38,8 @@ export interface Env {
   STRIPE_PRICE_FAMILY?: string;
   STRIPE_PRICE_STARTUP?: string;
   STRIPE_PRICE_ENTERPRISE?: string;
+  // 30% off the first bill, applied when the customer adds a card at checkout.
+  STRIPE_COUPON_CARD30?: string;
 
   // App
   BASE_URL?: string;
@@ -49,7 +51,8 @@ const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
 const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 
 // Free trial lengths shown on Mango's pricing page (src/config/plans.ts).
-const TRIAL_DAYS: Record<string, number> = { solo: 7, family: 7, startup: 30, enterprise: 0 };
+// Every plan gets the same 7-day trial.
+const TRIAL_DAYS: Record<string, number> = { solo: 7, family: 7, startup: 7, enterprise: 7 };
 
 const MAX_PROMPT_CHARS = 20_000;
 const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
@@ -274,6 +277,8 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
 
   const base = baseUrl(env, request);
   // No payment_method_types: Stripe shows the methods turned on in the Dashboard.
+  // Checkout always collects a card, and a card on file earns 30% off the first
+  // bill (coupon STRIPE_COUPON_CARD30, duration once).
   const session = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',
@@ -283,6 +288,8 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
     client_reference_id: userId,
     metadata: { userId, planId },
     integration_identifier: CHECKOUT_INTEGRATION_ID,
+    payment_method_collection: 'always',
+    ...(env.STRIPE_COUPON_CARD30 ? { discounts: [{ coupon: env.STRIPE_COUPON_CARD30 }] } : {}),
     subscription_data: {
       metadata: { userId, planId },
       ...(TRIAL_DAYS[planId] ? { trial_period_days: TRIAL_DAYS[planId] } : {}),
