@@ -246,6 +246,9 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
 
   const body = await readJson(request);
   const planId = typeof body?.planId === 'string' ? body.planId : '';
+  // noCard: start the 7-day trial without collecting a card. No discount —
+  // the 30% off the first bill is a one-time offer for card signups only.
+  const noCard = body?.noCard === true;
   const priceId = priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
 
@@ -277,8 +280,10 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
 
   const base = baseUrl(env, request);
   // No payment_method_types: Stripe shows the methods turned on in the Dashboard.
-  // Checkout always collects a card, and a card on file earns 30% off the first
-  // bill (coupon STRIPE_COUPON_CARD30, duration once).
+  // Card path: checkout always collects a card, and a card on file earns 30%
+  // off the first bill (coupon STRIPE_COUPON_CARD30, duration once).
+  // No-card path: 'if_required' lets the trial start with no card, and no
+  // coupon — the discount is a one-time offer for card signups only.
   const session = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',
@@ -288,8 +293,8 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
     client_reference_id: userId,
     metadata: { userId, planId },
     integration_identifier: CHECKOUT_INTEGRATION_ID,
-    payment_method_collection: 'always',
-    ...(env.STRIPE_COUPON_CARD30 ? { discounts: [{ coupon: env.STRIPE_COUPON_CARD30 }] } : {}),
+    payment_method_collection: noCard ? 'if_required' : 'always',
+    ...(noCard || !env.STRIPE_COUPON_CARD30 ? {} : { discounts: [{ coupon: env.STRIPE_COUPON_CARD30 }] }),
     subscription_data: {
       metadata: { userId, planId },
       ...(TRIAL_DAYS[planId] ? { trial_period_days: TRIAL_DAYS[planId] } : {}),
