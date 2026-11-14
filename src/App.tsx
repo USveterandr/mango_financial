@@ -772,7 +772,8 @@ function AppContent() {
           tutorialCompleted: profileDoc.tutorial_completed || false,
           autoInvest: profileDoc.auto_invest || false,
           avatarUrl: profileDoc.avatar_url || null,
-          xp: profileDoc.xp || 0
+          xp: profileDoc.xp || 0,
+          subscriptionStatus: profileDoc.subscription_status || null
         };
         setUserProfile(profile);
         if (profileDoc.currency) setCurrency(profileDoc.currency);
@@ -984,13 +985,13 @@ function AppContent() {
   };
 
   // Stripe checkout - redirects user to Stripe payment page
-  const handleSubscribe = async (planId: string) => {
+  const handleSubscribe = async (planId: string, withCard = false) => {
     if (!user || planId === 'free' || planId === userProfile?.subscription) return;
     
     setIsCheckoutLoading(true);
     setLimitWarning(null);
     try {
-      const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId });
+      const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId, withCard });
       if (data.url) {
         window.location.href = data.url;
       } else {
@@ -1011,11 +1012,11 @@ function AppContent() {
   };
 
   // Open Stripe customer portal for managing subscription
-  const handleManageSubscription = async () => {
+  const handleManageSubscription = async (addCard = false) => {
     if (!user) return;
     setIsCheckoutLoading(true);
     try {
-      const data = await apiPost<{ url?: string }>('/api/create-portal-session', {});
+      const data = await apiPost<{ url?: string }>('/api/create-portal-session', { addCard });
       if (data.url) {
         window.location.href = data.url;
       } else {
@@ -3508,12 +3509,25 @@ function AppContent() {
                     </motion.button>
                   )}
 
+                  {userProfile?.subscriptionStatus === 'trialing' && (
+                    <div className={cn("mb-4 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center gap-3", theme.bg)}>
+                      <p className="text-sm text-gray-700 flex-1">{t.trialCardBanner}</p>
+                      <button
+                        onClick={() => handleManageSubscription(true)}
+                        disabled={isCheckoutLoading}
+                        className={cn("px-4 py-2 rounded-xl font-bold text-sm text-white shrink-0", theme.primary, theme.hover)}
+                      >
+                        {isCheckoutLoading ? t.redirectingToCheckout : t.addCardForDiscount}
+                      </button>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
                       { id: 'solo', name: t.soloSaver, price: formatCurrency('9.97'), trial: true, features: t.features.solo },
                       { id: 'family', name: t.familyFinance, price: formatCurrency('16.97'), trial: true, features: t.features.family },
                       { id: 'startup', name: t.startupSage, price: formatCurrency('29.97'), trial: true, features: t.features.startup },
-                      { id: 'enterprise', name: t.enterpriseEdge, price: formatCurrency('79.97'), trial: false, features: t.features.enterprise },
+                      { id: 'enterprise', name: t.enterpriseEdge, price: formatCurrency('79.97'), trial: true, features: t.features.enterprise },
                     ].map((plan) => (
                       <div 
                         key={plan.id}
@@ -3543,22 +3557,32 @@ function AppContent() {
                           ))}
                         </ul>
 
-                        <button
-                          onClick={() => userProfile?.subscription === plan.id ? handleManageSubscription() : handleSubscribe(plan.id)}
-                          disabled={isCheckoutLoading || userProfile?.subscription === plan.id}
-                          className={cn(
-                            "w-full py-2 rounded-xl font-bold text-sm transition-all",
-                            userProfile?.subscription === plan.id 
-                              ? cn("border-2", theme.border, theme.text, "bg-transparent hover:bg-gray-50 cursor-pointer")
-                              : cn("text-white", theme.primary, theme.hover)
-                          )}
-                        >
-                          {isCheckoutLoading 
-                            ? t.redirectingToCheckout
-                            : userProfile?.subscription === plan.id 
-                              ? t.manageSubscription 
-                              : t.subscribe}
-                        </button>
+{userProfile?.subscription === plan.id ? (
+                          <button
+                            onClick={() => handleManageSubscription()}
+                            disabled={isCheckoutLoading}
+                            className={cn("w-full py-2 rounded-xl font-bold text-sm transition-all border-2 bg-transparent hover:bg-gray-50 cursor-pointer", theme.border, theme.text)}
+                          >
+                            {isCheckoutLoading ? t.redirectingToCheckout : t.manageSubscription}
+                          </button>
+                        ) : (
+                          <div className="space-y-2">
+                            <button
+                              onClick={() => handleSubscribe(plan.id, true)}
+                              disabled={isCheckoutLoading}
+                              className={cn("w-full py-2 rounded-xl font-bold text-sm transition-all text-white", theme.primary, theme.hover)}
+                            >
+                              {isCheckoutLoading ? t.redirectingToCheckout : t.trialWithCard}
+                            </button>
+                            <button
+                              onClick={() => handleSubscribe(plan.id, false)}
+                              disabled={isCheckoutLoading}
+                              className={cn("w-full py-2 rounded-xl font-bold text-sm transition-all border-2 bg-transparent hover:bg-gray-50", theme.border, theme.text)}
+                            >
+                              {t.startFreeTrial} · {t.noCardNeeded}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

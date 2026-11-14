@@ -38,6 +38,8 @@ export interface Env {
   STRIPE_PRICE_FAMILY?: string;
   STRIPE_PRICE_STARTUP?: string;
   STRIPE_PRICE_ENTERPRISE?: string;
+  // Optional: the Stripe coupon for adding a card. Defaults to CARD_COUPON_ID.
+  STRIPE_COUPON_CARD?: string;
 
   // App
   BASE_URL?: string;
@@ -49,7 +51,17 @@ const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
 const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 
 // Free trial lengths shown on Mango's pricing page (src/config/plans.ts).
-const TRIAL_DAYS: Record<string, number> = { solo: 7, family: 7, startup: 30, enterprise: 0 };
+// Every plan starts with a 7-day free trial; no card is needed to start one.
+const TRIAL_DAYS = 7;
+// People who add a card (at checkout or any time in the trial) get 30% off
+// their first 3 paid months. The coupon is made in Stripe on first use.
+const CARD_COUPON_ID = 'mango_card_30_3mo';
+const CARD_COUPON = {
+  percent_off: 30,
+  duration: 'repeating' as const,
+  duration_in_months: 3,
+  name: '30% off 3 months for adding a card',
+};
 
 const MAX_PROMPT_CHARS = 20_000;
 const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
@@ -237,12 +249,30 @@ function stripeMode(env: Env): 'test' | 'live' | null {
   return null;
 }
 
+let cardCouponReady: string | null = null;
+
+// Returns the card-discount coupon id, making the coupon in Stripe if it
+// isn't there yet (needs Coupons: Write on the restricted key).
+async function cardCoupon(stripe: Stripe, env: Env): Promise<string> {
+  const id = env.STRIPE_COUPON_CARD || CARD_COUPON_ID;
+  if (cardCouponReady === id) return id;
+  try {
+    await stripe.coupons.retrieve(id);
+  } catch (err: any) {
+    if (err?.code !== 'resource_missing') throw err;
+    await stripe.coupons.create({ id, ...CARD_COUPON });
+  }
+  cardCouponReady = id;
+  return id;
+}
+
 async function handleCheckout(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
 
   const body = await readJson(request);
   const planId = typeof body?.planId === 'string' ? body.planId : '';
+  const withCard = body?.withCard === true;
   const priceId = priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
 
@@ -263,7 +293,12 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   }
 
   let customerId: string | undefined = row?.stripe_customer_id || undefined;
-  if (!customerId) {
+  // The trial and the card discount are for a first subscription only.
+  let firstSubscription = true;
+  if (customerId) {
+    const past = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 1 });
+    firstSubscription = past.data.length === 0;
+  } else {
     const customer = await stripe.customers.create({ metadata: { userId } });
     customerId = customer.id;
     await db
@@ -272,12 +307,25 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
       .eq('id', userId);
   }
 
+  let discounts: { coupon: string }[] | undefined;
+  if (withCard && firstSubscription) {
+    try {
+      discounts = [{ coupon: await cardCoupon(stripe, env) }];
+    } catch (err: any) {
+      console.error('Card discount coupon unavailable', err?.message);
+      return json({ error: 'The card discount is not available right now. Please try again later.' }, 503);
+    }
+  }
+
   const base = baseUrl(env, request);
   // No payment_method_types: Stripe shows the methods turned on in the Dashboard.
   const session = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',
     line_items: [{ price: priceId, quantity: 1 }],
+    // A trial with no card skips the card form; everything else collects one.
+    payment_method_collection: firstSubscription && !withCard ? 'if_required' : 'always',
+    ...(discounts ? { discounts } : {}),
     success_url: `${base}/?checkout=success&plan=${encodeURIComponent(planId)}`,
     cancel_url: `${base}/?checkout=cancel`,
     client_reference_id: userId,
@@ -285,24 +333,54 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
     integration_identifier: CHECKOUT_INTEGRATION_ID,
     subscription_data: {
       metadata: { userId, planId },
-      ...(TRIAL_DAYS[planId] ? { trial_period_days: TRIAL_DAYS[planId] } : {}),
+      ...(firstSubscription
+        ? {
+            trial_period_days: TRIAL_DAYS,
+            // No card by the end of the trial: the subscription ends and the
+            // webhook moves them back to the free plan. Nothing is charged.
+            trial_settings: { end_behavior: { missing_payment_method: 'cancel' as const } },
+          }
+        : {}),
     },
   });
 
   return json({ url: session.url, sessionId: session.id });
 }
 
+// When a card is added during a trial (in the customer portal), the trial
+// gets the card discount, once.
+async function discountTrialsForCard(stripe: Stripe, env: Env, customerId: string): Promise<void> {
+  const trials = await stripe.subscriptions.list({ customer: customerId, status: 'trialing', limit: 10 });
+  for (const sub of trials.data) {
+    const hasDiscount = (sub.discounts || []).length > 0;
+    if (hasDiscount) continue;
+    await stripe.subscriptions.update(sub.id, { discounts: [{ coupon: await cardCoupon(stripe, env) }] });
+  }
+}
+
 async function handlePortal(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
 
+  const body = await readJson(request);
+  const addCard = body?.addCard === true;
   const { data: rows } = await db.from('user_profiles').select('stripe_customer_id').eq('id', userId);
   const customerId = rows?.[0]?.stripe_customer_id;
   if (!customerId) return json({ error: 'No subscription found for this account.' }, 400);
 
+  const returnUrl = `${baseUrl(env, request)}/`;
   const session = await stripe.billingPortal.sessions.create({
     customer: customerId,
-    return_url: `${baseUrl(env, request)}/`,
+    return_url: returnUrl,
+    // "Add a card" opens the portal straight on the card form.
+    ...(addCard
+      ? {
+          flow_data: {
+            type: 'payment_method_update' as const,
+            after_completion: { type: 'redirect' as const, redirect: { return_url: `${returnUrl}?card=added` } },
+          },
+        }
+      : {}),
   });
   return json({ url: session.url });
 }
@@ -423,6 +501,13 @@ async function handleWebhook(request: Request, env: Env, db: SupabaseClient | nu
       case 'invoice.payment_failed': {
         const subscriptionId = subscriptionOfInvoice(event.data.object);
         if (subscriptionId) await syncSubscription(stripe, env, db, subscriptionId);
+        break;
+      }
+
+      case 'payment_method.attached': {
+        const pm = event.data.object as Stripe.PaymentMethod;
+        const customerId = idOf(pm.customer as any);
+        if (customerId) await discountTrialsForCard(stripe, env, customerId);
         break;
       }
 
