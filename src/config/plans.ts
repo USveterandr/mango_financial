@@ -223,8 +223,8 @@ export function canUseFeature(
 export const PLAN_PRICES: Record<string, { monthly: string; nameKey: string; tagline: string; trialDays: number }> = {
   solo: { monthly: '9.97', nameKey: 'soloSaver', tagline: 'Best for young professionals', trialDays: 7 },
   family: { monthly: '16.97', nameKey: 'familyFinance', tagline: 'Most popular for households', trialDays: 7 },
-  startup: { monthly: '29.97', nameKey: 'startupSage', tagline: 'Best value for growing businesses', trialDays: 30 },
-  enterprise: { monthly: '79.97', nameKey: 'enterpriseEdge', tagline: 'For scaling organizations', trialDays: 0 },
+  startup: { monthly: '29.97', nameKey: 'startupSage', tagline: 'Best value for growing businesses', trialDays: 7 },
+  enterprise: { monthly: '79.97', nameKey: 'enterpriseEdge', tagline: 'For scaling organizations', trialDays: 7 },
 };
 
 export const PLAN_FEATURES: Record<string, { users: string; bankAccounts: string; aiCapabilities: string; features: string[] }> = {
