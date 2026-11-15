@@ -481,7 +481,7 @@ export function IncomeStreamMapper({ transactions, currencySymbol }: MoneyToolPr
   }
 
   // ----- step 3: the plan -----
-  const top = plan.streams[0];
+  const top = plan.streams[0] ?? { name: 'First Stream' };
   const totalLow = plan.streams.reduce((a, s) => a + s.low, 0);
   const totalHigh = plan.streams.reduce((a, s) => a + s.high, 0);
 
