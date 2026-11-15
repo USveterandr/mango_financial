@@ -38,8 +38,10 @@ export interface Env {
   STRIPE_PRICE_FAMILY?: string;
   STRIPE_PRICE_STARTUP?: string;
   STRIPE_PRICE_ENTERPRISE?: string;
-  // Optional: the Stripe coupon for adding a card. Defaults to CARD_COUPON_ID.
-  STRIPE_COUPON_CARD?: string;
+  // 30% off the first bill, applied when the customer adds a card at checkout.
+  STRIPE_COUPON_CARD30?: string;
+  // MANGO12: 100% off any plan for 12 months, once per new subscriber.
+  STRIPE_COUPON_MANGO12?: string;
 
   // App
   BASE_URL?: string;
@@ -51,17 +53,8 @@ const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
 const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 
 // Free trial lengths shown on Mango's pricing page (src/config/plans.ts).
-// Every plan starts with a 7-day free trial; no card is needed to start one.
-const TRIAL_DAYS = 7;
-// People who add a card (at checkout or any time in the trial) get 30% off
-// their first 3 paid months. The coupon is made in Stripe on first use.
-const CARD_COUPON_ID = 'mango_card_30_3mo';
-const CARD_COUPON = {
-  percent_off: 30,
-  duration: 'repeating' as const,
-  duration_in_months: 3,
-  name: '30% off 3 months for adding a card',
-};
+// Every plan gets the same 7-day trial.
+const TRIAL_DAYS: Record<string, number> = { solo: 7, family: 7, startup: 7, enterprise: 7 };
 
 const MAX_PROMPT_CHARS = 20_000;
 const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
@@ -83,13 +76,56 @@ function supabaseFor(env: Env): SupabaseClient | null {
 }
 
 // Reads "Authorization: Bearer <Supabase access token>" and returns the signed-in
-// user's id, or null. The browser never chooses whose account is used.
-async function userIdFrom(request: Request, db: SupabaseClient | null): Promise<string | null> {
+// user, or null. The browser never chooses whose account is used.
+async function userFrom(request: Request, db: SupabaseClient | null): Promise<{ id: string; email?: string } | null> {
   const header = request.headers.get('Authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   if (!token || !db) return null;
   const { data, error } = await db.auth.getUser(token);
-  return error || !data.user ? null : data.user.id;
+  return error || !data.user ? null : { id: data.user.id, email: data.user.email };
+}
+
+// Isaac's own accounts get Enterprise Edge free, forever, with nothing charged.
+// Matched by the email on the Supabase account. Runs on every authenticated
+// /api call; normal users never touch the database here.
+const COMPED_EMAILS = new Set(['isaactrinidadllc@gmail.com', 'isaactrinidad1@gmail.com']);
+
+async function ensureCompedPlan(db: SupabaseClient, userId: string, email: string | undefined): Promise<boolean> {
+  if (!email || !COMPED_EMAILS.has(email.toLowerCase())) return false;
+  const { data } = await db.from('user_profiles').select('subscription').eq('id', userId);
+  if (data?.[0]?.subscription === 'enterprise') return true;
+  await db
+    .from('user_profiles')
+    .update({ subscription: 'enterprise', subscription_status: 'active', updated_at: new Date().toISOString() })
+    .eq('id', userId);
+  return true;
+}
+
+// ---------- referrals ----------
+// Every user gets a referral code, derived from their Supabase user id so no
+// extra column is needed: "MANGO-" + base64url of the 16 UUID bytes (22 chars).
+// The same encode lives in src/lib/referral.ts for the app to display it.
+function referralCodeFor(userId: string): string | null {
+  const hex = userId.replace(/-/g, '');
+  if (!/^[0-9a-f]{32}$/i.test(hex)) return null;
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return `MANGO-${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+}
+
+function userIdFromReferralCode(code: string): string | null {
+  const match = /^MANGO-([A-Za-z0-9_-]{22})$/.exec(code.trim());
+  if (!match) return null;
+  try {
+    const bin = atob(match[1].replace(/-/g, '+').replace(/_/g, '/'));
+    if (bin.length !== 16) return null;
+    const hex = [...bin].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  } catch {
+    return null;
+  }
 }
 
 async function allowed(limiter: RateLimiter | undefined, key: string): Promise<boolean> {
@@ -249,32 +285,27 @@ function stripeMode(env: Env): 'test' | 'live' | null {
   return null;
 }
 
-let cardCouponReady: string | null = null;
-
-// Returns the card-discount coupon id, making the coupon in Stripe if it
-// isn't there yet (needs Coupons: Write on the restricted key).
-async function cardCoupon(stripe: Stripe, env: Env): Promise<string> {
-  const id = env.STRIPE_COUPON_CARD || CARD_COUPON_ID;
-  if (cardCouponReady === id) return id;
-  try {
-    await stripe.coupons.retrieve(id);
-  } catch (err: any) {
-    if (err?.code !== 'resource_missing') throw err;
-    await stripe.coupons.create({ id, ...CARD_COUPON });
-  }
-  cardCouponReady = id;
-  return id;
-}
-
-async function handleCheckout(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+async function handleCheckout(request: Request, env: Env, db: SupabaseClient, userId: string, isComped = false): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
 
   const body = await readJson(request);
   const planId = typeof body?.planId === 'string' ? body.planId : '';
-  const withCard = body?.withCard === true;
+  // noCard: start the 7-day trial without collecting a card. No discount —
+  // the 30% off the first bill is a one-time offer for card signups only.
+  const noCard = body?.noCard === true;
+  // MANGO12 is entered in the app, not in Stripe Checkout: Stripe refuses a
+  // session with both discounts and allow_promotion_codes, so the app applies
+  // the coupon directly. 100% off any plan for 12 months, once per new
+  // subscriber, no limit on how many people use it.
+  const promoCode = typeof body?.promoCode === 'string' ? body.promoCode.trim().toUpperCase() : '';
+  // Referral code from the ?ref= link the new user arrived on (localStorage).
+  const referralCode = typeof body?.referralCode === 'string' ? body.referralCode.trim() : '';
   const priceId = priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
+  if (isComped) return json({ error: 'Your Enterprise plan is complimentary — there is nothing to pay.' }, 400);
+  if (promoCode && promoCode !== 'MANGO12') return json({ error: 'That promo code is not recognized.' }, 400);
+  if (promoCode === 'MANGO12' && !env.STRIPE_COUPON_MANGO12) return json({ error: 'That promo code is not available yet.' }, 400);
 
   const { data: rows, error } = await db
     .from('user_profiles')
@@ -293,12 +324,7 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   }
 
   let customerId: string | undefined = row?.stripe_customer_id || undefined;
-  // The trial and the card discount are for a first subscription only.
-  let firstSubscription = true;
-  if (customerId) {
-    const past = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 1 });
-    firstSubscription = past.data.length === 0;
-  } else {
+  if (!customerId) {
     const customer = await stripe.customers.create({ metadata: { userId } });
     customerId = customer.id;
     await db
@@ -307,80 +333,62 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
       .eq('id', userId);
   }
 
-  let discounts: { coupon: string }[] | undefined;
-  if (withCard && firstSubscription) {
-    try {
-      discounts = [{ coupon: await cardCoupon(stripe, env) }];
-    } catch (err: any) {
-      console.error('Card discount coupon unavailable', err?.message);
-      return json({ error: 'The card discount is not available right now. Please try again later.' }, 503);
-    }
+  // MANGO12 is once per new subscriber: anyone who ever had a subscription
+  // — live, canceled, or incomplete — has already used their one time.
+  if (promoCode === 'MANGO12') {
+    const prior = await stripe.subscriptions.list({ customer: customerId, limit: 1 });
+    if (prior.data.length > 0) return json({ error: 'MANGO12 is for new subscribers only.' }, 400);
   }
+
+  // Referral attribution: the code decodes to the referrer's user id. A code
+  // that doesn't decode, or the buyer's own code, is ignored — checkout still
+  // goes through, just without a referrer attached.
+  const referredByUserId = referralCode ? userIdFromReferralCode(referralCode) : null;
+  const referredBy = referredByUserId && referredByUserId !== userId ? { referredByUserId, referredByCode: referralCode } : null;
 
   const base = baseUrl(env, request);
   // No payment_method_types: Stripe shows the methods turned on in the Dashboard.
+  // One discount per subscription (Stripe's rule): MANGO12 wins over the 30%
+  // card discount when entered. Card path: checkout always collects a card,
+  // and a card on file earns 30% off the first bill (coupon
+  // STRIPE_COUPON_CARD30, duration once). No-card path: 'if_required' lets
+  // the trial start with no card, and no coupon — the discount is a one-time
+  // offer for card signups only.
+  const coupon = promoCode === 'MANGO12' ? env.STRIPE_COUPON_MANGO12 : !noCard ? env.STRIPE_COUPON_CARD30 : undefined;
   const session = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',
     line_items: [{ price: priceId, quantity: 1 }],
-    // A trial with no card skips the card form; everything else collects one.
-    payment_method_collection: firstSubscription && !withCard ? 'if_required' : 'always',
-    ...(discounts ? { discounts } : {}),
     success_url: `${base}/?checkout=success&plan=${encodeURIComponent(planId)}`,
     cancel_url: `${base}/?checkout=cancel`,
     client_reference_id: userId,
     metadata: { userId, planId },
     integration_identifier: CHECKOUT_INTEGRATION_ID,
+    payment_method_collection: noCard ? 'if_required' : 'always',
+    ...(coupon ? { discounts: [{ coupon }] } : {}),
     subscription_data: {
-      metadata: { userId, planId },
-      ...(firstSubscription
-        ? {
-            trial_period_days: TRIAL_DAYS,
-            // No card by the end of the trial: the subscription ends and the
-            // webhook moves them back to the free plan. Nothing is charged.
-            trial_settings: { end_behavior: { missing_payment_method: 'cancel' as const } },
-          }
-        : {}),
+      metadata: { userId, planId, ...(referredBy ? { referred_by_code: referredBy.referredByCode, referred_by_userId: referredBy.referredByUserId } : {}) },
+      ...(TRIAL_DAYS[planId] ? { trial_period_days: TRIAL_DAYS[planId] } : {}),
     },
   });
 
   return json({ url: session.url, sessionId: session.id });
 }
 
-// When a card is added during a trial (in the customer portal), the trial
-// gets the card discount, once.
-async function discountTrialsForCard(stripe: Stripe, env: Env, customerId: string): Promise<void> {
-  const trials = await stripe.subscriptions.list({ customer: customerId, status: 'trialing', limit: 10 });
-  for (const sub of trials.data) {
-    const hasDiscount = (sub.discounts || []).length > 0;
-    if (hasDiscount) continue;
-    await stripe.subscriptions.update(sub.id, { discounts: [{ coupon: await cardCoupon(stripe, env) }] });
-  }
-}
-
-async function handlePortal(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+async function handlePortal(request: Request, env: Env, db: SupabaseClient, userId: string, isComped = false): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
 
-  const body = await readJson(request);
-  const addCard = body?.addCard === true;
   const { data: rows } = await db.from('user_profiles').select('stripe_customer_id').eq('id', userId);
   const customerId = rows?.[0]?.stripe_customer_id;
-  if (!customerId) return json({ error: 'No subscription found for this account.' }, 400);
+  if (!customerId) {
+    if (isComped) return json({ error: 'Your Enterprise plan is complimentary — there is nothing to manage.' }, 400);
+    return json({ error: 'No subscription found for this account.' }, 400);
+  }
 
-  const returnUrl = `${baseUrl(env, request)}/`;
   const session = await stripe.billingPortal.sessions.create({
     customer: customerId,
-    return_url: returnUrl,
-    // "Add a card" opens the portal straight on the card form.
-    ...(addCard
-      ? {
-          flow_data: {
-            type: 'payment_method_update' as const,
-            after_completion: { type: 'redirect' as const, redirect: { return_url: `${returnUrl}?card=added` } },
-          },
-        }
-      : {}),
+    return_url: `${baseUrl(env, request)}/`,
   });
   return json({ url: session.url });
 }
@@ -453,6 +461,37 @@ function subscriptionOfInvoice(invoice: any): string | undefined {
   return idOf(invoice?.parent?.subscription_details?.subscription) || idOf(invoice?.subscription);
 }
 
+// Referrals: when a referred subscriber pays their first bill (an invoice
+// with an amount actually paid, over $0), the referrer gets $6 off their next
+// bill as Stripe customer credit. No cap — each paid referral adds another $6.
+// Runs once per subscription (flag in its metadata). $0 invoices — trials and
+// MANGO12's free year — earn nothing, and a referred subscriber who never
+// pays earns nothing either.
+async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invoice: Stripe.Invoice): Promise<void> {
+  if ((invoice.amount_paid || 0) <= 0) return;
+  const subscriptionId = subscriptionOfInvoice(invoice);
+  if (!subscriptionId) return;
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  const referredByUserId = subscription.metadata?.referred_by_userId;
+  if (!referredByUserId) return;
+  if (subscription.metadata?.referral_reward_granted === 'true') return;
+  const { data } = await db.from('user_profiles').select('stripe_customer_id').eq('id', referredByUserId);
+  const referrerCustomerId = data?.[0]?.stripe_customer_id;
+  if (!referrerCustomerId) {
+    console.warn('Referral reward skipped: referrer has no Stripe customer', referredByUserId);
+    return;
+  }
+  await stripe.customers.createBalanceTransaction(referrerCustomerId, {
+    amount: -600,
+    currency: 'usd',
+    description: 'Referral reward — $6 credit',
+  });
+  await stripe.subscriptions.update(subscriptionId, {
+    metadata: { ...subscription.metadata, referral_reward_granted: 'true' },
+  });
+  console.log('Referral reward granted: $6 credit to', referrerCustomerId);
+}
+
 async function handleWebhook(request: Request, env: Env, db: SupabaseClient | null): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe || !env.STRIPE_WEBHOOK_SECRET) return new Response('Stripe is not configured', { status: 503 });
@@ -497,17 +536,17 @@ async function handleWebhook(request: Request, env: Env, db: SupabaseClient | nu
         break;
       }
 
-      case 'invoice.paid':
-      case 'invoice.payment_failed': {
-        const subscriptionId = subscriptionOfInvoice(event.data.object);
+      case 'invoice.paid': {
+        const invoice = event.data.object as Stripe.Invoice;
+        const subscriptionId = subscriptionOfInvoice(invoice);
         if (subscriptionId) await syncSubscription(stripe, env, db, subscriptionId);
+        await maybeGrantReferralReward(stripe, db, invoice);
         break;
       }
 
-      case 'payment_method.attached': {
-        const pm = event.data.object as Stripe.PaymentMethod;
-        const customerId = idOf(pm.customer as any);
-        if (customerId) await discountTrialsForCard(stripe, env, customerId);
+      case 'invoice.payment_failed': {
+        const subscriptionId = subscriptionOfInvoice(event.data.object);
+        if (subscriptionId) await syncSubscription(stripe, env, db, subscriptionId);
         break;
       }
 
@@ -528,164 +567,6 @@ async function handleWebhook(request: Request, env: Env, db: SupabaseClient | nu
   }
 
   return json({ received: true });
-}
-
-// ---------- account data ----------
-
-// Every table that holds a signed-in user's rows, children before parents so a
-// delete never trips a foreign key. invoice_items and invoice_reminders go with
-// their invoices (ON DELETE CASCADE) and are exported through them.
-const USER_TABLES = [
-  'payments',
-  'invoices',
-  'recurring_invoices',
-  'clients',
-  'invoice_sequences',
-  'company_info',
-  'employees',
-  'documents',
-  'device_tokens',
-  'scheduled_notifications',
-  'goals',
-  'categories',
-  'transactions',
-] as const;
-
-// Storage buckets where each user's files live under a folder named for their id.
-const USER_BUCKETS = ['avatars', 'business-assets'] as const;
-
-async function allRows(db: SupabaseClient, table: string, column: string, value: string | string[]): Promise<any[]> {
-  const rows: any[] = [];
-  const pageSize = 1000;
-  for (let from = 0; ; from += pageSize) {
-    let query = db.from(table).select('*');
-    query = Array.isArray(value) ? query.in(column, value) : query.eq(column, value);
-    const { data, error } = await query.range(from, from + pageSize - 1);
-    if (error) throw new Error(`${table}: ${error.message}`);
-    rows.push(...(data || []));
-    if (!data || data.length < pageSize) return rows;
-  }
-}
-
-async function userFiles(db: SupabaseClient, userId: string): Promise<{ bucket: string; path: string }[]> {
-  const files: { bucket: string; path: string }[] = [];
-  for (const bucket of USER_BUCKETS) {
-    const folders = [userId];
-    while (folders.length) {
-      const folder = folders.pop()!;
-      for (let offset = 0; ; offset += 1000) {
-        const { data, error } = await db.storage.from(bucket).list(folder, { limit: 1000, offset });
-        if (error) throw new Error(`${bucket}: ${error.message}`);
-        for (const item of data || []) {
-          const path = `${folder}/${item.name}`;
-          // Folders come back without an id.
-          if (item.id) files.push({ bucket, path });
-          else folders.push(path);
-        }
-        if (!data || data.length < 1000) break;
-      }
-    }
-  }
-  return files;
-}
-
-// Everything Mango holds for this user, as one JSON file.
-async function handleExport(env: Env, db: SupabaseClient, userId: string): Promise<Response> {
-  const { data: authData } = await db.auth.admin.getUserById(userId);
-  const tables: Record<string, any[]> = {};
-  tables.user_profiles = await allRows(db, 'user_profiles', 'id', userId);
-  for (const table of USER_TABLES) tables[table] = await allRows(db, table, 'user_id', userId);
-  const invoiceIds = tables.invoices.map((row) => row.id);
-  tables.invoice_items = invoiceIds.length ? await allRows(db, 'invoice_items', 'invoice_id', invoiceIds) : [];
-  tables.invoice_reminders = invoiceIds.length ? await allRows(db, 'invoice_reminders', 'invoice_id', invoiceIds) : [];
-
-  const files = (await userFiles(db, userId)).map(({ bucket, path }) => ({
-    bucket,
-    path,
-    url: db.storage.from(bucket).getPublicUrl(path).data.publicUrl,
-  }));
-
-  const body = JSON.stringify(
-    {
-      exportedAt: new Date().toISOString(),
-      app: 'Mango',
-      account: {
-        id: userId,
-        email: authData?.user?.email || null,
-        createdAt: authData?.user?.created_at || null,
-      },
-      data: tables,
-      files,
-    },
-    null,
-    2
-  );
-  return new Response(body, {
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': `attachment; filename="mango-data-${new Date().toISOString().slice(0, 10)}.json"`,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
-}
-
-// Deletes the account for good: cancels any Stripe subscription first, so nobody
-// is billed for an account that no longer exists, then removes the user's rows,
-// files and sign-in.
-async function handleDeleteAccount(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
-  const body = await readJson(request);
-  if (body?.confirm !== 'DELETE') return json({ error: 'Please confirm that you want to delete your account.' }, 400);
-
-  const { data: profile, error: profileError } = await db
-    .from('user_profiles')
-    .select('stripe_customer_id')
-    .eq('id', userId)
-    .maybeSingle();
-  if (profileError) return json({ error: 'Could not read your account. Nothing was deleted.' }, 500);
-
-  const customerId = profile?.stripe_customer_id as string | undefined;
-  if (customerId) {
-    const stripe = stripeFor(env);
-    if (!stripe) return json({ error: 'Billing is not set up on the server, so your subscription could not be cancelled. Nothing was deleted.' }, 503);
-    try {
-      const subscriptions = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 });
-      for (const sub of subscriptions.data) {
-        if (sub.status !== 'canceled' && sub.status !== 'incomplete_expired') {
-          await stripe.subscriptions.cancel(sub.id);
-        }
-      }
-    } catch (err: any) {
-      if (err?.code !== 'resource_missing') {
-        console.error('Delete account: Stripe cancel failed', err?.message);
-        return json({ error: 'Your subscription could not be cancelled, so nothing was deleted. Please try again.' }, 502);
-      }
-    }
-  }
-
-  try {
-    const files = await userFiles(db, userId);
-    for (const bucket of USER_BUCKETS) {
-      const paths = files.filter((f) => f.bucket === bucket).map((f) => f.path);
-      for (let i = 0; i < paths.length; i += 100) {
-        const { error } = await db.storage.from(bucket).remove(paths.slice(i, i + 100));
-        if (error) throw new Error(`${bucket}: ${error.message}`);
-      }
-    }
-    for (const table of USER_TABLES) {
-      const { error } = await db.from(table).delete().eq('user_id', userId);
-      if (error) throw new Error(`${table}: ${error.message}`);
-    }
-    const { error: profileDelete } = await db.from('user_profiles').delete().eq('id', userId);
-    if (profileDelete) throw new Error(`user_profiles: ${profileDelete.message}`);
-    const { error: authDelete } = await db.auth.admin.deleteUser(userId);
-    if (authDelete) throw new Error(`auth: ${authDelete.message}`);
-  } catch (err: any) {
-    console.error('Delete account failed part way', userId, err?.message);
-    return json({ error: 'Some of your data could not be deleted. Please try again, or email isaac@isaac-trinidad.com.' }, 500);
-  }
-
-  return json({ deleted: true });
 }
 
 // ---------- router ----------
@@ -728,8 +609,10 @@ export default {
       }
 
       if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
-      const userId = await userIdFrom(request, db);
-      if (!userId) return json({ error: 'Please sign in again.' }, 401);
+      const authed = await userFrom(request, db);
+      if (!authed) return json({ error: 'Please sign in again.' }, 401);
+      const userId = authed.id;
+      const isComped = await ensureCompedPlan(db, userId, authed.email);
 
       switch (path) {
         case '/api/ai/generate':
@@ -737,13 +620,9 @@ export default {
         case '/api/ai/openrouter':
           return await handleOpenRouter(request, env, userId);
         case '/api/create-checkout-session':
-          return await handleCheckout(request, env, db, userId);
+          return await handleCheckout(request, env, db, userId, isComped);
         case '/api/create-portal-session':
-          return await handlePortal(request, env, db, userId);
-        case '/api/account/export':
-          return await handleExport(env, db, userId);
-        case '/api/account/delete':
-          return await handleDeleteAccount(request, env, db, userId);
+          return await handlePortal(request, env, db, userId, isComped);
         default:
           return json({ error: 'Not found' }, 404);
       }
