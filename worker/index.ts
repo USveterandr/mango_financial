@@ -40,8 +40,7 @@ export interface Env {
   STRIPE_PRICE_ENTERPRISE?: string;
   // 30% off the first bill, applied when the customer adds a card at checkout.
   STRIPE_COUPON_CARD30?: string;
-  // Promo codes, each 100% off any plan, once per new subscriber, first 99
-  // people only: MANGO12 (12 months), MANGO5 (5 months), MANGO3 (3 months).
+  // MANGO12: 100% off any plan for 12 months, once per new subscriber.
   STRIPE_COUPON_MANGO12?: string;
   // MANGO5 / MANGO3: same offer for 5 or 3 months, first 99 people each
   // (Stripe enforces the 99 via the coupon's max_redemptions).
@@ -52,6 +51,13 @@ export interface Env {
   // Cloudflare dashboard; RESEND_FROM is the sender shown on the emails.
   RESEND_API_KEY?: string;
   RESEND_FROM?: string;
+  // Or Mailgun, used first when both are set: MAILGUN_API_KEY is a secret;
+  // MAILGUN_DOMAIN is the verified sending domain (e.g. mg.example.com);
+  // MAILGUN_FROM is the sender; MAILGUN_REGION is 'eu' for an EU account.
+  MAILGUN_API_KEY?: string;
+  MAILGUN_DOMAIN?: string;
+  MAILGUN_FROM?: string;
+  MAILGUN_REGION?: string;
 
   // App
   BASE_URL?: string;
@@ -111,18 +117,10 @@ async function ensureCompedPlan(db: SupabaseClient, userId: string, email: strin
   return true;
 }
 
-// ---------- promo codes ----------
-// Each code is 100% off any plan for its number of months, once per new
-// subscriber, and only for the first PROMO_LIMIT people. Stripe is the count:
-// coupon.times_redeemed goes up each time the coupon lands on a subscription.
-// Create each coupon in Stripe with max_redemptions 99 as a hard stop too;
-// the check here gives people a clear message before checkout.
+// Promo codes are capped at the first PROMO_LIMIT people each. Stripe's
+// max_redemptions on the coupon is the hard stop; checking times_redeemed
+// first gives people a clear message instead of a failed checkout.
 const PROMO_LIMIT = 99;
-const PROMO_CODES: Record<string, { months: number; coupon: (env: Env) => string | undefined }> = {
-  MANGO12: { months: 12, coupon: (env) => env.STRIPE_COUPON_MANGO12 },
-  MANGO5: { months: 5, coupon: (env) => env.STRIPE_COUPON_MANGO5 },
-  MANGO3: { months: 3, coupon: (env) => env.STRIPE_COUPON_MANGO3 },
-};
 
 // ---------- referrals ----------
 // Every user gets a referral code, derived from their Supabase user id so no
@@ -367,6 +365,10 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   if (promoCode) {
     const prior = await stripe.subscriptions.list({ customer: customerId, limit: 1 });
     if (prior.data.length > 0) return json({ error: `${promoCode} is for new subscribers only.` }, 400);
+    const coupon = await stripe.coupons.retrieve(promoCoupons[promoCode]!).catch(() => null);
+    if (!coupon || !coupon.valid || (coupon.times_redeemed || 0) >= PROMO_LIMIT) {
+      return json({ error: `${promoCode} has been claimed by its first ${PROMO_LIMIT} people and is no longer available.` }, 400);
+    }
   }
 
   // Referral attribution: the code decodes to the referrer's user id. A code
@@ -514,8 +516,8 @@ async function downgradeTrialEndedUnpaid(stripe: Stripe, db: SupabaseClient, inv
 // day 15 (reminders). Sent flags live on the subscription metadata, so a
 // retried cron run never sends the same email twice. The emails are bilingual
 // (English, then Spanish) and link back to the app, where the day-8 paywall
-// opens on its own. Needs RESEND_API_KEY (a secret, set in the Cloudflare
-// dashboard) and a verified sending domain for RESEND_FROM; without the key
+// opens on its own. Sends through Mailgun (MAILGUN_API_KEY + MAILGUN_DOMAIN)
+// or Resend (RESEND_API_KEY + a verified RESEND_FROM domain); with neither,
 // nothing sends and the cron just logs it.
 
 function trialEmailContent(step: string, appUrl: string): { subject: string; html: string } {
@@ -545,7 +547,27 @@ function trialEmailContent(step: string, appUrl: string): { subject: string; htm
   }
 }
 
+function hasEmailProvider(env: Env): boolean {
+  return Boolean((env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN) || env.RESEND_API_KEY);
+}
+
 async function sendEmail(env: Env, to: string, subject: string, html: string): Promise<boolean> {
+  if (env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN) {
+    const host = env.MAILGUN_REGION === 'eu' ? 'api.eu.mailgun.net' : 'api.mailgun.net';
+    const form = new URLSearchParams({
+      from: env.MAILGUN_FROM || `Mango <hello@${env.MAILGUN_DOMAIN}>`,
+      to,
+      subject,
+      html,
+    });
+    const res = await fetch(`https://${host}/v3/${encodeURIComponent(env.MAILGUN_DOMAIN)}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${btoa(`api:${env.MAILGUN_API_KEY}`)}` },
+      body: form,
+    });
+    if (!res.ok) console.error('Mailgun send failed', res.status, await res.text());
+    return res.ok;
+  }
   if (!env.RESEND_API_KEY) return false;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -564,8 +586,8 @@ async function sendEmail(env: Env, to: string, subject: string, html: string): P
 async function runTrialEmailSeries(env: Env, db: SupabaseClient): Promise<void> {
   const stripe = stripeFor(env);
   if (!stripe) return;
-  if (!env.RESEND_API_KEY) {
-    console.warn('Trial email series skipped: RESEND_API_KEY is not set');
+  if (!hasEmailProvider(env)) {
+    console.warn('Trial email series skipped: no email provider (Mailgun or Resend) is set');
     return;
   }
   const appUrl = env.BASE_URL || 'https://mango.isaac-trinidad.work';

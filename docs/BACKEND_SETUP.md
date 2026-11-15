@@ -100,7 +100,7 @@ Only the Worker, after Stripe confirms payment, can change plans.
    **MANGO3** (3 months, `STRIPE_COUPON_MANGO3`). Make each coupon 100% off,
    duration repeating for its months, with max redemptions 99; the Worker also
    refuses a code once its coupon has been redeemed 99 times. The app applies
-   the coupon at checkout. The app applies it at checkout (Stripe refuses a session with both
+   the coupon at checkout (Stripe refuses a session with both
    a coupon and promo-code entry). The 30% off first bill stays the default for
    card signups (`STRIPE_COUPON_CARD30`). Referral codes are derived from the
    user's id (`MANGO-` + base64url of the UUID); when a referred subscriber
@@ -117,11 +117,14 @@ Only the Worker, after Stripe confirms payment, can change plans.
    scans, no document uploads, no AI insights. On day 8 the pricing modal
    opens on its own so the user picks a plan; closing it keeps the free plan.
    A daily cron (14:00 UTC, `triggers` in wrangler.jsonc) sends the trial-end
-   email series through Resend — day 6, day 8, day 11 and day 15, bilingual,
-   tracked on the subscription metadata so nothing sends twice. Set
-   `RESEND_API_KEY` as a secret in the Cloudflare dashboard and verify a
-   sending domain for `RESEND_FROM`; without the key the cron logs a skip and
-   no email sends.
+   email series through Mailgun or Resend — day 6, day 8, day 11 and day 15,
+   bilingual, tracked on the subscription metadata so nothing sends twice.
+   Mailgun (used first when set): add a sending domain in Mailgun (for example
+   `mg.isaac-trinidad.work`), add its DNS records in Cloudflare and wait for it
+   to verify, then set `MAILGUN_API_KEY` as a secret and `MAILGUN_DOMAIN`
+   (plus optional `MAILGUN_FROM`, and `MAILGUN_REGION=eu` for an EU account).
+   Or Resend: set `RESEND_API_KEY` as a secret and verify a sending domain for
+   `RESEND_FROM`. With neither, the cron logs a skip and no email sends.
 2. Open **Developers > Webhooks**, add an endpoint at
    `https://mango.isaac-trinidad.work/api/stripe/webhook`, and choose these events:
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`,

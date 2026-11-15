@@ -3782,7 +3782,7 @@ function AppContent() {
                       className="flex-1 px-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-gray-400 uppercase"
                     />
                     {appliedPromo ? (
-                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied.replace('{code}', appliedPromo).replace('{months}', String(PROMO_MONTHS[appliedPromo] || ''))}</span>
+                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied(appliedPromo, PROMO_MONTHS[appliedPromo] || 0)}</span>
                     ) : (
                       <button
                         onClick={() => {
