@@ -36,6 +36,27 @@ export async function apiPost<T = any>(path: string, body: unknown): Promise<T> 
   return json as T;
 }
 
+export async function apiGet<T = any>(path: string): Promise<T> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: 'GET',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+  } catch {
+    throw new ApiError('Mango could not reach its server. Check your connection and try again.', 0);
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.error) {
+    throw new ApiError(json?.error || `Request failed (${res.status})`, res.status);
+  }
+  return json as T;
+}
+
 export async function aiGenerate(prompt: string, systemPrompt?: string): Promise<string> {
   const data = await apiPost<{ text: string }>('/api/ai/generate', { prompt, systemPrompt });
   return data.text || '';
