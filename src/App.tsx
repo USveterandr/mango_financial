@@ -3615,8 +3615,8 @@ function AppContent() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
-              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+              className="relative w-full max-w-5xl bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))', fontFamily: "'New York', Georgia, 'Times New Roman', serif" }}
             >
                 <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-gray-50">
                   <div className="flex items-center gap-3">
@@ -3696,7 +3696,7 @@ function AppContent() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                     {[
                       { id: 'solo', name: t.soloSaver, price: formatCurrency('9.97'), trial: true, features: t.features.solo },
                       { id: 'family', name: t.familyFinance, price: formatCurrency('16.97'), trial: true, features: t.features.family },
@@ -3706,12 +3706,12 @@ function AppContent() {
                       <div 
                         key={plan.id}
                         className={cn(
-                          "p-6 rounded-2xl border transition-all flex flex-col",
+                          "p-6 rounded-2xl border transition-all flex flex-col text-center",
                           userProfile?.subscription === plan.id ? cn("border-2", theme.border, theme.bg) : "border-gray-100 hover:border-gray-200"
                         )}
                       >
                         <h3 className="font-bold text-gray-900 mb-1">{plan.name}</h3>
-                        <div className="flex items-baseline gap-1 mb-4">
+                        <div className="flex items-baseline justify-center gap-1 mb-4">
                           <span className="text-2xl font-bold text-gray-900">{plan.price}</span>
                           <span className="text-xs text-gray-500">/mo</span>
                         </div>
@@ -3724,8 +3724,8 @@ function AppContent() {
 
                         <ul className="space-y-3 mb-8 flex-1">
                           {plan.features.map((f, i) => (
-                            <li key={i} className="flex items-center gap-2 text-xs text-gray-600">
-                              <CheckCircle2 size={14} className={theme.text} />
+                            <li key={i} className="flex items-center justify-center gap-2 text-xs text-gray-600 text-center">
+                              <CheckCircle2 size={14} className={cn(theme.text, "shrink-0")} />
                               {f}
                             </li>
                           ))}
