@@ -8,10 +8,10 @@ import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from 
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
 import { supabase } from './lib/supabase-auth';
-import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiPost } from './lib/api';
+import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { parseScanResult } from './lib/receipt-parse';
-import { referralCodeFor, referralLinkFor } from './lib/referral';
+import { referralCodeFor, referralLinkFor, type ReferralStats } from './lib/referral';
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
 import { RoundUpWidget } from './features/universal/components/RoundUpWidget';
@@ -483,6 +483,7 @@ function AppContent() {
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
   const [referralCopied, setReferralCopied] = useState(false);
+  const [referralStats, setReferralStats] = useState<ReferralStats | null>(null);
 
   // Monthly usage tracking (resets on page load - for real persistence, store in DB)
   const [monthlyUsage, setMonthlyUsage] = useState({
@@ -1728,6 +1729,17 @@ function AppContent() {
   const t = useMemo(() => translations[language], [language]);
   const myReferralCode = useMemo(() => (user ? referralCodeFor(user.id) : null), [user]);
   const myReferralLink = useMemo(() => (user ? referralLinkFor(user.id) : null), [user]);
+
+  // Referral clock: load the referrer's counts and credit dates when the
+  // pricing modal opens. A failed load just hides the stats, never the code.
+  useEffect(() => {
+    if (!isPricingModalOpen || !user) return;
+    let cancelled = false;
+    apiGet<ReferralStats>('/api/referrals')
+      .then((data) => { if (!cancelled) setReferralStats(data); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isPricingModalOpen, user]);
 
   if (isCallback) {
     return (
@@ -3642,6 +3654,42 @@ function AppContent() {
                         </button>
                       </div>
                       <p className="mt-2 text-xs text-gray-400 break-all">{myReferralLink}</p>
+                      {referralStats && (
+                        <div className="mt-4 pt-4 border-t border-gray-200">
+                          <div className="flex gap-4 text-center">
+                            <div className="flex-1">
+                              <div className="text-lg font-bold text-gray-900">{referralStats.totalReferred}</div>
+                              <div className="text-xs text-gray-500">{t.referStatsReferred}</div>
+                            </div>
+                            <div className="flex-1">
+                              <div className="text-lg font-bold text-gray-900">${referralStats.creditsEarnedDollars}</div>
+                              <div className="text-xs text-gray-500">{t.referStatsEarned}</div>
+                            </div>
+                            <div className="flex-1">
+                              <div className="text-lg font-bold text-gray-900">${referralStats.creditsPendingDollars}</div>
+                              <div className="text-xs text-gray-500">{t.referStatsComing}</div>
+                            </div>
+                          </div>
+                          {referralStats.nextCreditDate && (
+                            <p className="mt-3 text-xs text-gray-600 text-center">
+                              {t.referNextCredit} {new Date(referralStats.nextCreditDate + 'T00:00:00').toLocaleDateString(language === 'es' ? 'es-ES' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                            </p>
+                          )}
+                          {referralStats.referrals.length > 0 && (
+                            <div className="mt-3 space-y-1">
+                              {referralStats.referrals.map((r, i) => (
+                                <p key={i} className="text-xs text-gray-600">
+                                  {r.state === 'earned'
+                                    ? t.referCreditApplied
+                                    : r.state === 'ended'
+                                      ? t.referEnded
+                                      : `${t.referMonth} ${r.monthsPaid} ${t.referMonthOf} 3${r.creditDate ? ` — ${new Date(r.creditDate + 'T00:00:00').toLocaleDateString(language === 'es' ? 'es-ES' : 'en-US', { month: 'short', day: 'numeric' })}` : ''}`}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
