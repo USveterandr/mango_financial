@@ -385,6 +385,12 @@ function AuthModal() {
           {mode === 'signIn' ? 'Sign Up' : 'Sign In'}
         </button>
       </p>
+      <p className="mt-4 text-center text-xs text-gray-500">
+        By continuing, you agree to Mango's{' '}
+        <a href="/terms.html" target="_blank" rel="noopener" className="underline hover:text-gray-700">Terms of Service</a>
+        {' '}and{' '}
+        <a href="/privacy.html" target="_blank" rel="noopener" className="underline hover:text-gray-700">Privacy Policy</a>.
+      </p>
     </div>
   );
 }
