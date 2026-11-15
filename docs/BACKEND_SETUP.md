@@ -100,10 +100,23 @@ Only the Worker, after Stripe confirms payment, can change plans.
    a coupon and promo-code entry). The 30% off first bill stays the default for
    card signups (`STRIPE_COUPON_CARD30`). Referral codes are derived from the
    user's id (`MANGO-` + base64url of the UUID); when a referred subscriber
-   pays their first bill over $0, the referrer gets a $6 Stripe customer credit
-   on their next bill, no cap. Isaac's own accounts
-   (isaactrinidadllc@gmail.com, isaactrinidad1@gmail.com) get Enterprise Edge
-   free forever, set by the Worker from the account email — never charged.
+   has paid for 3 months (3 monthly invoices over $0), the referrer gets a
+   one-time $6 Stripe customer credit on their next bill, no cap. Isaac's own
+   accounts (isaactrinidadllc@gmail.com, isaactrinidad1@gmail.com) get
+   Enterprise Edge free forever, set by the Worker from the account email —
+   never charged.
+4. Trial-end flow (Nov 14): when a trial ends without payment, the webhook
+   drops the account to the free plan (only if the account never paid a real
+   bill — a renewal failure on a paying account keeps the plan while Stripe
+   retries). Free plan: read-only, 9 manual transactions a month, no receipt
+   scans, no document uploads, no AI insights. On day 8 the pricing modal
+   opens on its own so the user picks a plan; closing it keeps the free plan.
+   A daily cron (14:00 UTC, `triggers` in wrangler.jsonc) sends the trial-end
+   email series through Resend — day 6, day 8, day 11 and day 15, bilingual,
+   tracked on the subscription metadata so nothing sends twice. Set
+   `RESEND_API_KEY` as a secret in the Cloudflare dashboard and verify a
+   sending domain for `RESEND_FROM`; without the key the cron logs a skip and
+   no email sends.
 2. Open **Developers > Webhooks**, add an endpoint at
    `https://mango.isaac-trinidad.work/api/stripe/webhook`, and choose these events:
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
