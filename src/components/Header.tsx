@@ -62,16 +62,16 @@ export function Header({
           <div className="flex items-center gap-3">
             <button
               onClick={onMenuClick}
-              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              className="lg:hidden p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
               aria-label="Open menu"
             >
               <Menu size={20} className="text-gray-600 dark:text-gray-300" />
             </button>
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-600">
                 <MangoLogo size={32} />
               </div>
-              <span className="font-bold text-lg text-gray-900 dark:text-white hidden sm:inline-block">Mango</span>
+              <span className="font-bold text-xl text-gray-900 dark:text-white hidden sm:inline-block">Mango</span>
             </div>
           </div>
 
