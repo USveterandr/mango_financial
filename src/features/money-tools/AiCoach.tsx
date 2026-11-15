@@ -14,7 +14,7 @@ export interface CoachConfig {
   buildPrompt: (v: Record<string, string>, ctx: { symbol: string; avgIncome: number; avgSpend: number }) => string;
 }
 
-const SYSTEM =
+export const COACH_SYSTEM =
   'You are Mango, a practical personal finance coach. Be specific and use the numbers the person gives you. ' +
   'Use short sections with headings and bullet points. Do not invent statistics or cite studies; when you estimate, say it is an estimate. ' +
   'You are not a licensed financial, tax or legal advisor, so suggest checking big decisions with one.';
@@ -89,9 +89,9 @@ export function AiCoach({ config, transactions, currencySymbol }: MoneyToolProps
     try {
       let text = '';
       try {
-        text = await aiGenerate(prompt, SYSTEM);
+        text = await aiGenerate(prompt, COACH_SYSTEM);
       } catch {
-        text = await aiOpenRouter(prompt, SYSTEM);
+        text = await aiOpenRouter(prompt, COACH_SYSTEM);
       }
       if (!text) throw new Error('empty');
       setAnswer(text);
