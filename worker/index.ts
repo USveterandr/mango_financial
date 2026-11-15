@@ -501,6 +501,59 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
   await stripe.subscriptions.update(subscriptionId, { metadata: update });
 }
 
+// Trial countdown + cancel: what the app shows for the signed-in user's
+// subscription, read fresh from Stripe (no extra column needed). trialEndsAt
+// is when the 7-day trial ends and the first charge would happen.
+async function handleSubscription(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+  const stripe = stripeFor(env);
+  if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
+  const { data: rows } = await db
+    .from('user_profiles')
+    .select('subscription, stripe_subscription_id')
+    .eq('id', userId);
+  const row = rows?.[0];
+  if (!row?.stripe_subscription_id) {
+    return json({ hasSubscription: false, plan: row?.subscription || 'free' });
+  }
+  const s = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+  return json({
+    hasSubscription: true,
+    plan: planForPrice(env, s.items.data[0]?.price?.id) || row.subscription,
+    status: s.status,
+    trialEndsAt: s.trial_end ? new Date(s.trial_end * 1000).toISOString() : null,
+    currentPeriodEnd: s.items.data[0]?.current_period_end
+      ? new Date(s.items.data[0].current_period_end * 1000).toISOString()
+      : null,
+    cancelAtPeriodEnd: s.cancel_at_period_end || false,
+  });
+}
+
+// Cancel before being charged: sets the subscription to end at the period end
+// instead of renewing — a trialing user keeps the rest of their trial and is
+// never charged; a paying user keeps access until the period ends. Resume
+// clears the flag again.
+async function handleCancelSubscription(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+  const stripe = stripeFor(env);
+  if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
+  const body = await readJson(request);
+  const resume = body?.resume === true;
+  const { data: rows } = await db.from('user_profiles').select('stripe_subscription_id').eq('id', userId);
+  const subscriptionId = rows?.[0]?.stripe_subscription_id;
+  if (!subscriptionId) return json({ error: 'No subscription found for this account.' }, 400);
+  const s = await stripe.subscriptions.retrieve(subscriptionId);
+  if (!LIVE_STATUSES.has(s.status)) {
+    return json({ error: 'This subscription is not active.' }, 400);
+  }
+  const updated = await stripe.subscriptions.update(subscriptionId, { cancel_at_period_end: !resume });
+  return json({
+    status: updated.status,
+    cancelAtPeriodEnd: updated.cancel_at_period_end || false,
+    currentPeriodEnd: updated.items.data[0]?.current_period_end
+      ? new Date(updated.items.data[0].current_period_end * 1000).toISOString()
+      : null,
+  });
+}
+
 // The referrer's "clock": how many people they referred, how much $6 credit
 // they earned and have coming, and when each pending credit lands. Stripe is
 // the record: referred subscriptions carry referred_by_userId and
@@ -667,6 +720,20 @@ export default {
         const authed = await userFrom(request, db);
         if (!authed) return json({ error: 'Please sign in again.' }, 401);
         return await handleReferrals(request, env, authed.id);
+      }
+
+      // Trial countdown (GET) and cancel/resume (POST), signed in.
+      if (path === '/api/subscription' && request.method === 'GET') {
+        if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
+        const authed = await userFrom(request, db);
+        if (!authed) return json({ error: 'Please sign in again.' }, 401);
+        return await handleSubscription(request, env, db, authed.id);
+      }
+      if (path === '/api/cancel-subscription' && request.method === 'POST') {
+        if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
+        const authed = await userFrom(request, db);
+        if (!authed) return json({ error: 'Please sign in again.' }, 401);
+        return await handleCancelSubscription(request, env, db, authed.id);
       }
 
       if (request.method !== 'POST') return json({ error: 'Not found' }, 404);
