@@ -81,3 +81,9 @@ IMPROVEMENT_SUGGESTIONS.md
 
 # Firebase config for the Android app (download from your own Firebase project)
 android/app/google-services.json
+
+# Android keystore and release signing properties
+*.jks
+*.keystore
+android/keystore.properties
+android/app/keystore.properties
