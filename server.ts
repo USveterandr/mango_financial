@@ -45,6 +45,25 @@ const STRIPE_PRICE_IDS: Record<string, string> = {
 
 // Stripe webhook secret
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
+const STRIPE_TRIAL_COUPON_ID = process.env.STRIPE_TRIAL_COUPON_ID || '';
+const DEFAULT_TRIAL_COUPON_ID = 'MANGO_TRIAL_30';
+
+async function getOrCreateTrialCouponId(stripeClient: Stripe): Promise<string> {
+  if (STRIPE_TRIAL_COUPON_ID) return STRIPE_TRIAL_COUPON_ID;
+  try {
+    const existing = await stripeClient.coupons.retrieve(DEFAULT_TRIAL_COUPON_ID);
+    if (existing?.valid) return existing.id;
+  } catch {
+    // Coupon does not exist yet; create it below.
+  }
+  const created = await stripeClient.coupons.create({
+    id: DEFAULT_TRIAL_COUPON_ID,
+    percent_off: 30,
+    duration: 'forever',
+    name: '30% Off Trial Upgrade',
+  });
+  return created.id;
+}
 
 // Allowed subscription values
 const VALID_PLANS = ['free', 'early-bird', 'solo', 'family', 'startup', 'enterprise'];
@@ -102,8 +121,12 @@ async function startServer() {
     credentials: true,
   }));
 
-  // Body parsing with size limits (Stripe webhook needs raw body)
-  app.use(express.json({ limit: '1mb' }));
+  // Body parsing with size limits (skip /api/stripe/webhook so express.raw preserves raw Buffer for signature verification)
+  const jsonParser = express.json({ limit: '10mb' });
+  app.use((req, res, next) => {
+    if (req.originalUrl === '/api/stripe/webhook') return next();
+    return jsonParser(req, res, next);
+  });
 
   // Health check route
   app.get("/health", (req, res) => {
@@ -120,6 +143,10 @@ async function startServer() {
 
   // Gemini proxy
   app.post("/api/ai/generate", aiLimiter, async (req, res) => {
+    if (serverSupabase) {
+      const userId = await userIdFromRequest(req);
+      if (!userId) return res.status(401).json({ error: "Authentication required." });
+    }
     const geminiApiKey = process.env.GEMINI_API_KEY;
     if (!geminiApiKey) {
       return res.status(500).json({ error: "Gemini API key not configured on server" });
@@ -159,6 +186,9 @@ async function startServer() {
       });
 
       const data = await response.json();
+      if (!response.ok) {
+        return res.status(502).json({ error: data?.error?.message || 'Gemini API request failed' });
+      }
       const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
       res.json({ text });
     } catch (error: any) {
@@ -169,6 +199,10 @@ async function startServer() {
 
   // OpenRouter fallback proxy
   app.post("/api/ai/openrouter", aiLimiter, async (req, res) => {
+    if (serverSupabase) {
+      const userId = await userIdFromRequest(req);
+      if (!userId) return res.status(401).json({ error: "Authentication required." });
+    }
     const openRouterKey = process.env.OPENROUTER_API_KEY;
     if (!openRouterKey) {
       return res.status(500).json({ error: "OpenRouter API key not configured on server" });
@@ -359,10 +393,22 @@ async function startServer() {
 
     try {
       let customerId: string | undefined;
+      let trialEndsAt: Date | null = null;
+      let currentSubscription = 'free';
 
       if (serverSupabase) {
-        const { data: rows } = await serverSupabase.from('user_profiles').select('stripe_customer_id').eq('id', userId);
-        customerId = rows?.[0]?.stripe_customer_id;
+        const { data: rows } = await serverSupabase
+          .from('user_profiles')
+          .select('stripe_customer_id, subscription, trial_ends_at, created_at')
+          .eq('id', userId);
+        const profileRow = rows?.[0];
+        customerId = profileRow?.stripe_customer_id;
+        currentSubscription = profileRow?.subscription || 'free';
+        if (profileRow?.trial_ends_at) {
+          trialEndsAt = new Date(profileRow.trial_ends_at);
+        } else if (profileRow?.created_at) {
+          trialEndsAt = new Date(new Date(profileRow.created_at).getTime() + 7 * 24 * 60 * 60 * 1000);
+        }
       }
 
       if (!customerId) {
@@ -376,6 +422,15 @@ async function startServer() {
         }
       }
 
+      const nowMs = Date.now();
+      const isInTrial =
+        currentSubscription === 'free' &&
+        Boolean(trialEndsAt && !Number.isNaN(trialEndsAt.getTime()) && trialEndsAt.getTime() > nowMs);
+
+      const couponId = isInTrial ? await getOrCreateTrialCouponId(stripe) : null;
+      const trialEndUnix = trialEndsAt ? Math.floor(trialEndsAt.getTime() / 1000) : 0;
+      const hasAtLeast48HoursLeft = isInTrial && trialEndUnix - Math.floor(nowMs / 1000) >= 48 * 3600;
+
       const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
       
       const session = await stripe.checkout.sessions.create({
@@ -383,9 +438,11 @@ async function startServer() {
         mode: 'subscription',
         payment_method_types: ['card'],
         line_items: [{ price: priceId, quantity: 1 }],
+        ...(couponId ? { discounts: [{ coupon: couponId }] } : {}),
+        ...(hasAtLeast48HoursLeft ? { subscription_data: { trial_end: trialEndUnix, metadata: { userId, planId } } } : {}),
         success_url: `${baseUrl}/?checkout=success&plan=${planId}`,
         cancel_url: `${baseUrl}/?checkout=cancel`,
-        metadata: { userId, planId },
+        metadata: { userId, planId, trialDiscountApplied: isInTrial ? 'true' : 'false' },
       });
 
       res.json({ url: session.url, sessionId: session.id });

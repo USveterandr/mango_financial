@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import { translations, type Language } from './translations';
-import { canUseFeature } from './config/plans';
+import { canUseFeature, getEffectivePlan } from './config/plans';
 import { aiGenerate, aiOpenRouter } from './lib/api';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -43,6 +43,8 @@ export interface UserProfile {
   uid: string;
   tutorialCompleted?: boolean;
   autoInvest?: boolean;
+  trialEndsAt?: string | null;
+  createdAt?: string | null;
 }
 
 export interface Goal {
@@ -116,7 +118,7 @@ export const FinancialProvider: React.FC<{
       return;
     }
 
-    const insightCheck = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights);
+    const insightCheck = canUseFeature(getEffectivePlan(userProfile), 'aiInsights', monthlyUsage.aiInsights);
     if (!insightCheck.allowed) {
       const msg = t.limitReached('AI insights', insightCheck.limit!);
       setInsight(msg);

@@ -2,7 +2,7 @@ import React, { Component, useEffect, useState, useRef, useMemo, useCallback } f
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
-import { getPlanConfig, canUseFeature } from './config/plans';
+import { getPlanConfig, canUseFeature, getTrialStatus, getEffectivePlan, getDiscountedPrice } from './config/plans';
 import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
@@ -487,6 +487,8 @@ function AppContent() {
     receiptScans: 0,
   });
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const trialStatus = getTrialStatus(userProfile);
+  const effectivePlan = getEffectivePlan(userProfile);
 
   // After Stripe Checkout, re-read the plan until the webhook has saved it.
   useEffect(() => {
@@ -779,7 +781,9 @@ function AppContent() {
           autoInvest: profileDoc.auto_invest || false,
           avatarUrl: profileDoc.avatar_url || null,
           xp: profileDoc.xp || 0,
-          subscriptionStatus: profileDoc.subscription_status || null
+          subscriptionStatus: profileDoc.subscription_status || null,
+          trialEndsAt: profileDoc.trial_ends_at || null,
+          createdAt: profileDoc.created_at || null,
         };
         setUserProfile(profile);
         if (profileDoc.currency) setCurrency(profileDoc.currency);
@@ -800,6 +804,8 @@ function AppContent() {
           is_early_bird: false,
           currency: detectedCurrency
         });
+        const nowIso = new Date().toISOString();
+        const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
         const profile = {
           profession: 'eco',
           subscription: 'free',
@@ -809,7 +815,9 @@ function AppContent() {
           tutorialCompleted: false,
           autoInvest: false,
           avatarUrl: null,
-          xp: 0
+          xp: 0,
+          trialEndsAt: trialEndIso,
+          createdAt: nowIso,
         };
         setUserProfile(profile);
         localStorage.setItem(`profile_${user.id}`, JSON.stringify(profile));
@@ -908,7 +916,7 @@ function AppContent() {
     }
 
     // Feature gating: check AI insights limit
-    const insightCheck = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights);
+    const insightCheck = canUseFeature(effectivePlan, 'aiInsights', monthlyUsage.aiInsights);
     if (!insightCheck.allowed) {
       setInsight(t.limitReached('AI insights', insightCheck.limit!));
       setLimitWarning(t.limitReached('AI insights', insightCheck.limit!));
@@ -1074,7 +1082,7 @@ function AppContent() {
     setManualDuplicate(null);
 
     // Feature gating: check transaction limit
-    const txCheck = canUseFeature(userProfile?.subscription || 'free', 'transactions', transactions.length);
+    const txCheck = canUseFeature(effectivePlan, 'transactions', transactions.length);
     if (!txCheck.allowed) {
       setLimitWarning(t.limitReached('transactions', txCheck.limit!));
       setIsPricingModalOpen(true);
@@ -1185,7 +1193,7 @@ function AppContent() {
     if (!file || !user) return;
 
     // Feature gating: check receipt scan limit
-    const scanCheck = canUseFeature(userProfile?.subscription || 'free', 'receiptScans', monthlyUsage.receiptScans);
+    const scanCheck = canUseFeature(effectivePlan, 'receiptScans', monthlyUsage.receiptScans);
     if (!scanCheck.allowed) {
       setLimitWarning(t.limitReached('receipt scans', scanCheck.limit!));
       setIsPricingModalOpen(true);
@@ -1468,7 +1476,7 @@ function AppContent() {
     if (!newCategoryName || !user) return;
 
     // Feature gating: check category limit
-    const catCheck = canUseFeature(userProfile?.subscription || 'free', 'categories', categories.length);
+    const catCheck = canUseFeature(effectivePlan, 'categories', categories.length);
     if (!catCheck.allowed) {
       setLimitWarning(t.limitReached('categories', catCheck.limit!));
       setIsPricingModalOpen(true);
@@ -1587,7 +1595,7 @@ function AppContent() {
       payroll: { feature: 'invoicing', plan: 'startup', en: 'Payroll', es: 'Nómina' },
     } as const;
     const gate = tab === 'dashboard' ? null : gates[tab];
-    if (gate && !canUseFeature(userProfile?.subscription || 'free', gate.feature).allowed) {
+    if (gate && !canUseFeature(effectivePlan, gate.feature).allowed) {
       setIsMobileMenuOpen(false);
       setUpgradePrompt({ feature: language === 'es' ? gate.es : gate.en, plan: gate.plan });
       return;
@@ -2647,8 +2655,16 @@ function AppContent() {
             <div className="flex items-center gap-2">
               <Sparkles size={16} className="text-violet-600" />
               <h3 className="text-sm lg:text-base font-bold">Propel Features</h3>
-              {(userProfile?.subscription === 'free') && (
+              {(effectivePlan === 'free') && (
                 <span className="hidden sm:inline-block px-2 py-0.5 bg-amber-100 text-amber-700 text-[10px] rounded-full font-bold uppercase">Upgrade for more</span>
+              )}
+              {trialStatus.isTrialActive && (
+                <button
+                  onClick={() => setIsPricingModalOpen(true)}
+                  className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] rounded-full font-bold uppercase hover:bg-emerald-200 transition-colors"
+                >
+                  7-Day Free Trial • {trialStatus.daysRemaining}d left (30% off with card)
+                </button>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 lg:gap-4">
@@ -2673,7 +2689,7 @@ function AppContent() {
                 />
               </div>
 
-              {(userProfile?.subscription === 'family' || userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
+              {(effectivePlan === 'family' || effectivePlan === 'startup' || effectivePlan === 'enterprise') && (
                 <div className="min-w-0">
                   <RunwayDashboard
                     currentCash={totalBalance > 0 ? totalBalance : 0}
@@ -2683,7 +2699,7 @@ function AppContent() {
                 </div>
               )}
 
-              {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
+              {(effectivePlan === 'startup' || effectivePlan === 'enterprise') && (
                 <div id="tutorial-tax-report" className="min-w-0">
                   <TaxReportCenter
                     transactions={transactions}
@@ -3481,7 +3497,12 @@ function AppContent() {
                     </div>
                     <div>
                       <h2 className="text-xl font-bold text-gray-900">{t.pricing}</h2>
-                      <p className="text-sm text-gray-500">{t.currentPlan}: <span className={cn("font-bold uppercase", theme.text)}>{userProfile?.subscription}</span></p>
+                      <p className="text-sm text-gray-500">
+                        {t.currentPlan}:{' '}
+                        <span className={cn("font-bold uppercase", theme.text)}>
+                          {trialStatus.isTrialActive ? `7-Day Free Trial (${trialStatus.daysRemaining}d left)` : userProfile?.subscription}
+                        </span>
+                      </p>
                     </div>
                   </div>
                   <button 
@@ -3493,6 +3514,22 @@ function AppContent() {
                 </div>
 
                 <div className="p-8 overflow-y-auto custom-scrollbar">
+                  {trialStatus.isTrialActive && (
+                    <div className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-emerald-900 text-sm">
+                          7-Day Free Trial Active — {trialStatus.daysRemaining} {trialStatus.daysRemaining === 1 ? 'day' : 'days'} left (no card required)
+                        </p>
+                        <p className="text-xs text-emerald-700">
+                          Add a card during your trial to lock in 30% off any plan. Without a card, you&apos;ll automatically return to the Free plan when the trial ends.
+                        </p>
+                      </div>
+                      <span className="shrink-0 self-start sm:self-center px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold uppercase tracking-wide">
+                        30% Off Trial Offer
+                      </span>
+                    </div>
+                  )}
+
                   {userProfile?.subscription === 'free' && promoAvailable && (
                     <motion.button
                       whileHover={{ scale: 1.01 }}
@@ -3530,11 +3567,16 @@ function AppContent() {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
-                      { id: 'solo', name: t.soloSaver, price: formatCurrency('9.97'), trial: true, features: t.features.solo },
-                      { id: 'family', name: t.familyFinance, price: formatCurrency('16.97'), trial: true, features: t.features.family },
-                      { id: 'startup', name: t.startupSage, price: formatCurrency('29.97'), trial: true, features: t.features.startup },
-                      { id: 'enterprise', name: t.enterpriseEdge, price: formatCurrency('79.97'), trial: true, features: t.features.enterprise },
-                    ].map((plan) => (
+                      { id: 'solo', name: t.soloSaver, rawPrice: '9.97', features: t.features.solo },
+                      { id: 'family', name: t.familyFinance, rawPrice: '16.97', features: t.features.family },
+                      { id: 'startup', name: t.startupSage, rawPrice: '29.97', features: t.features.startup },
+                      { id: 'enterprise', name: t.enterpriseEdge, rawPrice: '79.97', features: t.features.enterprise },
+                    ].map((plan) => {
+                      const regularPrice = formatCurrency(plan.rawPrice);
+                      const discountedPrice = trialStatus.isTrialActive
+                        ? formatCurrency(getDiscountedPrice(plan.rawPrice, trialStatus.discountPercent))
+                        : null;
+                      return (
                       <div 
                         key={plan.id}
                         className={cn(
@@ -3543,14 +3585,17 @@ function AppContent() {
                         )}
                       >
                         <h3 className="font-bold text-gray-900 mb-1">{plan.name}</h3>
-                        <div className="flex items-baseline gap-1 mb-4">
-                          <span className="text-2xl font-bold text-gray-900">{plan.price}</span>
+                        <div className="flex items-baseline gap-2 mb-4">
+                          <span className="text-2xl font-bold text-gray-900">{discountedPrice || regularPrice}</span>
+                          {discountedPrice && (
+                            <span className="text-xs text-gray-400 line-through">{regularPrice}</span>
+                          )}
                           <span className="text-xs text-gray-500">/mo</span>
                         </div>
                         
-                        {plan.trial && (
+                        {trialStatus.isTrialActive && (
                           <div className={cn("mb-4 px-2 py-1 text-[10px] font-bold rounded-md uppercase tracking-wider text-center", theme.bg, theme.text)}>
-                            {t.freeTrial}
+                            30% OFF WITH CARD DURING TRIAL
                           </div>
                         )}
 
@@ -3590,7 +3635,8 @@ function AppContent() {
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </motion.div>

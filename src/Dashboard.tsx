@@ -13,6 +13,7 @@ import { FamilyHarmonyHub } from './features/universal/components/FamilyHarmonyH
 import { TaxReportCenter } from './features/universal/components/TaxReportCenter';
 import { FinancialGoals } from './features/universal/components/FinancialGoals';
 import { useFinancial, THEMES, type Goal } from './FinancialContext';
+import { getEffectivePlan } from './config/plans';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -253,7 +254,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           <Sparkles size={16} className="text-violet-600" />
           <h3 className="font-bold text-sm sm:text-base">Propel Features</h3>
-          {userProfile?.subscription === 'free' && (
+          {getEffectivePlan(userProfile) === 'free' && (
             <button 
               onClick={() => setIsPricingModalOpen(true)} 
               className="px-2 py-0.5 bg-amber-100 text-amber-700 text-[10px] rounded-full font-bold uppercase hover:bg-amber-200"
@@ -279,7 +280,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             totalLifetimeSavings={145.20} 
           />
           
-          {(userProfile?.subscription === 'solo' || userProfile?.isEarlyBird) && (
+          {(getEffectivePlan(userProfile) === 'solo' || userProfile?.isEarlyBird) && (
             <RunwayDashboard 
               currentCash={totalBalance} 
               monthlyBurnRate={totalExpenses} 
@@ -287,7 +288,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             />
           )}
 
-          {(userProfile?.subscription === 'family' || userProfile?.subscription === 'startup') && (
+          {(getEffectivePlan(userProfile) === 'family' || getEffectivePlan(userProfile) === 'startup') && (
             <FamilyHarmonyHub 
               totalBalance={totalBalance} 
               monthlyBurnRate={totalExpenses} 
