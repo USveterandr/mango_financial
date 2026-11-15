@@ -43,6 +43,11 @@ export interface Env {
   // MANGO12: 100% off any plan for 12 months, once per new subscriber.
   STRIPE_COUPON_MANGO12?: string;
 
+  // Trial-end emails (Resend). RESEND_API_KEY is a secret set in the
+  // Cloudflare dashboard; RESEND_FROM is the sender shown on the emails.
+  RESEND_API_KEY?: string;
+  RESEND_FROM?: string;
+
   // App
   BASE_URL?: string;
 }
@@ -456,6 +461,137 @@ async function syncSubscription(
   if (error) throw new Error(`Profile update failed: ${error.message}`);
 }
 
+// The trial ended and the first real charge failed: this account never paid
+// for a bill, so it drops to the free plan right away instead of keeping the
+// paid plan while Stripe retries. A renewal failure on an account that HAS
+// paid keeps the plan (Smart Retries + the portal), so this only fires when
+// no invoice over $0 was ever paid.
+async function downgradeTrialEndedUnpaid(stripe: Stripe, db: SupabaseClient, invoice: Stripe.Invoice): Promise<void> {
+  const subscriptionId = subscriptionOfInvoice(invoice);
+  if (!subscriptionId) return;
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  if (!subscription.trial_end || subscription.trial_end * 1000 > Date.now()) return;
+  const customerId = idOf(subscription.customer);
+  const paid = await stripe.invoices.list({ customer: customerId, status: 'paid', limit: 1 });
+  if (paid.data.some((inv) => (inv.amount_paid || 0) > 0)) return;
+  const profileId = await profileForCustomer(db, customerId, subscription.metadata?.userId);
+  if (!profileId) return;
+  const { error } = await db
+    .from('user_profiles')
+    .update({ subscription: 'free', subscription_status: subscription.status, updated_at: new Date().toISOString() })
+    .eq('id', profileId);
+  if (error) throw new Error(`Profile update failed: ${error.message}`);
+  console.log('Trial ended unpaid — profile set to free', profileId);
+}
+
+// ---------- trial-end emails (Resend, daily cron) ----------
+// When a 7-day trial ends without payment, Mango sends a short series:
+// day 6 (trial ends tomorrow), day 8 (trial ended — pick a plan), day 11 and
+// day 15 (reminders). Sent flags live on the subscription metadata, so a
+// retried cron run never sends the same email twice. The emails are bilingual
+// (English, then Spanish) and link back to the app, where the day-8 paywall
+// opens on its own. Needs RESEND_API_KEY (a secret, set in the Cloudflare
+// dashboard) and a verified sending domain for RESEND_FROM; without the key
+// nothing sends and the cron just logs it.
+
+function trialEmailContent(step: string, appUrl: string): { subject: string; html: string } {
+  const link = `<p><a href="${appUrl}">Open Mango to pick your plan</a> / <a href="${appUrl}">Abre Mango para elegir tu plan</a></p>`;
+  const freeNote = `Your data is safe and you can still read everything. The free plan lets you add 9 transactions a month, by hand — no scanning or uploading documents.<br><br>Tus datos están seguros y puedes seguir viendo todo. El plan gratis te deja agregar 9 transacciones al mes, a mano — sin escanear ni subir documentos.`;
+  switch (step) {
+    case 'day6':
+      return {
+        subject: 'Your Mango trial ends tomorrow',
+        html: `<p>Hi — your 7-day Mango trial ends tomorrow. Pick a plan to keep everything working, or your account moves to the free plan: read-only, 9 transactions a month, added by hand.</p><p>Hola — tu prueba gratis de Mango termina mañana. Elige un plan para seguir con todo, o tu cuenta pasa al plan gratis: solo lectura, 9 transacciones al mes, agregadas a mano.</p>${link}`,
+      };
+    case 'day8':
+      return {
+        subject: 'Your Mango trial ended — pick a plan',
+        html: `<p>Your 7-day Mango trial ended. ${freeNote}</p>${link}`,
+      };
+    case 'day11':
+      return {
+        subject: 'Still thinking it over? Your Mango data is waiting',
+        html: `<p>It has been a few days since your Mango trial ended. ${freeNote}</p>${link}`,
+      };
+    default:
+      return {
+        subject: 'Last call — keep Mango working for you',
+        html: `<p>This is the last reminder: your Mango trial ended and your account is on the free plan. ${freeNote}</p>${link}`,
+      };
+  }
+}
+
+async function sendEmail(env: Env, to: string, subject: string, html: string): Promise<boolean> {
+  if (!env.RESEND_API_KEY) return false;
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: env.RESEND_FROM || 'Mango <hello@mango.isaac-trinidad.work>',
+      to,
+      subject,
+      html,
+    }),
+  });
+  if (!res.ok) console.error('Resend send failed', res.status, await res.text());
+  return res.ok;
+}
+
+async function runTrialEmailSeries(env: Env, db: SupabaseClient): Promise<void> {
+  const stripe = stripeFor(env);
+  if (!stripe) return;
+  if (!env.RESEND_API_KEY) {
+    console.warn('Trial email series skipped: RESEND_API_KEY is not set');
+    return;
+  }
+  const appUrl = env.BASE_URL || 'https://mango.isaac-trinidad.work';
+  const now = Date.now();
+  const dayMs = 24 * 3600 * 1000;
+
+  const sendForSubscription = async (sub: Stripe.Subscription): Promise<void> => {
+    const userId = sub.metadata?.userId;
+    if (!userId) return;
+    const trialEnd = sub.trial_end ? sub.trial_end * 1000 : 0;
+    if (!trialEnd) return;
+    const daysSince = Math.floor((now - trialEnd) / dayMs);
+    let step: string | null = null;
+    if (sub.status === 'trialing') {
+      // Trial ends within the next 24 hours.
+      if (trialEnd > now && trialEnd - now <= dayMs) step = 'day6';
+    } else if (sub.status === 'past_due' || sub.status === 'incomplete') {
+      if (daysSince >= 8) step = 'day15';
+      else if (daysSince >= 4) step = 'day11';
+      else if (daysSince >= 1) step = 'day8';
+    }
+    if (!step) return;
+    const flag = `trial_email_${step}`;
+    if (sub.metadata?.[flag] === 'true') return;
+    // Day 8/11/15 go only to accounts that never paid a real bill; a renewal
+    // failure on a paying account is Stripe dunning, not this series.
+    if (step !== 'day6') {
+      const customerId = idOf(sub.customer);
+      const paid = await stripe.invoices.list({ customer: customerId, status: 'paid', limit: 1 });
+      if (paid.data.some((inv) => (inv.amount_paid || 0) > 0)) return;
+    }
+    const { data } = await db.auth.admin.getUserById(userId);
+    const email = data?.user?.email;
+    if (!email) return;
+    const content = trialEmailContent(step, appUrl);
+    const sent = await sendEmail(env, email, content.subject, content.html);
+    if (sent) {
+      await stripe.subscriptions.update(sub.id, { metadata: { ...sub.metadata, [flag]: 'true' } });
+      console.log('Trial email sent', step, email);
+    }
+  };
+
+  const trialing = await stripe.subscriptions.list({ status: 'trialing', limit: 100 });
+  for (const sub of trialing.data) await sendForSubscription(sub);
+  for (const status of ['past_due', 'incomplete'] as const) {
+    const list = await stripe.subscriptions.list({ status, limit: 100 });
+    for (const sub of list.data) await sendForSubscription(sub);
+  }
+}
+
 function subscriptionOfInvoice(invoice: any): string | undefined {
   // Newer API versions move the subscription under parent.subscription_details.
   return idOf(invoice?.parent?.subscription_details?.subscription) || idOf(invoice?.subscription);
@@ -658,8 +794,11 @@ async function handleWebhook(request: Request, env: Env, db: SupabaseClient | nu
       }
 
       case 'invoice.payment_failed': {
-        const subscriptionId = subscriptionOfInvoice(event.data.object);
+        const invoice = event.data.object as Stripe.Invoice;
+        const subscriptionId = subscriptionOfInvoice(invoice);
         if (subscriptionId) await syncSubscription(stripe, env, db, subscriptionId);
+        // Trial ended and the first charge failed: drop to the free plan now.
+        await downgradeTrialEndedUnpaid(stripe, db, invoice);
         break;
       }
 
@@ -765,5 +904,15 @@ export default {
       console.error('Unhandled API error', path, err?.message);
       return json({ error: 'Something went wrong. Please try again.' }, 500);
     }
+  },
+
+  // Daily cron (see wrangler.jsonc triggers): the trial-end email series.
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    const db = supabaseFor(env);
+    if (!db) {
+      console.warn('Trial email series skipped: database is not configured');
+      return;
+    }
+    await runTrialEmailSeries(env, db);
   },
 };
