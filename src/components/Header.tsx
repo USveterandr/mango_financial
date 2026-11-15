@@ -1,6 +1,6 @@
 import { MangoLogo } from './MangoLogo';
 import React from 'react';
-import { Menu, Sun, Moon, Globe, CreditCard, Tag, HelpCircle, LogOut, User } from 'lucide-react';
+import { Menu, Sun, Moon, Globe, CreditCard, Tag, HelpCircle, LogOut, User, Clock } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { InstallAppButton } from './InstallAppButton';
@@ -19,6 +19,7 @@ interface HeaderProps {
   language: string;
   setLanguage: (lang: 'en' | 'es') => void;
   onPricingClick: () => void;
+  trialCountdown?: string | null;
   promoAvailable: boolean;
   onCategoryClick: () => void;
   onHelpClick: () => void;
@@ -41,6 +42,7 @@ export function Header({
   language,
   setLanguage,
   onPricingClick,
+  trialCountdown,
   promoAvailable,
   onCategoryClick,
   onHelpClick,
@@ -60,7 +62,7 @@ export function Header({
           <div className="flex items-center gap-3">
             <button
               onClick={onMenuClick}
-              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              className="lg:hidden p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
               aria-label="Open menu"
             >
               <Menu size={20} className="text-gray-600 dark:text-gray-300" />
@@ -146,6 +148,18 @@ export function Header({
                 ES
               </button>
             </div>
+
+            {/* Trial countdown: tap to open pricing, where the user can cancel */}
+            {trialCountdown && (
+              <button
+                onClick={onPricingClick}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-100 text-amber-800 text-xs font-bold"
+                title={t.trialEndsIn}
+              >
+                <Clock size={14} />
+                {trialCountdown} {t.trialLeft}
+              </button>
+            )}
 
             {/* Pricing */}
             <button
