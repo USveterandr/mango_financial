@@ -93,15 +93,20 @@ Only the Worker, after Stripe confirms payment, can change plans.
    recurring price each: Solo Saver $9.97, Family Finance $16.97,
    Startup Sage $29.97, Enterprise Edge $79.97. Copy each price ID (`price_...`).
    Free trials (7 days on every plan) are added by Mango at checkout, so don't add them in Stripe.
-3. Promotions and referrals (Nov 14): a 100% off coupon (`mango12_100pct_12mo`,
-   repeating 12 months) backs the in-app promo code **MANGO12** — 100% off any
-   plan for 12 months, once per new subscriber, no limit on how many people
-   use it. The app applies it at checkout (Stripe refuses a session with both
+3. Promotions and referrals (Nov 14, limits Nov 15): three in-app promo codes,
+   each 100% off any plan, once per new subscriber, and only for the first 99
+   people: **MANGO12** (12 months, coupon `mango12_100pct_12mo`, secret
+   `STRIPE_COUPON_MANGO12`), **MANGO5** (5 months, `STRIPE_COUPON_MANGO5`) and
+   **MANGO3** (3 months, `STRIPE_COUPON_MANGO3`). Make each coupon 100% off,
+   duration repeating for its months, with max redemptions 99; the Worker also
+   refuses a code once its coupon has been redeemed 99 times. The app applies
+   the coupon at checkout. The app applies it at checkout (Stripe refuses a session with both
    a coupon and promo-code entry). The 30% off first bill stays the default for
    card signups (`STRIPE_COUPON_CARD30`). Referral codes are derived from the
    user's id (`MANGO-` + base64url of the UUID); when a referred subscriber
    has paid for 3 months (3 monthly invoices over $0), the referrer gets a
-   one-time $6 Stripe customer credit on their next bill, no cap. Isaac's own
+   one-time $6 Stripe customer credit on their next bill (once per referred
+   subscriber, no cap on how many people someone refers). Isaac's own
    accounts (isaactrinidadllc@gmail.com, isaactrinidad1@gmail.com) get
    Enterprise Edge free forever, set by the Worker from the account email —
    never charged.

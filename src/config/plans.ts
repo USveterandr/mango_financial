@@ -256,3 +256,12 @@ export const PLAN_FEATURES: Record<string, { users: string; bankAccounts: string
     features: ['Receipt Scanning', 'Budget Tracking', 'Shared Budgets', 'Invoicing (Unlimited)', 'Tax-Ready Reports', 'API Access', 'Priority Support', 'Dedicated Manager', 'SLA Guarantee', 'White-labeling'],
   },
 };
+
+/**
+ * The plan used for feature gating. The 7-day trial is a real Stripe trial
+ * now (the webhook sets the plan while it is trialing), so the profile's own
+ * plan is the effective one; no plan means the free tier.
+ */
+export function getEffectivePlan(profile: { subscription?: string | null } | null | undefined): PlanId {
+  return (profile?.subscription || 'free') as PlanId;
+}

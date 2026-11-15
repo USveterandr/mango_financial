@@ -40,8 +40,11 @@ export interface Env {
   STRIPE_PRICE_ENTERPRISE?: string;
   // 30% off the first bill, applied when the customer adds a card at checkout.
   STRIPE_COUPON_CARD30?: string;
-  // MANGO12: 100% off any plan for 12 months, once per new subscriber.
+  // Promo codes, each 100% off any plan, once per new subscriber, first 99
+  // people only: MANGO12 (12 months), MANGO5 (5 months), MANGO3 (3 months).
   STRIPE_COUPON_MANGO12?: string;
+  STRIPE_COUPON_MANGO5?: string;
+  STRIPE_COUPON_MANGO3?: string;
 
   // Trial-end emails (Resend). RESEND_API_KEY is a secret set in the
   // Cloudflare dashboard; RESEND_FROM is the sender shown on the emails.
@@ -105,6 +108,19 @@ async function ensureCompedPlan(db: SupabaseClient, userId: string, email: strin
     .eq('id', userId);
   return true;
 }
+
+// ---------- promo codes ----------
+// Each code is 100% off any plan for its number of months, once per new
+// subscriber, and only for the first PROMO_LIMIT people. Stripe is the count:
+// coupon.times_redeemed goes up each time the coupon lands on a subscription.
+// Create each coupon in Stripe with max_redemptions 99 as a hard stop too;
+// the check here gives people a clear message before checkout.
+const PROMO_LIMIT = 99;
+const PROMO_CODES: Record<string, { months: number; coupon: (env: Env) => string | undefined }> = {
+  MANGO12: { months: 12, coupon: (env) => env.STRIPE_COUPON_MANGO12 },
+  MANGO5: { months: 5, coupon: (env) => env.STRIPE_COUPON_MANGO5 },
+  MANGO3: { months: 3, coupon: (env) => env.STRIPE_COUPON_MANGO3 },
+};
 
 // ---------- referrals ----------
 // Every user gets a referral code, derived from their Supabase user id so no
@@ -299,18 +315,19 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   // noCard: start the 7-day trial without collecting a card. No discount —
   // the 30% off the first bill is a one-time offer for card signups only.
   const noCard = body?.noCard === true;
-  // MANGO12 is entered in the app, not in Stripe Checkout: Stripe refuses a
-  // session with both discounts and allow_promotion_codes, so the app applies
-  // the coupon directly. 100% off any plan for 12 months, once per new
-  // subscriber, no limit on how many people use it.
+  // Promo codes (PROMO_CODES) are entered in the app, not in Stripe Checkout:
+  // Stripe refuses a session with both discounts and allow_promotion_codes, so
+  // the app applies the coupon directly.
   const promoCode = typeof body?.promoCode === 'string' ? body.promoCode.trim().toUpperCase() : '';
   // Referral code from the ?ref= link the new user arrived on (localStorage).
   const referralCode = typeof body?.referralCode === 'string' ? body.referralCode.trim() : '';
   const priceId = priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
   if (isComped) return json({ error: 'Your Enterprise plan is complimentary — there is nothing to pay.' }, 400);
-  if (promoCode && promoCode !== 'MANGO12') return json({ error: 'That promo code is not recognized.' }, 400);
-  if (promoCode === 'MANGO12' && !env.STRIPE_COUPON_MANGO12) return json({ error: 'That promo code is not available yet.' }, 400);
+  const promo = promoCode ? PROMO_CODES[promoCode] : undefined;
+  if (promoCode && !promo) return json({ error: 'That promo code is not recognized.' }, 400);
+  const promoCoupon = promo ? promo.coupon(env) : undefined;
+  if (promo && !promoCoupon) return json({ error: 'That promo code is not available yet.' }, 400);
 
   const { data: rows, error } = await db
     .from('user_profiles')
@@ -338,11 +355,16 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
       .eq('id', userId);
   }
 
-  // MANGO12 is once per new subscriber: anyone who ever had a subscription
-  // — live, canceled, or incomplete — has already used their one time.
-  if (promoCode === 'MANGO12') {
+  // Promo codes are once per new subscriber: anyone who ever had a
+  // subscription — live, canceled, or incomplete — has already used their one
+  // time. And only the first PROMO_LIMIT people get each code.
+  if (promo && promoCoupon) {
     const prior = await stripe.subscriptions.list({ customer: customerId, limit: 1 });
-    if (prior.data.length > 0) return json({ error: 'MANGO12 is for new subscribers only.' }, 400);
+    if (prior.data.length > 0) return json({ error: `${promoCode} is for new subscribers only.` }, 400);
+    const coupon = await stripe.coupons.retrieve(promoCoupon).catch(() => null);
+    if (!coupon || !coupon.valid || (coupon.times_redeemed || 0) >= PROMO_LIMIT) {
+      return json({ error: `${promoCode} has been claimed by its first ${PROMO_LIMIT} people and is no longer available.` }, 400);
+    }
   }
 
   // Referral attribution: the code decodes to the referrer's user id. A code
@@ -353,13 +375,13 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
 
   const base = baseUrl(env, request);
   // No payment_method_types: Stripe shows the methods turned on in the Dashboard.
-  // One discount per subscription (Stripe's rule): MANGO12 wins over the 30%
+  // One discount per subscription (Stripe's rule): a promo code wins over the 30%
   // card discount when entered. Card path: checkout always collects a card,
   // and a card on file earns 30% off the first bill (coupon
   // STRIPE_COUPON_CARD30, duration once). No-card path: 'if_required' lets
   // the trial start with no card, and no coupon — the discount is a one-time
   // offer for card signups only.
-  const coupon = promoCode === 'MANGO12' ? env.STRIPE_COUPON_MANGO12 : !noCard ? env.STRIPE_COUPON_CARD30 : undefined;
+  const coupon = promoCoupon || (!noCard ? env.STRIPE_COUPON_CARD30 : undefined);
   const session = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',
@@ -601,8 +623,9 @@ function subscriptionOfInvoice(invoice: any): string | undefined {
 // for 3 months (3 monthly invoices with an amount actually paid). Each paid
 // invoice bumps referral_months_paid on the subscription — Stripe is the
 // record — and at 3 the $6 lands as Stripe customer credit on the referrer's
-// next bill. One $6 per referral, no cap. $0 invoices (trials, MANGO12's free
-// year) don't count, and a subscription canceled before month 3 earns nothing.
+// next bill. One $6 per referred subscriber, one time only, no cap on how many
+// people someone refers. $0 invoices (trials, a promo code's free months)
+// don't count, and a subscription canceled before month 3 earns nothing.
 // referral_last_invoice keeps a retried webhook delivery from counting twice.
 async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invoice: Stripe.Invoice): Promise<void> {
   if ((invoice.amount_paid || 0) <= 0) return;
@@ -623,11 +646,18 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
     const { data } = await db.from('user_profiles').select('stripe_customer_id').eq('id', referredByUserId);
     const referrerCustomerId = data?.[0]?.stripe_customer_id;
     if (referrerCustomerId) {
-      await stripe.customers.createBalanceTransaction(referrerCustomerId, {
-        amount: -600,
-        currency: 'usd',
-        description: 'Referral reward — $6 credit',
-      });
+      // The idempotency key makes the $6 land once per referred subscription,
+      // even if the metadata update below fails and Stripe retries the event.
+      await stripe.customers.createBalanceTransaction(
+        referrerCustomerId,
+        {
+          amount: -600,
+          currency: 'usd',
+          description: 'Referral reward — $6 credit',
+          metadata: { referred_subscription: subscriptionId },
+        },
+        { idempotencyKey: `referral-reward-${subscriptionId}` },
+      );
       update.referral_reward_granted = 'true';
       console.log('Referral reward granted: $6 credit to', referrerCustomerId);
     } else {
@@ -866,6 +896,9 @@ export default {
         if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
         const authed = await userFrom(request, db);
         if (!authed) return json({ error: 'Please sign in again.' }, 401);
+        // The app loads this on every sign-in, so the comped plan is set here
+        // right away instead of waiting for the first POST.
+        await ensureCompedPlan(db, authed.id, authed.email);
         return await handleSubscription(request, env, db, authed.id);
       }
       if (path === '/api/cancel-subscription' && request.method === 'POST') {
