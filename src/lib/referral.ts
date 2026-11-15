@@ -17,3 +17,21 @@ export function referralLinkFor(userId: string): string | null {
   if (!code) return null;
   return `${window.location.origin}/?ref=${code}`;
 }
+
+// What GET /api/referrals returns: the referrer's clock — how many people they
+// referred, how much $6 credit they earned and have coming, and when each
+// pending credit lands.
+export interface ReferralStats {
+  referralCode: string | null;
+  totalReferred: number;
+  creditsEarnedDollars: number;
+  creditsPendingDollars: number;
+  nextCreditDate: string | null;
+  referrals: {
+    status: string;
+    monthsPaid: number;
+    creditGranted: boolean;
+    creditDate: string | null;
+    state: 'earned' | 'pending' | 'ended';
+  }[];
+}
