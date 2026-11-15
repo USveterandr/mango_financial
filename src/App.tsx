@@ -1909,7 +1909,7 @@ function AppContent() {
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-amber-500 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-200 bg-amber-500 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md"
           >
             <ShieldAlert size={20} />
             <span className="font-bold text-sm">{limitWarning}</span>
@@ -1927,7 +1927,7 @@ function AppContent() {
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-200 bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3"
           >
             <CheckCircle2 size={20} />
             <span className="font-bold">
@@ -2011,7 +2011,7 @@ function AppContent() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9 }}
               transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-              className="relative overflow-hidden rounded-[2.5rem] border border-white/20 bg-white/40 p-8 shadow-2xl backdrop-blur-[40px] dark:border-slate-800/50 dark:bg-slate-900/40"
+              className="relative overflow-hidden rounded-[2.5rem] border border-white/20 bg-white/40 p-8 shadow-2xl backdrop-blur-2xl dark:border-slate-800/50 dark:bg-slate-900/40"
             >
               <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
                 <div className="space-y-2">
@@ -2053,7 +2053,7 @@ function AppContent() {
             {/* 🥭 MONEY TOOLS */}
             <button
               onClick={() => setIsMoneyToolsOpen(true)}
-              className="w-full text-left rounded-3xl border border-emerald-100 dark:border-emerald-900/50 bg-gradient-to-r from-emerald-50 to-amber-50 dark:from-emerald-900/20 dark:to-amber-900/10 p-4 sm:p-5 flex items-center gap-4 hover:shadow-lg transition-all"
+              className="w-full text-left rounded-3xl border border-emerald-100 dark:border-emerald-900/50 bg-linear-to-r from-emerald-50 to-amber-50 dark:from-emerald-900/20 dark:to-amber-900/10 p-4 sm:p-5 flex items-center gap-4 hover:shadow-lg transition-all"
             >
               <span className="w-12 h-12 shrink-0 rounded-2xl bg-emerald-600 text-white flex items-center justify-center"><Wallet size={22} /></span>
               <span className="flex-1 min-w-0">
@@ -2073,7 +2073,7 @@ function AppContent() {
                       initial={{ opacity: 0, scale: 0.9 }}
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.9 }}
-                      className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-[2rem] border border-white/20 dark:border-slate-800/50 animate-pulse" 
+                      className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-4xl border border-white/20 dark:border-slate-800/50 animate-pulse" 
                     />
                   ))
               ) : (
@@ -2084,7 +2084,7 @@ function AppContent() {
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
                   transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-                  className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
+                  className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
                 >
                 <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
               <div>
@@ -2102,7 +2102,7 @@ function AppContent() {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.9 }}
             transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
-            className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg"
+            className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
           >
             <div className="flex items-center justify-between mb-2">
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyIncome}</p>
@@ -2119,7 +2119,7 @@ function AppContent() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9 }}
               transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.1 }}
-              className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg"
+              className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
             >
               <div className="flex items-center justify-between mb-2">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyExpenses}</p>
@@ -2181,7 +2181,7 @@ function AppContent() {
                 )}
               </p>
               {userProfile?.profession && (
-                <p className="text-[9px] text-gray-400 italic mr-1 max-w-[180px] text-right leading-tight">
+                <p className="text-[9px] text-gray-400 italic mr-1 max-w-45 text-right leading-tight">
                   {(t.themeDescriptions as any)[userProfile.profession]}
                 </p>
               )}
@@ -2196,7 +2196,7 @@ function AppContent() {
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.9 }}
-                    className="h-28 bg-white dark:bg-slate-900 rounded-[2rem] border border-gray-100 dark:border-slate-800 animate-pulse" 
+                    className="h-28 bg-white dark:bg-slate-900 rounded-4xl border border-gray-100 dark:border-slate-800 animate-pulse" 
                   />
                 ))
               ) : (
@@ -2268,7 +2268,7 @@ function AppContent() {
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
-                  className="h-56 bg-emerald-50/50 dark:bg-emerald-950/10 rounded-[2rem] border border-emerald-100 dark:border-emerald-900/50 animate-pulse" 
+                  className="h-56 bg-emerald-50/50 dark:bg-emerald-950/10 rounded-4xl border border-emerald-100 dark:border-emerald-900/50 animate-pulse" 
                 />
               ) : (
                 <motion.div 
@@ -2351,7 +2351,7 @@ function AppContent() {
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
-                  className="h-96 bg-white dark:bg-slate-900 rounded-[2rem] border border-gray-100 dark:border-slate-800 animate-pulse" 
+                  className="h-96 bg-white dark:bg-slate-900 rounded-4xl border border-gray-100 dark:border-slate-800 animate-pulse" 
                 />
               ) : (
             <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
@@ -2489,7 +2489,7 @@ function AppContent() {
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                <div className="flex-1 min-w-[200px] relative">
+                <div className="flex-1 min-w-50 relative">
                   <Filter size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type="text"
@@ -2551,7 +2551,7 @@ function AppContent() {
                   className="overflow-hidden"
                 >
                   <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm flex flex-wrap items-end gap-4 mb-2 transition-all">
-                    <div className="flex-1 min-w-[140px]">
+                    <div className="flex-1 min-w-35">
                       <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
                         {t.startDate}
                       </label>
@@ -2565,7 +2565,7 @@ function AppContent() {
                         />
                       </div>
                     </div>
-                    <div className="flex-1 min-w-[140px]">
+                    <div className="flex-1 min-w-35">
                       <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
                         {t.endDate}
                       </label>
@@ -2579,7 +2579,7 @@ function AppContent() {
                         />
                       </div>
                     </div>
-                    <div className="flex-1 min-w-[140px]">
+                    <div className="flex-1 min-w-35">
                       <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
                         {t.category}
                       </label>
@@ -2607,7 +2607,7 @@ function AppContent() {
                           setEndDate('');
                           setSelectedCategory('All');
                         }}
-                        className="h-[42px] px-4 flex items-center gap-2 text-sm font-bold text-rose-500 hover:bg-rose-50 rounded-xl transition-all"
+                        className="h-10.5 px-4 flex items-center gap-2 text-sm font-bold text-rose-500 hover:bg-rose-50 rounded-xl transition-all"
                       >
                         <X size={16} />
                         {t.clearFilter}
@@ -2628,7 +2628,7 @@ function AppContent() {
                     exit={{ opacity: 0, scale: 0.95, height: 0 }}
                     className="overflow-hidden"
                   >
-                    <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 border-dashed flex items-center px-4 gap-4 h-[80px] animate-pulse transition-all">
+                    <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 border-dashed flex items-center px-4 gap-4 h-20 animate-pulse transition-all">
                       <div className="w-12 h-12 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0">
                         <Loader2 size={24} className="animate-spin text-emerald-600" />
                       </div>
@@ -2712,7 +2712,7 @@ function AppContent() {
                         <div className="min-w-0 flex-1">
                           <h4 className="font-bold text-sm sm:text-base text-gray-900 dark:text-slate-100 truncate">{tx.description}</h4>
                           <div className="flex items-center gap-2 overflow-hidden">
-                            <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 rounded-full truncate max-w-[80px] sm:max-w-[120px]">
+                            <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 rounded-full truncate max-w-20 sm:max-w-30">
                               {(t.categories_list as any)[tx.category] || tx.category}
                             </span>
                             <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
@@ -2740,7 +2740,7 @@ function AppContent() {
                             <Trash2 size={16} />
                           </button>
                         </div>
-                        <div className="text-right min-w-[70px] sm:min-w-[80px]">
+                        <div className="text-right min-w-17.5 sm:min-w-20">
                           <p className={cn(
                             "font-bold text-base sm:text-lg whitespace-nowrap",
                             tx.category === 'Income' || tx.category === 'Ingresos' ? "text-emerald-600" : "text-gray-900 dark:text-slate-100"
@@ -2895,7 +2895,7 @@ function AppContent() {
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="fixed bottom-24 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 h-[60vh] max-h-[500px] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-40 overflow-hidden"
+            className="fixed bottom-24 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 h-[60vh] max-h-125 bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-40 overflow-hidden"
           >
             <div className={cn("p-4 text-white flex items-center gap-2", theme.primary)}>
               <Sparkles size={18} />
@@ -3317,7 +3317,7 @@ function AppContent() {
                   </div>
                 </form>
 
-                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
+                <div className="space-y-2 max-h-75 overflow-y-auto pr-2 custom-scrollbar">
                   {categories.map(cat => (
                     <div key={cat.id} className="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3 group">
                       <div className="flex items-center justify-between">
@@ -3518,7 +3518,7 @@ function AppContent() {
 
       {/* Profile photo: opened by tapping the photo in the header or menu */}
       {isPhotoModalOpen && user && (
-        <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Profile photo">
+        <div className="fixed inset-0 z-120 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Profile photo">
           <div className="absolute inset-0 bg-black/40" onClick={() => setIsPhotoModalOpen(false)} />
           <div
             className="relative w-full max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl"
@@ -3556,7 +3556,7 @@ function AppContent() {
 
       {/* Typed-in entry that matches one already saved */}
       {manualDuplicate && (
-        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
+        <div className="fixed inset-0 z-70 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
           <div className="absolute inset-0 bg-black/40" onClick={() => setManualDuplicate(null)} />
           <div
             className="relative w-full max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl"
@@ -3897,7 +3897,7 @@ function AppContent() {
       <AnimatePresence>
         {upgradePrompt && (
           <div
-            className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+            className="fixed inset-0 z-120 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
             onClick={() => setUpgradePrompt(null)}
           >
             <motion.div
@@ -3970,7 +3970,7 @@ function AppContent() {
 
       {/* Vendor Negotiator Modal */}
       {isVendorNegotiatorOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsVendorNegotiatorOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsVendorNegotiatorOpen(false)}>
           <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">AI Vendor Negotiator</h2>
@@ -3990,7 +3990,7 @@ function AppContent() {
 
       {/* Departmental Buckets Modal */}
       {isDepartmentalBucketsOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsDepartmentalBucketsOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsDepartmentalBucketsOpen(false)}>
           <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">Departmental Budget Buckets</h2>
@@ -4010,7 +4010,7 @@ function AppContent() {
 
       {/* Receipt Scanner Modal */}
       {isReceiptScannerOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsReceiptScannerOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsReceiptScannerOpen(false)}>
           <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">Receipt Scanner</h2>
@@ -4042,7 +4042,7 @@ function AppContent() {
 
       {/* Friday Finance Meeting Modal */}
       {isFridayMeetingOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsFridayMeetingOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsFridayMeetingOpen(false)}>
           <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">Friday Finance Meeting</h2>
@@ -4075,7 +4075,7 @@ function AppContent() {
 
       {/* Tax Calculator Modal */}
       {isTaxCalculatorOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsTaxCalculatorOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsTaxCalculatorOpen(false)}>
           <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">Tax Liability Calculator</h2>
@@ -4097,7 +4097,7 @@ function AppContent() {
 
       {/* 1099 Generator Modal */}
       {is1099GeneratorOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIs1099GeneratorOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIs1099GeneratorOpen(false)}>
           <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">1099-NEC Assistant</h2>
@@ -4118,7 +4118,7 @@ function AppContent() {
 
       {/* Audit Prep Modal */}
       {isAuditPrepOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsAuditPrepOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsAuditPrepOpen(false)}>
           <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">Audit Readiness Kit</h2>

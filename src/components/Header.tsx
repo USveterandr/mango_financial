@@ -62,7 +62,7 @@ export function Header({
           <div className="flex items-center gap-3">
             <button
               onClick={onMenuClick}
-              className="lg:hidden p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
               aria-label="Open menu"
             >
               <Menu size={20} className="text-gray-600 dark:text-gray-300" />

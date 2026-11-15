@@ -57,9 +57,11 @@ export async function apiGet<T = any>(path: string): Promise<T> {
   return json as T;
 }
 
+const CUT_OFF_NOTE = '\n\n*The answer was cut off because it was long. Tap Run again for a fresh plan.*';
+
 export async function aiGenerate(prompt: string, systemPrompt?: string): Promise<string> {
-  const data = await apiPost<{ text: string }>('/api/ai/generate', { prompt, systemPrompt });
-  return data.text || '';
+  const data = await apiPost<{ text: string; truncated?: boolean }>('/api/ai/generate', { prompt, systemPrompt });
+  return data.text ? data.text + (data.truncated ? CUT_OFF_NOTE : '') : '';
 }
 
 export async function aiGenerateMultimodal(prompt: string, base64Data: string, mimeType: string): Promise<string> {
@@ -71,6 +73,6 @@ export async function aiGenerateMultimodal(prompt: string, base64Data: string, m
 }
 
 export async function aiOpenRouter(prompt: string, systemPrompt?: string): Promise<string> {
-  const data = await apiPost<{ text: string }>('/api/ai/openrouter', { prompt, systemPrompt });
-  return data.text || '';
+  const data = await apiPost<{ text: string; truncated?: boolean }>('/api/ai/openrouter', { prompt, systemPrompt });
+  return data.text ? data.text + (data.truncated ? CUT_OFF_NOTE : '') : '';
 }

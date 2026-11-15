@@ -175,6 +175,7 @@ async function startServer() {
         url = `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || 'gemini-3.6-flash'}:generateContent?key=${geminiApiKey}`;
         body = {
           contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
           ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {})
         };
       }
@@ -189,8 +190,11 @@ async function startServer() {
       if (!response.ok) {
         return res.status(502).json({ error: data?.error?.message || 'Gemini API request failed' });
       }
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      res.json({ text });
+      const text = (data.candidates?.[0]?.content?.parts || [])
+        .filter((p: any) => !p?.thought)
+        .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+        .join('');
+      res.json({ text, truncated: data.candidates?.[0]?.finishReason === 'MAX_TOKENS' });
     } catch (error: any) {
       console.error('Gemini proxy error:', error.message);
       res.status(500).json({ error: error.message });
@@ -228,7 +232,7 @@ async function startServer() {
             ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
             { role: 'user', content: prompt }
           ],
-          max_tokens: 1000
+          max_tokens: 4096
         })
       });
 

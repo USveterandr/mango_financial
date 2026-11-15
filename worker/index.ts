@@ -218,7 +218,7 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-        generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+        generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
       }),
     },
   );
@@ -229,9 +229,11 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
     return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
   }
   const text = (data?.candidates?.[0]?.content?.parts || [])
+    .filter((p: any) => !p?.thought)
     .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
     .join('');
-  return json({ text });
+  const truncated = data?.candidates?.[0]?.finishReason === 'MAX_TOKENS';
+  return json({ text, truncated });
 }
 
 async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
@@ -260,7 +262,7 @@ async function handleOpenRouter(request: Request, env: Env, userId: string): Pro
         ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
         { role: 'user', content: prompt },
       ],
-      max_tokens: 1000,
+      max_tokens: 4096,
     }),
   });
 
@@ -269,7 +271,10 @@ async function handleOpenRouter(request: Request, env: Env, userId: string): Pro
     console.error('OpenRouter error', upstream.status, data?.error?.message);
     return json({ error: 'The AI service did not answer. Please try again.' }, 502);
   }
-  return json({ text: data?.choices?.[0]?.message?.content || '' });
+  return json({
+    text: data?.choices?.[0]?.message?.content || '',
+    truncated: data?.choices?.[0]?.finish_reason === 'length',
+  });
 }
 
 // ---------- Stripe ----------
