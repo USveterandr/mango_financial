@@ -27,12 +27,15 @@ export interface PlanConfig {
 }
 
 export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
+  // Free tier (what a trial drops to when it ends unpaid): read-only, plus
+  // 9 manual transactions a month — no receipt scans, no document uploads,
+  // no AI insights. The 9/month is enforced by a monthly count in App.tsx.
   'free': {
     id: 'free',
-    maxTransactions: 50,
+    maxTransactions: 9,
     maxCategories: 6,
-    maxReceiptScansPerMonth: 2,
-    maxAiInsightsPerMonth: 5,
+    maxReceiptScansPerMonth: 0,
+    maxAiInsightsPerMonth: 0,
     aiTier: 'basic',
     maxUsers: 1,
     maxBankAccounts: 2,
@@ -220,108 +223,11 @@ export function canUseFeature(
   }
 }
 
-export const FREE_TRIAL_DAYS = 7;
-export const TRIAL_DISCOUNT_PERCENT = 30;
-export const TRIAL_GRANTED_PLAN: PlanId = 'startup';
-
-export interface TrialProfileLike {
-  subscription?: string | null;
-  trial_ends_at?: string | null;
-  trialEndsAt?: string | null;
-  created_at?: string | null;
-  createdAt?: string | null;
-}
-
-export interface TrialStatus {
-  isTrialActive: boolean;
-  trialEndsAt: string | null;
-  daysRemaining: number;
-  discountPercent: number;
-}
-
-/**
- * Computes whether a user is currently in their 7-day no-card free trial.
- * Users on any paid/early-bird plan are not on the no-card trial.
- * Once the 7-day window expires without adding a card, they revert to 'free'.
- */
-export function getTrialStatus(
-  profile: TrialProfileLike | null | undefined,
-  now: Date = new Date()
-): TrialStatus {
-  if (!profile) {
-    return { isTrialActive: false, trialEndsAt: null, daysRemaining: 0, discountPercent: 0 };
-  }
-
-  const sub = profile.subscription || 'free';
-  if (sub !== 'free') {
-    return {
-      isTrialActive: false,
-      trialEndsAt: profile.trial_ends_at || profile.trialEndsAt || null,
-      daysRemaining: 0,
-      discountPercent: 0,
-    };
-  }
-
-  const rawEnd = profile.trial_ends_at || profile.trialEndsAt;
-  const rawCreated = profile.created_at || profile.createdAt;
-  let endDate: Date | null = null;
-
-  if (rawEnd) {
-    const parsed = new Date(rawEnd);
-    if (!Number.isNaN(parsed.getTime())) endDate = parsed;
-  } else if (rawCreated) {
-    const created = new Date(rawCreated);
-    if (!Number.isNaN(created.getTime())) {
-      endDate = new Date(created.getTime() + FREE_TRIAL_DAYS * 24 * 60 * 60 * 1000);
-    }
-  }
-
-  if (!endDate) {
-    return { isTrialActive: false, trialEndsAt: null, daysRemaining: 0, discountPercent: 0 };
-  }
-
-  const msRemaining = endDate.getTime() - now.getTime();
-  if (msRemaining <= 0) {
-    return {
-      isTrialActive: false,
-      trialEndsAt: endDate.toISOString(),
-      daysRemaining: 0,
-      discountPercent: 0,
-    };
-  }
-
-  return {
-    isTrialActive: true,
-    trialEndsAt: endDate.toISOString(),
-    daysRemaining: Math.max(1, Math.ceil(msRemaining / (24 * 60 * 60 * 1000))),
-    discountPercent: TRIAL_DISCOUNT_PERCENT,
-  };
-}
-
-/**
- * Returns the effective plan used for feature gating.
- * During the 7-day no-card trial, users get full access; afterward without a card they revert to 'free'.
- */
-export function getEffectivePlan(
-  profile: TrialProfileLike | null | undefined,
-  now: Date = new Date()
-): PlanId {
-  const sub = (profile?.subscription || 'free') as PlanId;
-  if (sub !== 'free') return sub;
-  return getTrialStatus(profile, now).isTrialActive ? TRIAL_GRANTED_PLAN : 'free';
-}
-
-export function getDiscountedPrice(monthlyPrice: string | number, discountPercent: number): string {
-  const numeric = typeof monthlyPrice === 'number' ? monthlyPrice : parseFloat(monthlyPrice);
-  if (Number.isNaN(numeric) || discountPercent <= 0) return String(monthlyPrice);
-  return (numeric * (1 - discountPercent / 100)).toFixed(2);
-}
-
 export const PLAN_PRICES: Record<string, { monthly: string; nameKey: string; tagline: string; trialDays: number }> = {
-  solo: { monthly: '9.97', nameKey: 'soloSaver', tagline: 'Best for young professionals', trialDays: FREE_TRIAL_DAYS },
-  family: { monthly: '16.97', nameKey: 'familyFinance', tagline: 'Most popular for households', trialDays: FREE_TRIAL_DAYS },
-  startup: { monthly: '29.97', nameKey: 'startupSage', tagline: 'Best value for growing businesses', trialDays: FREE_TRIAL_DAYS },
-  enterprise: { monthly: '79.97', nameKey: 'enterpriseEdge', tagline: 'For scaling organizations', trialDays: FREE_TRIAL_DAYS },
+  solo: { monthly: '9.97', nameKey: 'soloSaver', tagline: 'Best for young professionals', trialDays: 7 },
+  family: { monthly: '16.97', nameKey: 'familyFinance', tagline: 'Most popular for households', trialDays: 7 },
+  startup: { monthly: '29.97', nameKey: 'startupSage', tagline: 'Best value for growing businesses', trialDays: 7 },
+  enterprise: { monthly: '79.97', nameKey: 'enterpriseEdge', tagline: 'For scaling organizations', trialDays: 7 },
 };
 
 export const PLAN_FEATURES: Record<string, { users: string; bankAccounts: string; aiCapabilities: string; features: string[] }> = {
