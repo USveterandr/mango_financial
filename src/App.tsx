@@ -1141,10 +1141,20 @@ function AppContent() {
     }
     setManualDuplicate(null);
 
-    // Feature gating: check transaction limit
-    const txCheck = canUseFeature(userProfile?.subscription || 'free', 'transactions', transactions.length);
+    // Feature gating: check transaction limit. Free plan: 9 new transactions
+    // per month (counted by transaction date in the current month). Paid plans
+    // keep the total cap.
+    const planId = userProfile?.subscription || 'free';
+    const txCount = planId === 'free'
+      ? transactions.filter((tx) => {
+          const d = new Date(tx.date);
+          const n = new Date();
+          return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth();
+        }).length
+      : transactions.length;
+    const txCheck = canUseFeature(planId, 'transactions', txCount);
     if (!txCheck.allowed) {
-      setLimitWarning(t.limitReached('transactions', txCheck.limit!));
+      setLimitWarning(planId === 'free' ? t.freeTxLimit : t.limitReached('transactions', txCheck.limit!));
       setIsPricingModalOpen(true);
       return false;
     }
@@ -1255,7 +1265,7 @@ function AppContent() {
     // Feature gating: check receipt scan limit
     const scanCheck = canUseFeature(userProfile?.subscription || 'free', 'receiptScans', monthlyUsage.receiptScans);
     if (!scanCheck.allowed) {
-      setLimitWarning(t.limitReached('receipt scans', scanCheck.limit!));
+      setLimitWarning((userProfile?.subscription || 'free') === 'free' ? t.freeUploadBlocked : t.limitReached('receipt scans', scanCheck.limit!));
       setIsPricingModalOpen(true);
       return;
     }
@@ -1413,6 +1423,13 @@ function AppContent() {
   const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !user) return;
+
+    // Free plan: no document uploads — manual entry only.
+    if ((userProfile?.subscription || 'free') === 'free') {
+      setLimitWarning(t.freeUploadBlocked);
+      setIsPricingModalOpen(true);
+      return;
+    }
 
     const validTypes = ['image/jpeg', 'image/png', 'image/jpg', 'application/pdf'];
     const maxSize = 10 * 1024 * 1024; // 10MB
@@ -1797,6 +1814,19 @@ function AppContent() {
     () => (subscriptionInfo?.status === 'trialing' ? trialRemainingText(subscriptionInfo.trialEndsAt, now) : null),
     [subscriptionInfo, now],
   );
+  // Day 8: the trial ended and the account never paid, so the user has to
+  // pick a plan — or keep the free plan (read-only, 9 manual transactions).
+  const trialEndedUnpaid = useMemo(
+    () =>
+      Boolean(
+        subscriptionInfo?.hasSubscription &&
+        subscriptionInfo.status !== 'active' &&
+        subscriptionInfo.status !== 'trialing' &&
+        subscriptionInfo.trialEndsAt &&
+        new Date(subscriptionInfo.trialEndsAt).getTime() < now,
+      ),
+    [subscriptionInfo, now],
+  );
 
   // Trial countdown: tick every 30 seconds, and re-read the subscription from
   // Stripe when the user signs in or opens the pricing modal.
@@ -1812,6 +1842,15 @@ function AppContent() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [user, isPricingModalOpen]);
+
+  // Day 8: when the trial has ended unpaid, open the pricing modal on its own
+  // once per device so the user picks a plan. Closing it keeps the free plan.
+  useEffect(() => {
+    if (!trialEndedUnpaid) return;
+    if (typeof window !== 'undefined' && window.localStorage.getItem('mango_trial_ended_seen')) return;
+    window.localStorage.setItem('mango_trial_ended_seen', 'true');
+    setIsPricingModalOpen(true);
+  }, [trialEndedUnpaid]);
 
   // Referral clock: load the referrer's counts and credit dates when the
   // pricing modal opens. A failed load just hides the stats, never the code.
@@ -3616,6 +3655,12 @@ function AppContent() {
                     </motion.button>
                   )}
 
+                  {trialEndedUnpaid && (
+                    <div className="mb-6 p-5 rounded-2xl border border-amber-200 bg-amber-50">
+                      <p className="font-bold text-gray-900">{t.trialEndedTitle}</p>
+                      <p className="text-sm text-gray-600 mt-1">{t.trialEndedBody}</p>
+                    </div>
+                  )}
                   {subscriptionInfo?.status === 'trialing' && trialCountdown && !subscriptionInfo.cancelAtPeriodEnd && (
                     <div className="mb-6 p-5 rounded-2xl border border-amber-200 bg-amber-50">
                       <div className="flex items-center justify-between gap-3">
