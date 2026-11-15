@@ -2,7 +2,7 @@ import React, { Component, useEffect, useState, useRef, useMemo, useCallback } f
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
-import { getPlanConfig, canUseFeature, getTrialStatus, getEffectivePlan, getDiscountedPrice } from './config/plans';
+import { getPlanConfig, canUseFeature } from './config/plans';
 import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
@@ -11,6 +11,7 @@ import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiPost } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { parseScanResult } from './lib/receipt-parse';
+import { referralCodeFor, referralLinkFor } from './lib/referral';
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
 import { RoundUpWidget } from './features/universal/components/RoundUpWidget';
@@ -385,12 +386,6 @@ function AuthModal() {
           {mode === 'signIn' ? 'Sign Up' : 'Sign In'}
         </button>
       </p>
-      <p className="mt-4 text-center text-xs text-gray-500">
-        By continuing, you agree to Mango's{' '}
-        <a href="/terms.html" target="_blank" rel="noopener" className="underline hover:text-gray-700">Terms of Service</a>
-        {' '}and{' '}
-        <a href="/privacy.html" target="_blank" rel="noopener" className="underline hover:text-gray-700">Privacy Policy</a>.
-      </p>
     </div>
   );
 }
@@ -435,6 +430,10 @@ function AppContent() {
   // Handle Stripe checkout return URLs
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    // Referral link (?ref=MANGO-...): remember who sent this user, so the
+    // referrer earns their $6 when this user pays their first bill.
+    const ref = params.get('ref');
+    if (ref) localStorage.setItem('mango_referral', ref);
     const checkoutStatus = params.get('checkout');
     if (checkoutStatus === 'success') {
       checkoutReturnRef.current = true;
@@ -480,6 +479,10 @@ function AppContent() {
   const [themeUpdateSuccess, setThemeUpdateSuccess] = useState(false);
   const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
   const [limitWarning, setLimitWarning] = useState<string | null>(null);
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [referralCopied, setReferralCopied] = useState(false);
 
   // Monthly usage tracking (resets on page load - for real persistence, store in DB)
   const [monthlyUsage, setMonthlyUsage] = useState({
@@ -487,8 +490,6 @@ function AppContent() {
     receiptScans: 0,
   });
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const trialStatus = getTrialStatus(userProfile);
-  const effectivePlan = getEffectivePlan(userProfile);
 
   // After Stripe Checkout, re-read the plan until the webhook has saved it.
   useEffect(() => {
@@ -733,42 +734,6 @@ function AppContent() {
     }
   };
 
-  // Downloads everything Mango holds for this user as one JSON file.
-  const handleExportData = async () => {
-    const data = await apiPost<Record<string, unknown>>('/api/account/export', {});
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const href = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = href;
-    link.download = `mango-data-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(href), 1000);
-  };
-
-  // Deletes the account on the server (which cancels any subscription first),
-  // then clears this device and returns to the sign-in screen.
-  const handleDeleteAccount = async () => {
-    const userId = user?.id;
-    await apiPost('/api/account/delete', { confirm: 'DELETE' });
-    try {
-      // Cached copies of this user's data, and the saved sign-in.
-      Object.keys(localStorage)
-        .filter((key) => (userId && key.includes(userId)) || key.startsWith('sb-'))
-        .forEach((key) => localStorage.removeItem(key));
-    } catch {
-      // Storage may be blocked; the server copy is already gone.
-    }
-    setIsPreferencesOpen(false);
-    try {
-      await signOut();
-    } catch {
-      // The session ended with the account.
-    }
-    window.location.replace('/');
-  };
-
   const handleSignOut = async () => {
     try {
       await signOut();
@@ -816,10 +781,7 @@ function AppContent() {
           tutorialCompleted: profileDoc.tutorial_completed || false,
           autoInvest: profileDoc.auto_invest || false,
           avatarUrl: profileDoc.avatar_url || null,
-          xp: profileDoc.xp || 0,
-          subscriptionStatus: profileDoc.subscription_status || null,
-          trialEndsAt: profileDoc.trial_ends_at || null,
-          createdAt: profileDoc.created_at || null,
+          xp: profileDoc.xp || 0
         };
         setUserProfile(profile);
         if (profileDoc.currency) setCurrency(profileDoc.currency);
@@ -840,8 +802,6 @@ function AppContent() {
           is_early_bird: false,
           currency: detectedCurrency
         });
-        const nowIso = new Date().toISOString();
-        const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
         const profile = {
           profession: 'eco',
           subscription: 'free',
@@ -851,9 +811,7 @@ function AppContent() {
           tutorialCompleted: false,
           autoInvest: false,
           avatarUrl: null,
-          xp: 0,
-          trialEndsAt: trialEndIso,
-          createdAt: nowIso,
+          xp: 0
         };
         setUserProfile(profile);
         localStorage.setItem(`profile_${user.id}`, JSON.stringify(profile));
@@ -952,7 +910,7 @@ function AppContent() {
     }
 
     // Feature gating: check AI insights limit
-    const insightCheck = canUseFeature(effectivePlan, 'aiInsights', monthlyUsage.aiInsights);
+    const insightCheck = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights);
     if (!insightCheck.allowed) {
       setInsight(t.limitReached('AI insights', insightCheck.limit!));
       setLimitWarning(t.limitReached('AI insights', insightCheck.limit!));
@@ -1035,13 +993,14 @@ function AppContent() {
   };
 
   // Stripe checkout - redirects user to Stripe payment page
-  const handleSubscribe = async (planId: string, withCard = false) => {
+  const handleSubscribe = async (planId: string, noCard = false) => {
     if (!user || planId === 'free' || planId === userProfile?.subscription) return;
     
     setIsCheckoutLoading(true);
     setLimitWarning(null);
     try {
-      const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId, withCard });
+      const referralCode = localStorage.getItem('mango_referral') || undefined;
+      const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId, noCard, promoCode: appliedPromo || undefined, referralCode });
       if (data.url) {
         window.location.href = data.url;
       } else {
@@ -1062,11 +1021,11 @@ function AppContent() {
   };
 
   // Open Stripe customer portal for managing subscription
-  const handleManageSubscription = async (addCard = false) => {
+  const handleManageSubscription = async () => {
     if (!user) return;
     setIsCheckoutLoading(true);
     try {
-      const data = await apiPost<{ url?: string }>('/api/create-portal-session', { addCard });
+      const data = await apiPost<{ url?: string }>('/api/create-portal-session', {});
       if (data.url) {
         window.location.href = data.url;
       } else {
@@ -1118,7 +1077,7 @@ function AppContent() {
     setManualDuplicate(null);
 
     // Feature gating: check transaction limit
-    const txCheck = canUseFeature(effectivePlan, 'transactions', transactions.length);
+    const txCheck = canUseFeature(userProfile?.subscription || 'free', 'transactions', transactions.length);
     if (!txCheck.allowed) {
       setLimitWarning(t.limitReached('transactions', txCheck.limit!));
       setIsPricingModalOpen(true);
@@ -1229,7 +1188,7 @@ function AppContent() {
     if (!file || !user) return;
 
     // Feature gating: check receipt scan limit
-    const scanCheck = canUseFeature(effectivePlan, 'receiptScans', monthlyUsage.receiptScans);
+    const scanCheck = canUseFeature(userProfile?.subscription || 'free', 'receiptScans', monthlyUsage.receiptScans);
     if (!scanCheck.allowed) {
       setLimitWarning(t.limitReached('receipt scans', scanCheck.limit!));
       setIsPricingModalOpen(true);
@@ -1512,7 +1471,7 @@ function AppContent() {
     if (!newCategoryName || !user) return;
 
     // Feature gating: check category limit
-    const catCheck = canUseFeature(effectivePlan, 'categories', categories.length);
+    const catCheck = canUseFeature(userProfile?.subscription || 'free', 'categories', categories.length);
     if (!catCheck.allowed) {
       setLimitWarning(t.limitReached('categories', catCheck.limit!));
       setIsPricingModalOpen(true);
@@ -1631,7 +1590,7 @@ function AppContent() {
       payroll: { feature: 'invoicing', plan: 'startup', en: 'Payroll', es: 'Nómina' },
     } as const;
     const gate = tab === 'dashboard' ? null : gates[tab];
-    if (gate && !canUseFeature(effectivePlan, gate.feature).allowed) {
+    if (gate && !canUseFeature(userProfile?.subscription || 'free', gate.feature).allowed) {
       setIsMobileMenuOpen(false);
       setUpgradePrompt({ feature: language === 'es' ? gate.es : gate.en, plan: gate.plan });
       return;
@@ -1767,6 +1726,8 @@ function AppContent() {
   // Memoize theme and translations
   const theme = useMemo(() => THEMES[userProfile?.profession || 'eco'] || THEMES.eco, [userProfile?.profession]);
   const t = useMemo(() => translations[language], [language]);
+  const myReferralCode = useMemo(() => (user ? referralCodeFor(user.id) : null), [user]);
+  const myReferralLink = useMemo(() => (user ? referralLinkFor(user.id) : null), [user]);
 
   if (isCallback) {
     return (
@@ -2691,16 +2652,8 @@ function AppContent() {
             <div className="flex items-center gap-2">
               <Sparkles size={16} className="text-violet-600" />
               <h3 className="text-sm lg:text-base font-bold">Propel Features</h3>
-              {(effectivePlan === 'free') && (
+              {(userProfile?.subscription === 'free') && (
                 <span className="hidden sm:inline-block px-2 py-0.5 bg-amber-100 text-amber-700 text-[10px] rounded-full font-bold uppercase">Upgrade for more</span>
-              )}
-              {trialStatus.isTrialActive && (
-                <button
-                  onClick={() => setIsPricingModalOpen(true)}
-                  className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] rounded-full font-bold uppercase hover:bg-emerald-200 transition-colors"
-                >
-                  7-Day Free Trial • {trialStatus.daysRemaining}d left (30% off with card)
-                </button>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 lg:gap-4">
@@ -2725,7 +2678,7 @@ function AppContent() {
                 />
               </div>
 
-              {(effectivePlan === 'family' || effectivePlan === 'startup' || effectivePlan === 'enterprise') && (
+              {(userProfile?.subscription === 'family' || userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
                 <div className="min-w-0">
                   <RunwayDashboard
                     currentCash={totalBalance > 0 ? totalBalance : 0}
@@ -2735,7 +2688,7 @@ function AppContent() {
                 </div>
               )}
 
-              {(effectivePlan === 'startup' || effectivePlan === 'enterprise') && (
+              {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
                 <div id="tutorial-tax-report" className="min-w-0">
                   <TaxReportCenter
                     transactions={transactions}
@@ -3461,8 +3414,6 @@ function AppContent() {
         onClose={() => setIsPreferencesOpen(false)}
         value={{ country, currency, numberFormat, language, themeMode }}
         onChange={handlePreferencesChange}
-        onExportData={user ? handleExportData : undefined}
-        onDeleteAccount={user ? handleDeleteAccount : undefined}
       />
 
       {/* After a "reset password" email link */}
@@ -3535,12 +3486,7 @@ function AppContent() {
                     </div>
                     <div>
                       <h2 className="text-xl font-bold text-gray-900">{t.pricing}</h2>
-                      <p className="text-sm text-gray-500">
-                        {t.currentPlan}:{' '}
-                        <span className={cn("font-bold uppercase", theme.text)}>
-                          {trialStatus.isTrialActive ? `7-Day Free Trial (${trialStatus.daysRemaining}d left)` : userProfile?.subscription}
-                        </span>
-                      </p>
+                      <p className="text-sm text-gray-500">{t.currentPlan}: <span className={cn("font-bold uppercase", theme.text)}>{userProfile?.subscription}</span></p>
                     </div>
                   </div>
                   <button 
@@ -3552,22 +3498,6 @@ function AppContent() {
                 </div>
 
                 <div className="p-8 overflow-y-auto custom-scrollbar">
-                  {trialStatus.isTrialActive && (
-                    <div className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                      <div>
-                        <p className="font-bold text-emerald-900 text-sm">
-                          7-Day Free Trial Active — {trialStatus.daysRemaining} {trialStatus.daysRemaining === 1 ? 'day' : 'days'} left (no card required)
-                        </p>
-                        <p className="text-xs text-emerald-700">
-                          Add a card during your trial to lock in 30% off any plan. Without a card, you&apos;ll automatically return to the Free plan when the trial ends.
-                        </p>
-                      </div>
-                      <span className="shrink-0 self-start sm:self-center px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold uppercase tracking-wide">
-                        30% Off Trial Offer
-                      </span>
-                    </div>
-                  )}
-
                   {userProfile?.subscription === 'free' && promoAvailable && (
                     <motion.button
                       whileHover={{ scale: 1.01 }}
@@ -3590,31 +3520,13 @@ function AppContent() {
                     </motion.button>
                   )}
 
-                  {userProfile?.subscriptionStatus === 'trialing' && (
-                    <div className={cn("mb-4 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center gap-3", theme.bg)}>
-                      <p className="text-sm text-gray-700 flex-1">{t.trialCardBanner}</p>
-                      <button
-                        onClick={() => handleManageSubscription(true)}
-                        disabled={isCheckoutLoading}
-                        className={cn("px-4 py-2 rounded-xl font-bold text-sm text-white shrink-0", theme.primary, theme.hover)}
-                      >
-                        {isCheckoutLoading ? t.redirectingToCheckout : t.addCardForDiscount}
-                      </button>
-                    </div>
-                  )}
-
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
-                      { id: 'solo', name: t.soloSaver, rawPrice: '9.97', features: t.features.solo },
-                      { id: 'family', name: t.familyFinance, rawPrice: '16.97', features: t.features.family },
-                      { id: 'startup', name: t.startupSage, rawPrice: '29.97', features: t.features.startup },
-                      { id: 'enterprise', name: t.enterpriseEdge, rawPrice: '79.97', features: t.features.enterprise },
-                    ].map((plan) => {
-                      const regularPrice = formatCurrency(plan.rawPrice);
-                      const discountedPrice = trialStatus.isTrialActive
-                        ? formatCurrency(getDiscountedPrice(plan.rawPrice, trialStatus.discountPercent))
-                        : null;
-                      return (
+                      { id: 'solo', name: t.soloSaver, price: formatCurrency('9.97'), trial: true, features: t.features.solo },
+                      { id: 'family', name: t.familyFinance, price: formatCurrency('16.97'), trial: true, features: t.features.family },
+                      { id: 'startup', name: t.startupSage, price: formatCurrency('29.97'), trial: true, features: t.features.startup },
+                      { id: 'enterprise', name: t.enterpriseEdge, price: formatCurrency('79.97'), trial: true, features: t.features.enterprise },
+                    ].map((plan) => (
                       <div 
                         key={plan.id}
                         className={cn(
@@ -3623,17 +3535,14 @@ function AppContent() {
                         )}
                       >
                         <h3 className="font-bold text-gray-900 mb-1">{plan.name}</h3>
-                        <div className="flex items-baseline gap-2 mb-4">
-                          <span className="text-2xl font-bold text-gray-900">{discountedPrice || regularPrice}</span>
-                          {discountedPrice && (
-                            <span className="text-xs text-gray-400 line-through">{regularPrice}</span>
-                          )}
+                        <div className="flex items-baseline gap-1 mb-4">
+                          <span className="text-2xl font-bold text-gray-900">{plan.price}</span>
                           <span className="text-xs text-gray-500">/mo</span>
                         </div>
                         
-                        {trialStatus.isTrialActive && (
+                        {plan.trial && (
                           <div className={cn("mb-4 px-2 py-1 text-[10px] font-bold rounded-md uppercase tracking-wider text-center", theme.bg, theme.text)}>
-                            30% OFF WITH CARD DURING TRIAL
+                            {t.freeTrial}
                           </div>
                         )}
 
@@ -3646,36 +3555,95 @@ function AppContent() {
                           ))}
                         </ul>
 
-{userProfile?.subscription === plan.id ? (
-                          <button
-                            onClick={() => handleManageSubscription()}
-                            disabled={isCheckoutLoading}
-                            className={cn("w-full py-2 rounded-xl font-bold text-sm transition-all border-2 bg-transparent hover:bg-gray-50 cursor-pointer", theme.border, theme.text)}
-                          >
-                            {isCheckoutLoading ? t.redirectingToCheckout : t.manageSubscription}
-                          </button>
-                        ) : (
-                          <div className="space-y-2">
+                        <button
+                          onClick={() => userProfile?.subscription === plan.id ? handleManageSubscription() : handleSubscribe(plan.id)}
+                          disabled={isCheckoutLoading || userProfile?.subscription === plan.id}
+                          className={cn(
+                            "w-full py-2 rounded-xl font-bold text-sm transition-all",
+                            userProfile?.subscription === plan.id 
+                              ? cn("border-2", theme.border, theme.text, "bg-transparent hover:bg-gray-50 cursor-pointer")
+                              : cn("text-white", theme.primary, theme.hover)
+                          )}
+                        >
+                          {isCheckoutLoading 
+                            ? t.redirectingToCheckout
+                            : userProfile?.subscription === plan.id 
+                              ? t.manageSubscription 
+                              : t.subscribe}
+                        </button>
+
+                        {userProfile?.subscription !== plan.id && (
+                          <div className="mt-3 text-center">
                             <button
                               onClick={() => handleSubscribe(plan.id, true)}
                               disabled={isCheckoutLoading}
-                              className={cn("w-full py-2 rounded-xl font-bold text-sm transition-all text-white", theme.primary, theme.hover)}
+                              className="text-xs font-semibold text-gray-500 hover:text-gray-800 underline underline-offset-2 transition-colors"
                             >
-                              {isCheckoutLoading ? t.redirectingToCheckout : t.trialWithCard}
+                              {t.tryFreeNoCard}
                             </button>
-                            <button
-                              onClick={() => handleSubscribe(plan.id, false)}
-                              disabled={isCheckoutLoading}
-                              className={cn("w-full py-2 rounded-xl font-bold text-sm transition-all border-2 bg-transparent hover:bg-gray-50", theme.border, theme.text)}
-                            >
-                              {t.startFreeTrial} · {t.noCardNeeded}
-                            </button>
+                            <p className="mt-1 text-[11px] leading-snug text-gray-400">
+                              {t.oneTimeDiscountNote}
+                            </p>
                           </div>
                         )}
                       </div>
-                      );
-                    })}
+                    ))}
                   </div>
+
+                  <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <input
+                      value={promoCodeInput}
+                      onChange={(e) => { setPromoCodeInput(e.target.value); setPromoError(null); }}
+                      placeholder={t.promoPlaceholder}
+                      disabled={!!appliedPromo || isCheckoutLoading}
+                      className="flex-1 px-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-gray-400 uppercase"
+                    />
+                    {appliedPromo ? (
+                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied}</span>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          if (promoCodeInput.trim().toUpperCase() === 'MANGO12') {
+                            setAppliedPromo('MANGO12');
+                            setPromoError(null);
+                          } else {
+                            setPromoError(t.promoInvalid);
+                          }
+                        }}
+                        disabled={isCheckoutLoading}
+                        className="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-bold"
+                      >
+                        {t.promoApply}
+                      </button>
+                    )}
+                  </div>
+                  {promoError && <p className="mt-2 text-xs text-red-500">{promoError}</p>}
+
+                  {myReferralCode && myReferralLink && (
+                    <div className="mt-6 p-6 rounded-2xl border border-gray-100 bg-gray-50">
+                      <h3 className="font-bold text-gray-900 mb-1">{t.referTitle}</h3>
+                      <p className="text-sm text-gray-600 mb-4">{t.referBody}</p>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          readOnly
+                          value={myReferralCode}
+                          onFocus={(e) => e.target.select()}
+                          className="flex-1 px-4 py-2 rounded-xl border border-gray-200 bg-white text-sm font-mono"
+                        />
+                        <button
+                          onClick={async () => {
+                            try { await navigator.clipboard.writeText(myReferralLink); } catch { /* clipboard unavailable; the code is selectable above */ }
+                            setReferralCopied(true);
+                            setTimeout(() => setReferralCopied(false), 2000);
+                          }}
+                          className="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-bold"
+                        >
+                          {referralCopied ? t.referCopied : t.referCopy}
+                        </button>
+                      </div>
+                      <p className="mt-2 text-xs text-gray-400 break-all">{myReferralLink}</p>
+                    </div>
+                  )}
                 </div>
               </motion.div>
             </div>
