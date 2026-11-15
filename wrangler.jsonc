@@ -25,6 +25,10 @@
   // Cloudflare dashboard as secrets, never here. keep_vars stops a deploy from
   // wiping any that were added as plain text. See docs/BACKEND_SETUP.md.
   "keep_vars": true,
+  // Trial-end emails: once a day, about 9 AM Eastern.
+  "triggers": {
+    "crons": ["0 14 * * *"]
+  },
   "vars": {
     "BASE_URL": "https://mango.isaac-trinidad.work"
   }
