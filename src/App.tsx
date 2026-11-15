@@ -1885,8 +1885,8 @@ function AppContent() {
       <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md">
           <div className="text-center mb-6">
-            <div className="w-16 h-16 bg-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-emerald-600/20">
-              <MangoLogo size={44} title="Mango" />
+            <div className="w-16 h-16 flex items-center justify-center mx-auto mb-4">
+              <MangoLogo size={64} title="Mango" />
             </div>
             <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
             <p className="text-sm text-gray-500 mt-1 font-medium">Your Money, AI-Powered.</p>
