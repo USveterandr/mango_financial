@@ -68,10 +68,10 @@ export function Header({
               <Menu size={20} className="text-gray-600 dark:text-gray-300" />
             </button>
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 flex items-center justify-center">
-                <MangoLogo size={32} />
+              <div className="w-10 h-10 flex items-center justify-center">
+                <MangoLogo size={36} className="text-gray-900 dark:text-white" />
               </div>
-              <span className="font-bold text-lg text-gray-900 dark:text-white hidden sm:inline-block">Mango</span>
+              <span className="font-bold text-xl text-gray-900 dark:text-white hidden sm:inline-block">Mango</span>
             </div>
           </div>
 

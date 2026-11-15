@@ -32,7 +32,7 @@ import {
 import { ProfileAvatarUpload } from '../settings/ProfileAvatarUpload';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { getPlanConfig, canUseFeature, getEffectivePlan } from '../../config/plans';
+import { getPlanConfig, canUseFeature } from '../../config/plans';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -310,9 +310,9 @@ export function LuxuryMenu({
   const mainMenuItems = [
     { icon: BarChart3, label: 'Dashboard', description: 'Your financial overview', onClick: () => handleNavigate('dashboard'), active: activeTab === 'dashboard' },
     { icon: PieChart, label: 'Budgets', description: 'Track spending by category', onClick: () => handleNavigate('dashboard') },
-    { icon: Receipt, label: 'Invoices', description: 'Manage client invoices', onClick: () => handleNavigate('invoices'), locked: !canUseFeature(getEffectivePlan(userProfile), 'invoicing').allowed, planRequired: 'Startup+' },
-    { icon: Users, label: 'Employees', description: 'Manage your team', onClick: () => handleNavigate('employees'), locked: !canUseFeature(getEffectivePlan(userProfile), 'sharedBudgets').allowed, planRequired: 'Family+' },
-    { icon: Calculator, label: 'Payroll', description: 'Process payroll runs', onClick: () => handleNavigate('payroll'), locked: !canUseFeature(getEffectivePlan(userProfile), 'invoicing').allowed, planRequired: 'Startup+' },
+    { icon: Receipt, label: 'Invoices', description: 'Manage client invoices', onClick: () => handleNavigate('invoices'), locked: !canUseFeature(userProfile?.subscription || 'free', 'invoicing').allowed, planRequired: 'Startup+' },
+    { icon: Users, label: 'Employees', description: 'Manage your team', onClick: () => handleNavigate('employees'), locked: !canUseFeature(userProfile?.subscription || 'free', 'sharedBudgets').allowed, planRequired: 'Family+' },
+    { icon: Calculator, label: 'Payroll', description: 'Process payroll runs', onClick: () => handleNavigate('payroll'), locked: !canUseFeature(userProfile?.subscription || 'free', 'invoicing').allowed, planRequired: 'Startup+' },
   ];
 
   return (

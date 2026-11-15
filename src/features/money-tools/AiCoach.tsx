@@ -3,6 +3,7 @@ import { Sparkles, Loader2, Copy, Check } from 'lucide-react';
 import { aiGenerate, aiOpenRouter } from '../../lib/shared';
 import { averageMonthly } from './moneyMath';
 import { MoneyToolProps, useSaved, Panel, Field, TextInput, TextArea, NumberInput, Note } from './ui';
+import { Markdown } from './Markdown';
 
 type FieldDef = { key: string; label: string; kind: 'text' | 'long' | 'number'; placeholder?: string; hint?: string };
 
@@ -13,7 +14,7 @@ export interface CoachConfig {
   buildPrompt: (v: Record<string, string>, ctx: { symbol: string; avgIncome: number; avgSpend: number }) => string;
 }
 
-const SYSTEM =
+export const COACH_SYSTEM =
   'You are Mango, a practical personal finance coach. Be specific and use the numbers the person gives you. ' +
   'Use short sections with headings and bullet points. Do not invent statistics or cite studies; when you estimate, say it is an estimate. ' +
   'You are not a licensed financial, tax or legal advisor, so suggest checking big decisions with one.';
@@ -28,13 +29,13 @@ export const COACHES: Record<string, CoachConfig> = {
       { key: 'skills', label: 'Skills and assets you have', kind: 'long', placeholder: 'Sales, real estate license, React development' },
     ],
     buildPrompt: (v, c) =>
-      `Map up to 7 distinct income streams for me across types like salary, investments, rental property, a side business, dividends, royalties and capital gains.
-My current income streams: ${v.streams || 'not given'}.
+      `Map 5 to 7 distinct new income streams for me, chosen to fit my actual skills, licenses and capital (types can include commissions and referrals, a side business, rental property, dividends, royalties and capital gains).
+My current income streams: ${v.streams || 'not given'}. Treat these as my real income even though no dollar amount is given. Do not say my income is $0.
 Capital available to start: ${c.symbol}${v.capital || '0'}.
-My skills and assets: ${v.skills || 'not given'}.
-My recent average monthly income in Mango: ${c.symbol}${c.avgIncome.toFixed(0)}.
-For each stream give: what it is, startup difficulty (1-5), startup cost, time to first income, and how it diversifies me.
-Rank them, then give a 12-month build sequence month by month, and a short checklist for reducing dependence on a single income source.`,
+My skills, licenses and assets: ${v.skills || 'not given'}.${c.avgIncome > 0 ? `\nMy recent average monthly income tracked in Mango: ${c.symbol}${c.avgIncome.toFixed(0)}.` : ''}
+Start directly with the ranked streams. No disclaimer and no restating my inputs.
+For each stream use a short block: what it is and why it fits me, startup difficulty (1-5), startup cost within my capital, time to first income, a rough monthly income range marked as an estimate, and how it diversifies me.
+Then give a 12-month build sequence, month by month in one line each, and a 5-item checklist for reducing dependence on one income source. Keep the whole answer under 900 words.`,
   },
   negotiation: {
     id: 'negotiation',
@@ -88,9 +89,9 @@ export function AiCoach({ config, transactions, currencySymbol }: MoneyToolProps
     try {
       let text = '';
       try {
-        text = await aiGenerate(prompt, SYSTEM);
+        text = await aiGenerate(prompt, COACH_SYSTEM);
       } catch {
-        text = await aiOpenRouter(prompt, SYSTEM);
+        text = await aiOpenRouter(prompt, COACH_SYSTEM);
       }
       if (!text) throw new Error('empty');
       setAnswer(text);
@@ -148,7 +149,7 @@ export function AiCoach({ config, transactions, currencySymbol }: MoneyToolProps
               {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <div className="text-sm whitespace-pre-wrap leading-relaxed text-gray-800 dark:text-slate-200">{answer}</div>
+          <Markdown text={answer} />
         </Panel>
       )}
       <Note>AI answers are a starting point, not financial advice. Check numbers before you act on them.</Note>

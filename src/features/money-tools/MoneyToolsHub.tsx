@@ -6,6 +6,7 @@ import { ClarityDashboard } from './ClarityDashboard';
 import { SavingsAutomationPlanner } from './SavingsAutomationPlanner';
 import { ImpulseBuyBlocker } from './ImpulseBuyBlocker';
 import { LoudBudgetPlanner } from './LoudBudgetPlanner';
+import { IncomeStreamMapper } from './IncomeStreamMapper';
 import { AiCoach, COACHES } from './AiCoach';
 import type { MoneyToolProps } from './ui';
 
@@ -40,6 +41,7 @@ function ToolBody({ id, ...props }: MoneyToolProps & { id: MoneyToolId }) {
     case 'savings': return <SavingsAutomationPlanner {...props} />;
     case 'impulse': return <ImpulseBuyBlocker {...props} />;
     case 'loudBudget': return <LoudBudgetPlanner {...props} />;
+    case 'incomeStreams': return <IncomeStreamMapper {...props} />;
     default: return <AiCoach {...props} config={COACHES[id]} />;
   }
 }
