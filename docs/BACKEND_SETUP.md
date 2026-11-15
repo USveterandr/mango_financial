@@ -92,29 +92,32 @@ Only the Worker, after Stripe confirms payment, can change plans.
 1. In Stripe, open **Product catalog** and create four products with a monthly
    recurring price each: Solo Saver $9.97, Family Finance $16.97,
    Startup Sage $29.97, Enterprise Edge $79.97. Copy each price ID (`price_...`).
-   Don't add trials or coupons in Stripe; Mango adds them at checkout:
-   - Every plan starts with a 7-day free trial, with no card needed. If no card is
-     added by the end of the trial, the subscription ends and the person goes back
-     to the free plan. Nothing is charged.
-   - Anyone who adds a card (at checkout or later in the trial) gets 30% off their
-     first 3 paid months. Mango makes the coupon `mango_card_30_3mo` in Stripe the
-     first time it's needed (or set `STRIPE_COUPON_CARD` to use your own coupon ID).
-   - The trial and the discount are for a person's first subscription only.
+   Free trials (7 days on every plan) are added by Mango at checkout, so don't add them in Stripe.
+3. Promotions and referrals (Nov 14): a 100% off coupon (`mango12_100pct_12mo`,
+   repeating 12 months) backs the in-app promo code **MANGO12** — 100% off any
+   plan for 12 months, once per new subscriber, no limit on how many people
+   use it. The app applies it at checkout (Stripe refuses a session with both
+   a coupon and promo-code entry). The 30% off first bill stays the default for
+   card signups (`STRIPE_COUPON_CARD30`). Referral codes are derived from the
+   user's id (`MANGO-` + base64url of the UUID); when a referred subscriber
+   pays their first bill over $0, the referrer gets a $6 Stripe customer credit
+   on their next bill, no cap. Isaac's own accounts
+   (isaactrinidadllc@gmail.com, isaactrinidad1@gmail.com) get Enterprise Edge
+   free forever, set by the Worker from the account email — never charged.
 2. Open **Developers > Webhooks**, add an endpoint at
    `https://mango.isaac-trinidad.work/api/stripe/webhook`, and choose these events:
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
    `customer.subscription.created`, `customer.subscription.updated`,
    `customer.subscription.deleted`, `customer.subscription.paused`,
    `customer.subscription.resumed`, `invoice.paid`, `invoice.payment_failed`,
-   `payment_method.attached`, `charge.dispute.created`, `charge.refunded` and
-   `radar.early_fraud_warning.created`.
+   `charge.dispute.created`, `charge.refunded` and `radar.early_fraud_warning.created`.
    Copy its signing secret (`whsec_...`).
 3. Open **Settings > Billing > Customer portal** and turn the portal on, so
    subscribers can switch plans, update their card or cancel.
 4. Create a **restricted key** in **Developers > API keys** (`rk_test_...` while
    testing, `rk_live_...` for real payments) instead of using the full secret key.
-   Give it **Write** on Customers, Checkout Sessions, Customer portal, Coupons and
-   Subscriptions. If a payment step fails with a permission error,
+   Give it **Write** on Customers, Checkout Sessions and Customer portal, and
+   **Read** on Subscriptions. If a payment step fails with a permission error,
    Stripe's logs name the missing permission. Put it in
    `STRIPE_SECRET_KEY`; Mango accepts either kind.
 5. Sales tax: Mango doesn't turn on Stripe Tax. If you need to charge tax, add a
