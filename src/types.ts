@@ -32,6 +32,8 @@ export interface UserProfile {
   // Gamification points, awarded for completed quests (see App.tsx).
   // Stored in the user_profiles.xp column (migration 20261114200157).
   xp?: number;
+  // Stripe subscription state (user_profiles.subscription_status), e.g. trialing.
+  subscriptionStatus?: string | null;
 }
 
 export interface Goal {
