@@ -497,7 +497,7 @@ export function LuxuryMenu({
                       <MenuItem
                         icon={Globe}
                         label="Currency & Region"
-                        description="Currency, country, language and look"
+                        description="Currency, language, look and your data"
                         onClick={() => onOpenPreferences?.()}
                       />
                       <MenuItem

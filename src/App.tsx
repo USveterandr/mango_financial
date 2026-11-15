@@ -733,6 +733,42 @@ function AppContent() {
     }
   };
 
+  // Downloads everything Mango holds for this user as one JSON file.
+  const handleExportData = async () => {
+    const data = await apiPost<Record<string, unknown>>('/api/account/export', {});
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = `mango-data-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  };
+
+  // Deletes the account on the server (which cancels any subscription first),
+  // then clears this device and returns to the sign-in screen.
+  const handleDeleteAccount = async () => {
+    const userId = user?.id;
+    await apiPost('/api/account/delete', { confirm: 'DELETE' });
+    try {
+      // Cached copies of this user's data, and the saved sign-in.
+      Object.keys(localStorage)
+        .filter((key) => (userId && key.includes(userId)) || key.startsWith('sb-'))
+        .forEach((key) => localStorage.removeItem(key));
+    } catch {
+      // Storage may be blocked; the server copy is already gone.
+    }
+    setIsPreferencesOpen(false);
+    try {
+      await signOut();
+    } catch {
+      // The session ended with the account.
+    }
+    window.location.replace('/');
+  };
+
   const handleSignOut = async () => {
     try {
       await signOut();
@@ -3425,6 +3461,8 @@ function AppContent() {
         onClose={() => setIsPreferencesOpen(false)}
         value={{ country, currency, numberFormat, language, themeMode }}
         onChange={handlePreferencesChange}
+        onExportData={user ? handleExportData : undefined}
+        onDeleteAccount={user ? handleDeleteAccount : undefined}
       />
 
       {/* After a "reset password" email link */}
