@@ -367,7 +367,7 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
     payment_method_collection: noCard ? 'if_required' : 'always',
     ...(coupon ? { discounts: [{ coupon }] } : {}),
     subscription_data: {
-      metadata: { userId, planId, ...(referredBy ? { referred_by_code: referredBy.referredByCode, referred_by_userId: referredBy.referredByUserId } : {}) },
+      metadata: { userId, planId, ...(referredBy ? { referred_by_code: referredBy.referredByCode, referred_by_userId: referredBy.referredByUserId, referral_months_paid: '0' } : {}) },
       ...(TRIAL_DAYS[planId] ? { trial_period_days: TRIAL_DAYS[planId] } : {}),
     },
   });
@@ -461,12 +461,13 @@ function subscriptionOfInvoice(invoice: any): string | undefined {
   return idOf(invoice?.parent?.subscription_details?.subscription) || idOf(invoice?.subscription);
 }
 
-// Referrals: when a referred subscriber pays their first bill (an invoice
-// with an amount actually paid, over $0), the referrer gets $6 off their next
-// bill as Stripe customer credit. No cap — each paid referral adds another $6.
-// Runs once per subscription (flag in its metadata). $0 invoices — trials and
-// MANGO12's free year — earn nothing, and a referred subscriber who never
-// pays earns nothing either.
+// Referrals: the referrer gets $6 only after the referred subscriber has PAID
+// for 3 months (3 monthly invoices with an amount actually paid). Each paid
+// invoice bumps referral_months_paid on the subscription — Stripe is the
+// record — and at 3 the $6 lands as Stripe customer credit on the referrer's
+// next bill. One $6 per referral, no cap. $0 invoices (trials, MANGO12's free
+// year) don't count, and a subscription canceled before month 3 earns nothing.
+// referral_last_invoice keeps a retried webhook delivery from counting twice.
 async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invoice: Stripe.Invoice): Promise<void> {
   if ((invoice.amount_paid || 0) <= 0) return;
   const subscriptionId = subscriptionOfInvoice(invoice);
@@ -475,21 +476,80 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
   const referredByUserId = subscription.metadata?.referred_by_userId;
   if (!referredByUserId) return;
   if (subscription.metadata?.referral_reward_granted === 'true') return;
-  const { data } = await db.from('user_profiles').select('stripe_customer_id').eq('id', referredByUserId);
-  const referrerCustomerId = data?.[0]?.stripe_customer_id;
-  if (!referrerCustomerId) {
-    console.warn('Referral reward skipped: referrer has no Stripe customer', referredByUserId);
-    return;
+  if (subscription.metadata?.referral_last_invoice === invoice.id) return;
+  const monthsPaid = (parseInt(subscription.metadata?.referral_months_paid || '0', 10) || 0) + 1;
+  const update: Record<string, string> = {
+    ...subscription.metadata,
+    referral_months_paid: String(monthsPaid),
+    referral_last_invoice: invoice.id,
+  };
+  if (monthsPaid >= 3) {
+    const { data } = await db.from('user_profiles').select('stripe_customer_id').eq('id', referredByUserId);
+    const referrerCustomerId = data?.[0]?.stripe_customer_id;
+    if (referrerCustomerId) {
+      await stripe.customers.createBalanceTransaction(referrerCustomerId, {
+        amount: -600,
+        currency: 'usd',
+        description: 'Referral reward — $6 credit',
+      });
+      update.referral_reward_granted = 'true';
+      console.log('Referral reward granted: $6 credit to', referrerCustomerId);
+    } else {
+      console.warn('Referral reward skipped: referrer has no Stripe customer', referredByUserId);
+    }
   }
-  await stripe.customers.createBalanceTransaction(referrerCustomerId, {
-    amount: -600,
-    currency: 'usd',
-    description: 'Referral reward — $6 credit',
+  await stripe.subscriptions.update(subscriptionId, { metadata: update });
+}
+
+// The referrer's "clock": how many people they referred, how much $6 credit
+// they earned and have coming, and when each pending credit lands. Stripe is
+// the record: referred subscriptions carry referred_by_userId and
+// referral_months_paid in their metadata.
+async function handleReferrals(request: Request, env: Env, userId: string): Promise<Response> {
+  const stripe = stripeFor(env);
+  if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
+  const code = referralCodeFor(userId);
+  // Stripe can't filter subscriptions by metadata, so list (limit 100) and
+  // keep the ones this user referred. Fine at Mango's scale.
+  const list = await stripe.subscriptions.list({ limit: 100 });
+  const mine = list.data.filter((s) => s.metadata?.referred_by_userId === userId);
+  const items = mine.map((s) => {
+    const monthsPaid = parseInt(s.metadata?.referral_months_paid || '0', 10) || 0;
+    const granted = s.metadata?.referral_reward_granted === 'true';
+    const ended = s.status === 'canceled' || s.status === 'incomplete_expired' || s.status === 'unpaid';
+    const periodEnd = (s.current_period_end || 0) * 1000;
+    // The credit lands when the 3rd monthly invoice is paid: the current
+    // period ends with the next invoice, then one more month per month still
+    // owed. Only a date, never a promise — a missed payment moves it.
+    let creditDate: string | null = null;
+    if (!granted && !ended && monthsPaid < 3 && periodEnd > 0) {
+      const monthsLeft = 3 - monthsPaid;
+      const d = new Date(periodEnd);
+      d.setMonth(d.getMonth() + (monthsLeft - 1));
+      creditDate = d.toISOString().slice(0, 10);
+    }
+    return {
+      status: s.status,
+      monthsPaid,
+      creditGranted: granted,
+      creditDate,
+      state: granted ? 'earned' : ended ? 'ended' : 'pending',
+    };
   });
-  await stripe.subscriptions.update(subscriptionId, {
-    metadata: { ...subscription.metadata, referral_reward_granted: 'true' },
+  const earned = items.filter((i) => i.state === 'earned').length;
+  const pending = items.filter((i) => i.state === 'pending');
+  const nextCreditDate = pending
+    .map((i) => i.creditDate)
+    .filter((d): d is string => Boolean(d))
+    .sort()[0] || null;
+  return json({
+    referralCode: code,
+    totalReferred: items.length,
+    creditsEarnedDollars: earned * 6,
+    creditsPendingDollars: pending.length * 6,
+    nextCreditDate,
+    referrals: items,
   });
-  console.log('Referral reward granted: $6 credit to', referrerCustomerId);
 }
 
 async function handleWebhook(request: Request, env: Env, db: SupabaseClient | null): Promise<Response> {
@@ -599,6 +659,14 @@ export default {
       // Stripe calls this one, signed with STRIPE_WEBHOOK_SECRET; no user token.
       if (path === '/api/stripe/webhook' && request.method === 'POST') {
         return await handleWebhook(request, env, db);
+      }
+
+      // Referral clock (GET, signed in): counts and credit dates, from Stripe.
+      if (path === '/api/referrals' && request.method === 'GET') {
+        if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
+        const authed = await userFrom(request, db);
+        if (!authed) return json({ error: 'Please sign in again.' }, 401);
+        return await handleReferrals(request, env, authed.id);
       }
 
       if (request.method !== 'POST') return json({ error: 'Not found' }, 404);
