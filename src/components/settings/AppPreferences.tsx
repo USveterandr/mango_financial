@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { X, Globe, Check, Sun, Moon, Monitor } from 'lucide-react';
+import { X, Globe, Check, Sun, Moon, Monitor, Download, Trash2, Loader2 } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -32,6 +32,9 @@ interface AppPreferencesProps {
   onClose: () => void;
   value: AppPreferencesValue;
   onChange: (updates: Partial<AppPreferencesValue>) => void;
+  // "Your data": download everything, or delete the account for good.
+  onExportData?: () => Promise<void>;
+  onDeleteAccount?: () => Promise<void>;
 }
 
 const TEXT = {
@@ -54,6 +57,18 @@ const TEXT = {
     dark: 'Dark',
     system: 'Automatic',
     done: 'Done',
+    yourData: 'Your data',
+    exportData: 'Download my data',
+    exportHint: 'A file with everything Mango holds for you: transactions, budgets, goals, business records and links to your files.',
+    exporting: 'Preparing your file…',
+    exportDone: 'Your file is downloading.',
+    deleteAccount: 'Delete my account',
+    deleteWarning: 'This deletes your account, your data and your uploaded files for good, and cancels any subscription right away. It can\'t be undone. Download your data first if you want a copy.',
+    deleteTypeLabel: 'Type DELETE to confirm',
+    deleteWord: 'DELETE',
+    deleteConfirm: 'Delete forever',
+    deleting: 'Deleting…',
+    cancel: 'Cancel',
   },
   es: {
     title: 'Moneda y región',
@@ -74,11 +89,27 @@ const TEXT = {
     dark: 'Oscuro',
     system: 'Automático',
     done: 'Listo',
+    yourData: 'Tus datos',
+    exportData: 'Descargar mis datos',
+    exportHint: 'Un archivo con todo lo que Mango guarda de ti: movimientos, presupuestos, metas, registros del negocio y enlaces a tus archivos.',
+    exporting: 'Preparando tu archivo…',
+    exportDone: 'Tu archivo se está descargando.',
+    deleteAccount: 'Eliminar mi cuenta',
+    deleteWarning: 'Esto elimina para siempre tu cuenta, tus datos y tus archivos, y cancela de inmediato cualquier suscripción. No se puede deshacer. Si quieres una copia, descarga tus datos primero.',
+    deleteTypeLabel: 'Escribe ELIMINAR para confirmar',
+    deleteWord: 'ELIMINAR',
+    deleteConfirm: 'Eliminar para siempre',
+    deleting: 'Eliminando…',
+    cancel: 'Cancelar',
   },
 };
 
-export function AppPreferences({ isOpen, onClose, value, onChange }: AppPreferencesProps) {
+export function AppPreferences({ isOpen, onClose, value, onChange, onExportData, onDeleteAccount }: AppPreferencesProps) {
   const tx = TEXT[value.language] || TEXT.en;
+  const [dataBusy, setDataBusy] = useState<'export' | 'delete' | null>(null);
+  const [dataMessage, setDataMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteText, setDeleteText] = useState('');
   const uiLocale = value.language === 'es' ? 'es' : 'en';
   const [showAllCurrencies, setShowAllCurrencies] = useState(
     !TOP_CURRENCIES.includes(value.currency)
@@ -108,6 +139,32 @@ export function AppPreferences({ isOpen, onClose, value, onChange }: AppPreferen
   }
 
   if (!isOpen) return null;
+
+  const runExport = async () => {
+    if (!onExportData || dataBusy) return;
+    setDataBusy('export');
+    setDataMessage(null);
+    try {
+      await onExportData();
+      setDataMessage({ text: tx.exportDone, error: false });
+    } catch (err: any) {
+      setDataMessage({ text: err?.message || 'Something went wrong.', error: true });
+    } finally {
+      setDataBusy(null);
+    }
+  };
+
+  const runDelete = async () => {
+    if (!onDeleteAccount || dataBusy || deleteText.trim().toUpperCase() !== tx.deleteWord) return;
+    setDataBusy('delete');
+    setDataMessage(null);
+    try {
+      await onDeleteAccount();
+    } catch (err: any) {
+      setDataMessage({ text: err?.message || 'Something went wrong.', error: true });
+      setDataBusy(null);
+    }
+  };
 
   const pickCountry = (code: string) => {
     const info = ALL_COUNTRIES.find(c => c.code === code);
@@ -269,6 +326,76 @@ export function AppPreferences({ isOpen, onClose, value, onChange }: AppPreferen
               </button>
             </div>
           </div>
+
+          {(onExportData || onDeleteAccount) && (
+            <div className="space-y-2">
+              <p className={sectionLabel}>{tx.yourData}</p>
+              {onExportData && (
+                <>
+                  <button
+                    type="button"
+                    onClick={runExport}
+                    disabled={dataBusy !== null}
+                    className={cn(pill(false), 'w-full disabled:opacity-60')}
+                  >
+                    {dataBusy === 'export' ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                    {dataBusy === 'export' ? tx.exporting : tx.exportData}
+                  </button>
+                  <p className="text-xs text-gray-500 dark:text-slate-400">{tx.exportHint}</p>
+                </>
+              )}
+              {onDeleteAccount && !confirmingDelete && (
+                <button
+                  type="button"
+                  onClick={() => { setConfirmingDelete(true); setDeleteText(''); setDataMessage(null); }}
+                  disabled={dataBusy !== null}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold border border-red-200 dark:border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-all disabled:opacity-60"
+                >
+                  <Trash2 size={16} /> {tx.deleteAccount}
+                </button>
+              )}
+              {onDeleteAccount && confirmingDelete && (
+                <div className="space-y-3 p-4 rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10">
+                  <p className="text-sm text-red-700 dark:text-red-300">{tx.deleteWarning}</p>
+                  <label htmlFor="prefs-delete-confirm" className="block text-xs font-semibold text-red-700 dark:text-red-300">{tx.deleteTypeLabel}</label>
+                  <input
+                    id="prefs-delete-confirm"
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    value={deleteText}
+                    onChange={(e) => setDeleteText(e.target.value)}
+                    disabled={dataBusy === 'delete'}
+                    className={cn(selectClass, 'bg-white dark:bg-slate-900')}
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setConfirmingDelete(false); setDeleteText(''); }}
+                      disabled={dataBusy === 'delete'}
+                      className={cn(pill(false), 'bg-white dark:bg-slate-900 disabled:opacity-60')}
+                    >
+                      {tx.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={runDelete}
+                      disabled={dataBusy !== null || deleteText.trim().toUpperCase() !== tx.deleteWord}
+                      className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold bg-red-600 hover:bg-red-700 text-white transition-all disabled:opacity-50"
+                    >
+                      {dataBusy === 'delete' && <Loader2 size={16} className="animate-spin" />}
+                      {dataBusy === 'delete' ? tx.deleting : tx.deleteConfirm}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {dataMessage && (
+                <p role="status" className={cn('text-sm', dataMessage.error ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-300')}>
+                  {dataMessage.text}
+                </p>
+              )}
+            </div>
+          )}
 
           <button
             type="button"

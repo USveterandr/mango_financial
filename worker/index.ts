@@ -530,6 +530,164 @@ async function handleWebhook(request: Request, env: Env, db: SupabaseClient | nu
   return json({ received: true });
 }
 
+// ---------- account data ----------
+
+// Every table that holds a signed-in user's rows, children before parents so a
+// delete never trips a foreign key. invoice_items and invoice_reminders go with
+// their invoices (ON DELETE CASCADE) and are exported through them.
+const USER_TABLES = [
+  'payments',
+  'invoices',
+  'recurring_invoices',
+  'clients',
+  'invoice_sequences',
+  'company_info',
+  'employees',
+  'documents',
+  'device_tokens',
+  'scheduled_notifications',
+  'goals',
+  'categories',
+  'transactions',
+] as const;
+
+// Storage buckets where each user's files live under a folder named for their id.
+const USER_BUCKETS = ['avatars', 'business-assets'] as const;
+
+async function allRows(db: SupabaseClient, table: string, column: string, value: string | string[]): Promise<any[]> {
+  const rows: any[] = [];
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    let query = db.from(table).select('*');
+    query = Array.isArray(value) ? query.in(column, value) : query.eq(column, value);
+    const { data, error } = await query.range(from, from + pageSize - 1);
+    if (error) throw new Error(`${table}: ${error.message}`);
+    rows.push(...(data || []));
+    if (!data || data.length < pageSize) return rows;
+  }
+}
+
+async function userFiles(db: SupabaseClient, userId: string): Promise<{ bucket: string; path: string }[]> {
+  const files: { bucket: string; path: string }[] = [];
+  for (const bucket of USER_BUCKETS) {
+    const folders = [userId];
+    while (folders.length) {
+      const folder = folders.pop()!;
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await db.storage.from(bucket).list(folder, { limit: 1000, offset });
+        if (error) throw new Error(`${bucket}: ${error.message}`);
+        for (const item of data || []) {
+          const path = `${folder}/${item.name}`;
+          // Folders come back without an id.
+          if (item.id) files.push({ bucket, path });
+          else folders.push(path);
+        }
+        if (!data || data.length < 1000) break;
+      }
+    }
+  }
+  return files;
+}
+
+// Everything Mango holds for this user, as one JSON file.
+async function handleExport(env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+  const { data: authData } = await db.auth.admin.getUserById(userId);
+  const tables: Record<string, any[]> = {};
+  tables.user_profiles = await allRows(db, 'user_profiles', 'id', userId);
+  for (const table of USER_TABLES) tables[table] = await allRows(db, table, 'user_id', userId);
+  const invoiceIds = tables.invoices.map((row) => row.id);
+  tables.invoice_items = invoiceIds.length ? await allRows(db, 'invoice_items', 'invoice_id', invoiceIds) : [];
+  tables.invoice_reminders = invoiceIds.length ? await allRows(db, 'invoice_reminders', 'invoice_id', invoiceIds) : [];
+
+  const files = (await userFiles(db, userId)).map(({ bucket, path }) => ({
+    bucket,
+    path,
+    url: db.storage.from(bucket).getPublicUrl(path).data.publicUrl,
+  }));
+
+  const body = JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      app: 'Mango',
+      account: {
+        id: userId,
+        email: authData?.user?.email || null,
+        createdAt: authData?.user?.created_at || null,
+      },
+      data: tables,
+      files,
+    },
+    null,
+    2
+  );
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="mango-data-${new Date().toISOString().slice(0, 10)}.json"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+// Deletes the account for good: cancels any Stripe subscription first, so nobody
+// is billed for an account that no longer exists, then removes the user's rows,
+// files and sign-in.
+async function handleDeleteAccount(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+  const body = await readJson(request);
+  if (body?.confirm !== 'DELETE') return json({ error: 'Please confirm that you want to delete your account.' }, 400);
+
+  const { data: profile, error: profileError } = await db
+    .from('user_profiles')
+    .select('stripe_customer_id')
+    .eq('id', userId)
+    .maybeSingle();
+  if (profileError) return json({ error: 'Could not read your account. Nothing was deleted.' }, 500);
+
+  const customerId = profile?.stripe_customer_id as string | undefined;
+  if (customerId) {
+    const stripe = stripeFor(env);
+    if (!stripe) return json({ error: 'Billing is not set up on the server, so your subscription could not be cancelled. Nothing was deleted.' }, 503);
+    try {
+      const subscriptions = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 });
+      for (const sub of subscriptions.data) {
+        if (sub.status !== 'canceled' && sub.status !== 'incomplete_expired') {
+          await stripe.subscriptions.cancel(sub.id);
+        }
+      }
+    } catch (err: any) {
+      if (err?.code !== 'resource_missing') {
+        console.error('Delete account: Stripe cancel failed', err?.message);
+        return json({ error: 'Your subscription could not be cancelled, so nothing was deleted. Please try again.' }, 502);
+      }
+    }
+  }
+
+  try {
+    const files = await userFiles(db, userId);
+    for (const bucket of USER_BUCKETS) {
+      const paths = files.filter((f) => f.bucket === bucket).map((f) => f.path);
+      for (let i = 0; i < paths.length; i += 100) {
+        const { error } = await db.storage.from(bucket).remove(paths.slice(i, i + 100));
+        if (error) throw new Error(`${bucket}: ${error.message}`);
+      }
+    }
+    for (const table of USER_TABLES) {
+      const { error } = await db.from(table).delete().eq('user_id', userId);
+      if (error) throw new Error(`${table}: ${error.message}`);
+    }
+    const { error: profileDelete } = await db.from('user_profiles').delete().eq('id', userId);
+    if (profileDelete) throw new Error(`user_profiles: ${profileDelete.message}`);
+    const { error: authDelete } = await db.auth.admin.deleteUser(userId);
+    if (authDelete) throw new Error(`auth: ${authDelete.message}`);
+  } catch (err: any) {
+    console.error('Delete account failed part way', userId, err?.message);
+    return json({ error: 'Some of your data could not be deleted. Please try again, or email isaac@isaac-trinidad.com.' }, 500);
+  }
+
+  return json({ deleted: true });
+}
+
 // ---------- router ----------
 
 export default {
@@ -582,6 +740,10 @@ export default {
           return await handleCheckout(request, env, db, userId);
         case '/api/create-portal-session':
           return await handlePortal(request, env, db, userId);
+        case '/api/account/export':
+          return await handleExport(env, db, userId);
+        case '/api/account/delete':
+          return await handleDeleteAccount(request, env, db, userId);
         default:
           return json({ error: 'Not found' }, 404);
       }
