@@ -20,10 +20,12 @@ export default defineConfig(() => {
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
         globDirectory: 'dist',
+        // The legal pages always load fresh from the site.
+        globIgnores: ['privacy.html', 'terms.html'],
         skipWaiting: true,
         clientsClaim: true,
-        // Never answer API calls or sign-in callbacks from the cache.
-        navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
+        // Never answer API calls, sign-in callbacks or the legal pages with the app shell.
+        navigateFallbackDenylist: [/^\/api\//, /^\/auth\//, /^\/(privacy|terms)(\.html)?\/?$/],
         runtimeCaching: [
           {
             // Workbox tests a RegExp against the full URL, so match the path instead.
