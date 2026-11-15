@@ -517,7 +517,7 @@ async function handleReferrals(request: Request, env: Env, userId: string): Prom
     const monthsPaid = parseInt(s.metadata?.referral_months_paid || '0', 10) || 0;
     const granted = s.metadata?.referral_reward_granted === 'true';
     const ended = s.status === 'canceled' || s.status === 'incomplete_expired' || s.status === 'unpaid';
-    const periodEnd = (s.current_period_end || 0) * 1000;
+    const periodEnd = ((s.items.data[0]?.current_period_end || 0)) * 1000;
     // The credit lands when the 3rd monthly invoice is paid: the current
     // period ends with the next invoice, then one more month per month still
     // owed. Only a date, never a promise — a missed payment moves it.
