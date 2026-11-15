@@ -42,6 +42,10 @@ export interface Env {
   STRIPE_COUPON_CARD30?: string;
   // MANGO12: 100% off any plan for 12 months, once per new subscriber.
   STRIPE_COUPON_MANGO12?: string;
+  // MANGO5 / MANGO3: same offer for 5 or 3 months, first 99 people each
+  // (Stripe enforces the 99 via the coupon's max_redemptions).
+  STRIPE_COUPON_MANGO5?: string;
+  STRIPE_COUPON_MANGO3?: string;
 
   // Trial-end emails (Resend). RESEND_API_KEY is a secret set in the
   // Cloudflare dashboard; RESEND_FROM is the sender shown on the emails.
@@ -218,7 +222,7 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-        generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
+        generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
       }),
     },
   );
@@ -229,11 +233,9 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
     return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
   }
   const text = (data?.candidates?.[0]?.content?.parts || [])
-    .filter((p: any) => !p?.thought)
     .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
     .join('');
-  const truncated = data?.candidates?.[0]?.finishReason === 'MAX_TOKENS';
-  return json({ text, truncated });
+  return json({ text });
 }
 
 async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
@@ -262,7 +264,7 @@ async function handleOpenRouter(request: Request, env: Env, userId: string): Pro
         ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
         { role: 'user', content: prompt },
       ],
-      max_tokens: 4096,
+      max_tokens: 1000,
     }),
   });
 
@@ -271,10 +273,7 @@ async function handleOpenRouter(request: Request, env: Env, userId: string): Pro
     console.error('OpenRouter error', upstream.status, data?.error?.message);
     return json({ error: 'The AI service did not answer. Please try again.' }, 502);
   }
-  return json({
-    text: data?.choices?.[0]?.message?.content || '',
-    truncated: data?.choices?.[0]?.finish_reason === 'length',
-  });
+  return json({ text: data?.choices?.[0]?.message?.content || '' });
 }
 
 // ---------- Stripe ----------
@@ -304,18 +303,24 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   // noCard: start the 7-day trial without collecting a card. No discount —
   // the 30% off the first bill is a one-time offer for card signups only.
   const noCard = body?.noCard === true;
-  // MANGO12 is entered in the app, not in Stripe Checkout: Stripe refuses a
-  // session with both discounts and allow_promotion_codes, so the app applies
-  // the coupon directly. 100% off any plan for 12 months, once per new
-  // subscriber, no limit on how many people use it.
+  // Promo codes (MANGO12 / MANGO5 / MANGO3) are entered in the app, not in
+  // Stripe Checkout: Stripe refuses a session with both discounts and
+  // allow_promotion_codes, so the app applies the coupon directly. 100% off
+  // any plan for 12, 5 or 3 months, once per new subscriber, first 99 people
+  // each (Stripe enforces the 99 via the coupon's max_redemptions).
   const promoCode = typeof body?.promoCode === 'string' ? body.promoCode.trim().toUpperCase() : '';
+  const promoCoupons: Record<string, string | undefined> = {
+    MANGO12: env.STRIPE_COUPON_MANGO12,
+    MANGO5: env.STRIPE_COUPON_MANGO5,
+    MANGO3: env.STRIPE_COUPON_MANGO3,
+  };
   // Referral code from the ?ref= link the new user arrived on (localStorage).
   const referralCode = typeof body?.referralCode === 'string' ? body.referralCode.trim() : '';
   const priceId = priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
   if (isComped) return json({ error: 'Your Enterprise plan is complimentary — there is nothing to pay.' }, 400);
-  if (promoCode && promoCode !== 'MANGO12') return json({ error: 'That promo code is not recognized.' }, 400);
-  if (promoCode === 'MANGO12' && !env.STRIPE_COUPON_MANGO12) return json({ error: 'That promo code is not available yet.' }, 400);
+  if (promoCode && !(promoCode in promoCoupons)) return json({ error: 'That promo code is not recognized.' }, 400);
+  if (promoCode && !promoCoupons[promoCode]) return json({ error: 'That promo code is not available yet.' }, 400);
 
   const { data: rows, error } = await db
     .from('user_profiles')
@@ -343,11 +348,11 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
       .eq('id', userId);
   }
 
-  // MANGO12 is once per new subscriber: anyone who ever had a subscription
-  // — live, canceled, or incomplete — has already used their one time.
-  if (promoCode === 'MANGO12') {
+  // A promo code is once per new subscriber: anyone who ever had a
+  // subscription — live, canceled, or incomplete — has already used it.
+  if (promoCode) {
     const prior = await stripe.subscriptions.list({ customer: customerId, limit: 1 });
-    if (prior.data.length > 0) return json({ error: 'MANGO12 is for new subscribers only.' }, 400);
+    if (prior.data.length > 0) return json({ error: `${promoCode} is for new subscribers only.` }, 400);
   }
 
   // Referral attribution: the code decodes to the referrer's user id. A code
@@ -358,13 +363,13 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
 
   const base = baseUrl(env, request);
   // No payment_method_types: Stripe shows the methods turned on in the Dashboard.
-  // One discount per subscription (Stripe's rule): MANGO12 wins over the 30%
-  // card discount when entered. Card path: checkout always collects a card,
-  // and a card on file earns 30% off the first bill (coupon
+  // One discount per subscription (Stripe's rule): a promo code wins over the
+  // 30% card discount when entered. Card path: checkout always collects a
+  // card, and a card on file earns 30% off the first bill (coupon
   // STRIPE_COUPON_CARD30, duration once). No-card path: 'if_required' lets
   // the trial start with no card, and no coupon — the discount is a one-time
   // offer for card signups only.
-  const coupon = promoCode === 'MANGO12' ? env.STRIPE_COUPON_MANGO12 : !noCard ? env.STRIPE_COUPON_CARD30 : undefined;
+  const coupon = promoCode ? promoCoupons[promoCode] : !noCard ? env.STRIPE_COUPON_CARD30 : undefined;
   const session = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',
