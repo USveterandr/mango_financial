@@ -2832,12 +2832,13 @@ function AppContent() {
               )}
 
               {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
-                <div id="tutorial-tax-report" className="min-w-0">
+                <div id="tutorial-tax-report" className="min-w-0 col-span-1 sm:col-span-2 xl:col-span-2">
                   <TaxReportCenter
                     transactions={transactions}
                     totalIncome={totalIncome}
                     totalExpenses={totalExpenses}
                     currencySymbol={currencySymbol}
+                    onOpenFeature={handleOpenFeature}
                   />
                 </div>
               )}

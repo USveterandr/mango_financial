@@ -83,29 +83,29 @@ export function TaxReportCenter({
 
         {/* Tax Summary Grid - Responsive for all screens */}
         <div className="w-full mb-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4">
             {/* Income */}
-            <div className="bg-white rounded-xl p-4 shadow-sm hover:z-10 transition-all">
-              <p className="text-sm text-blue-600 font-semibold uppercase tracking-wider mb-2">Income</p>
-              <p className="text-2xl font-bold text-blue-900 break-words truncate" title={`${currencySymbol}${taxData.ytdIncome.toLocaleString()}`}>{currencySymbol}{taxData.ytdIncome.toLocaleString()}</p>
+            <div className="bg-white rounded-xl p-3 sm:p-4 shadow-sm hover:z-10 transition-all min-w-0">
+              <p className="text-[11px] sm:text-xs text-blue-600 font-semibold uppercase tracking-wider mb-1 truncate">Income</p>
+              <p className="text-base sm:text-lg lg:text-xl font-bold text-blue-900 truncate" title={`${currencySymbol}${taxData.ytdIncome.toLocaleString()}`}>{currencySymbol}{taxData.ytdIncome.toLocaleString()}</p>
             </div>
             
             {/* Expenses */}
-            <div className="bg-white rounded-xl p-4 shadow-sm hover:z-10 transition-all">
-              <p className="text-sm text-rose-600 font-semibold uppercase tracking-wider mb-2">Expenses</p>
-              <p className="text-2xl font-bold text-rose-700 break-words truncate" title={`${currencySymbol}${taxData.ytdExpenses.toLocaleString()}`}>{currencySymbol}{taxData.ytdExpenses.toLocaleString()}</p>
+            <div className="bg-white rounded-xl p-3 sm:p-4 shadow-sm hover:z-10 transition-all min-w-0">
+              <p className="text-[11px] sm:text-xs text-rose-600 font-semibold uppercase tracking-wider mb-1 truncate">Expenses</p>
+              <p className="text-base sm:text-lg lg:text-xl font-bold text-rose-700 truncate" title={`${currencySymbol}${taxData.ytdExpenses.toLocaleString()}`}>{currencySymbol}{taxData.ytdExpenses.toLocaleString()}</p>
             </div>
             
             {/* Est. Tax */}
-            <div className="bg-white rounded-xl p-4 shadow-sm hover:z-10 transition-all">
-              <p className="text-sm text-amber-600 font-semibold uppercase tracking-wider mb-2">Est. Tax</p>
-              <p className="text-2xl font-bold text-amber-700 break-words truncate" title={`${currencySymbol}${taxData.estimatedTax.toLocaleString()}`}>{currencySymbol}{taxData.estimatedTax.toLocaleString()}</p>
+            <div className="bg-white rounded-xl p-3 sm:p-4 shadow-sm hover:z-10 transition-all min-w-0">
+              <p className="text-[11px] sm:text-xs text-amber-600 font-semibold uppercase tracking-wider mb-1 truncate">Est. Tax</p>
+              <p className="text-base sm:text-lg lg:text-xl font-bold text-amber-700 truncate" title={`${currencySymbol}${taxData.estimatedTax.toLocaleString()}`}>{currencySymbol}{taxData.estimatedTax.toLocaleString()}</p>
             </div>
             
             {/* Net */}
-            <div className="bg-white rounded-xl p-4 shadow-sm hover:z-10 transition-all">
-              <p className="text-sm text-emerald-600 font-semibold uppercase tracking-wider mb-2">Net</p>
-              <p className="text-2xl font-bold text-emerald-700 break-words truncate" title={`${currencySymbol}${taxData.netIncome.toLocaleString()}`}>{currencySymbol}{taxData.netIncome.toLocaleString()}</p>
+            <div className="bg-white rounded-xl p-3 sm:p-4 shadow-sm hover:z-10 transition-all min-w-0">
+              <p className="text-[11px] sm:text-xs text-emerald-600 font-semibold uppercase tracking-wider mb-1 truncate">Net</p>
+              <p className="text-base sm:text-lg lg:text-xl font-bold text-emerald-700 truncate" title={`${currencySymbol}${taxData.netIncome.toLocaleString()}`}>{currencySymbol}{taxData.netIncome.toLocaleString()}</p>
             </div>
           </div>
         </div>
@@ -128,19 +128,19 @@ export function TaxReportCenter({
       </div>
 
       {/* Quick Tax Tools - Fixed grid layout */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <motion.button
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
           onClick={() => onOpenFeature?.('taxCalculator')}
-          className="flex items-center gap-4 bg-white p-4 rounded-2xl border border-blue-100 shadow-sm hover:shadow-md transition-all"
+          className="flex items-center gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-blue-100 shadow-sm hover:shadow-md transition-all min-w-0"
         >
-          <div className="w-12 h-12 rounded-xl bg-blue-100 flex items-center justify-center flex-shrink-0">
-            <Calculator size={24} className="text-blue-600" />
+          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-blue-100 flex items-center justify-center shrink-0">
+            <Calculator size={20} className="text-blue-600 sm:w-6 sm:h-6" />
           </div>
-          <div className="text-left min-w-0">
-            <p className="font-bold text-blue-900 text-base">Tax Calculator</p>
-            <p className="text-xs text-blue-500">Estimate quarterly</p>
+          <div className="text-left min-w-0 flex-1">
+            <p className="font-bold text-blue-900 text-sm sm:text-base truncate">Tax Calculator</p>
+            <p className="text-[11px] sm:text-xs text-blue-500 truncate">Estimate quarterly</p>
           </div>
         </motion.button>
 
@@ -148,14 +148,14 @@ export function TaxReportCenter({
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
           onClick={() => onOpenFeature?.('generator1099')}
-          className="flex items-center gap-4 bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow-md transition-all"
+          className="flex items-center gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow-md transition-all min-w-0"
         >
-          <div className="w-12 h-12 rounded-xl bg-emerald-100 flex items-center justify-center flex-shrink-0">
-            <TrendingUp size={24} className="text-emerald-600" />
+          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-emerald-100 flex items-center justify-center shrink-0">
+            <TrendingUp size={20} className="text-emerald-600 sm:w-6 sm:h-6" />
           </div>
-          <div className="text-left min-w-0">
-            <p className="font-bold text-emerald-900 text-base">1099 Generator</p>
-            <p className="text-xs text-emerald-500">For contractors</p>
+          <div className="text-left min-w-0 flex-1">
+            <p className="font-bold text-emerald-900 text-sm sm:text-base truncate">1099 Generator</p>
+            <p className="text-[11px] sm:text-xs text-emerald-500 truncate">For contractors</p>
           </div>
         </motion.button>
 
@@ -163,14 +163,14 @@ export function TaxReportCenter({
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
           onClick={() => onOpenFeature?.('auditPrep')}
-          className="flex items-center gap-4 bg-white p-4 rounded-2xl border border-amber-100 shadow-sm hover:shadow-md transition-all"
+          className="flex items-center gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-amber-100 shadow-sm hover:shadow-md transition-all min-w-0"
         >
-          <div className="w-12 h-12 rounded-xl bg-amber-100 flex items-center justify-center flex-shrink-0">
-            <AlertCircle size={24} className="text-amber-600" />
+          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-amber-100 flex items-center justify-center shrink-0">
+            <AlertCircle size={20} className="text-amber-600 sm:w-6 sm:h-6" />
           </div>
-          <div className="text-left min-w-0">
-            <p className="font-bold text-amber-900 text-base">Audit Prep</p>
-            <p className="text-xs text-amber-500">Organize records</p>
+          <div className="text-left min-w-0 flex-1">
+            <p className="font-bold text-amber-900 text-sm sm:text-base truncate">Audit Prep</p>
+            <p className="text-[11px] sm:text-xs text-amber-500 truncate">Organize records</p>
           </div>
         </motion.button>
       </div>
