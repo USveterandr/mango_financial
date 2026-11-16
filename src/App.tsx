@@ -579,6 +579,8 @@ function AppContent() {
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
   const [showAuthModalDirectly, setShowAuthModalDirectly] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
+  const [metricsTimeframe, setMetricsTimeframe] = useState<'monthly' | 'yearly'>('monthly');
+  const [similarFilter, setSimilarFilter] = useState<{ query: string; type: 'expenditure' | 'saving' | 'all' } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [sortConfig, setSortConfig] = useState<{ key: keyof Transaction; direction: 'asc' | 'desc' }>({ key: 'date', direction: 'desc' });
@@ -1770,6 +1772,8 @@ function AppContent() {
   // Memoize filtered & sorted transactions to avoid recomputing on every render
   const filteredTransactions = useMemo(() => {
     const query = searchQuery.toLowerCase();
+    const simQuery = similarFilter?.query.toLowerCase() || '';
+
     return transactions
       .filter(tx => {
         const date = new Date(tx.date);
@@ -1780,7 +1784,20 @@ function AppContent() {
                              tx.category.toLowerCase().includes(query) ||
                              tx.amount.toString().includes(query);
         const matchesCategory = selectedCategory === 'All' || tx.category === selectedCategory;
-        return matchesDate && matchesSearch && matchesCategory;
+
+        // "Find Similar" filter logic
+        let matchesSimilar = true;
+        if (similarFilter) {
+          const isIncome = tx.category === 'Income' || tx.category === 'Ingresos';
+          if (similarFilter.type === 'expenditure' && isIncome) matchesSimilar = false;
+          if (similarFilter.type === 'saving' && !isIncome) matchesSimilar = false;
+          if (matchesSimilar && simQuery) {
+            matchesSimilar = tx.description.toLowerCase().includes(simQuery) ||
+                             tx.category.toLowerCase().includes(simQuery);
+          }
+        }
+
+        return matchesDate && matchesSearch && matchesCategory && matchesSimilar;
       })
       .sort((a, b) => {
         const aValue = a[sortConfig.key];
@@ -1797,7 +1814,7 @@ function AppContent() {
         }
         return 0;
       });
-  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig]);
+  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig, similarFilter]);
 
   const totalPages = useMemo(() => Math.ceil(filteredTransactions.length / itemsPerPage), [filteredTransactions.length, itemsPerPage]);
   const paginatedTransactions = useMemo(() => filteredTransactions.slice(
@@ -1817,28 +1834,61 @@ function AppContent() {
     [currency, displayLocale]
   );
 
-  // Memoize all financial metrics in a single pass
+  // Memoize all financial metrics in a single pass (supports Monthly and Yearly views)
   const financialMetrics = useMemo(() => {
     let balance = 0, income = 0, expenses = 0;
-    const byCategory: Record<string, number> = {};
     const now = new Date();
     const currentMonthStr = now.toISOString().substring(0, 7);
-    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const currentYearStr = String(now.getFullYear());
     const monthSpending: Record<string, number> = {};
+
+    let monthlyInc = 0, monthlyExp = 0;
+    let yearlyInc = 0, yearlyExp = 0;
+
     for (const tx of filteredTransactions) {
       const amt = typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0;
       const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
       if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
-      // Monthly spending by category
+      
       const txMonth = tx.date.substring(0, 7);
-      if (txMonth === currentMonthStr && !isInc) {
-        monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+      const txYear = tx.date.substring(0, 4);
+
+      if (txMonth === currentMonthStr) {
+        if (isInc) monthlyInc += amt;
+        else {
+          monthlyExp += amt;
+          monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+        }
+      }
+
+      if (txYear === currentYearStr) {
+        if (isInc) yearlyInc += amt;
+        else yearlyExp += amt;
       }
     }
-    return { totalBalance: balance, totalIncome: income, totalExpenses: expenses, currentMonthSpendingByCategory: monthSpending };
+
+    return { 
+      totalBalance: balance, 
+      totalIncome: income, 
+      totalExpenses: expenses, 
+      monthlyIncome: monthlyInc,
+      monthlyExpenses: monthlyExp,
+      yearlyIncome: yearlyInc,
+      yearlyExpenses: yearlyExp,
+      currentMonthSpendingByCategory: monthSpending 
+    };
   }, [filteredTransactions]);
 
-  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory } = financialMetrics;
+  const { 
+    totalBalance, 
+    totalIncome, 
+    totalExpenses, 
+    monthlyIncome,
+    monthlyExpenses,
+    yearlyIncome,
+    yearlyExpenses,
+    currentMonthSpendingByCategory 
+  } = financialMetrics;
 
   const currentMonth = new Date().toISOString().substring(0, 7);
 
@@ -2121,76 +2171,114 @@ function AppContent() {
               <ChevronRight size={20} className="text-gray-400 shrink-0" />
             </button>
 
-            {/* 📊 KEY METRICS (Compact) */}
-            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
-              <AnimatePresence mode="popLayout">
-                {isFetching ? (
-                  [...Array(3)].map((_, i) => (
-                    <motion.div 
-                      key={`skeleton-metric-${i}`}
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-4xl border border-white/20 dark:border-slate-800/50 animate-pulse" 
-                    />
-                  ))
-              ) : (
-                <React.Fragment key="metrics-content">
-                <motion.div 
-                  key="metric-balance"
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-                  className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
-                >
-                <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
-              <div>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{t.totalBalance}</p>
-                <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter", totalBalance >= 0 ? theme.text : "text-rose-600")}>
-                  {formatCurrency(totalBalance)}
-                </h2>
+            {/* 📊 KEY METRICS (Supports Monthly & Yearly at a Glance) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Financial Snapshot</span>
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-0.5 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMetricsTimeframe('monthly')}
+                    className={cn(
+                      "px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
+                      metricsTimeframe === 'monthly'
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs"
+                        : "text-gray-500 hover:text-gray-800 dark:text-slate-400"
+                    )}
+                  >
+                    {t.monthlyView}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMetricsTimeframe('yearly')}
+                    className={cn(
+                      "px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
+                      metricsTimeframe === 'yearly'
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs"
+                        : "text-gray-500 hover:text-gray-800 dark:text-slate-400"
+                    )}
+                  >
+                    {t.yearlyView}
+                  </button>
+                </div>
               </div>
-              <Wallet size={32} className="text-slate-200 dark:text-slate-700 opacity-50 transition-transform group-hover:scale-110" />
-          </motion.div>
 
-          <motion.div 
-            key="metric-income"
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
-            className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyIncome}</p>
-              <ArrowUpRight size={16} className="text-emerald-500" />
-            </div>
-            <h2 className={cn("text-3xl font-black tracking-tighter", theme.text)}>
-              {formatCurrency(totalIncome)}
-            </h2>
-          </motion.div>
+              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
+                <AnimatePresence mode="popLayout">
+                  {isFetching ? (
+                    [...Array(3)].map((_, i) => (
+                      <motion.div 
+                        key={`skeleton-metric-${i}`}
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.9 }}
+                        className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-4xl border border-white/20 dark:border-slate-800/50 animate-pulse" 
+                      />
+                    ))
+                ) : (
+                  <React.Fragment key="metrics-content">
+                  <motion.div 
+                    key="metric-balance"
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                    transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+                    className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
+                  >
+                  <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">
+                    {metricsTimeframe === 'monthly' ? t.totalBalance : t.yearlyNet}
+                  </p>
+                  <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter", (metricsTimeframe === 'monthly' ? totalBalance : (yearlyIncome - yearlyExpenses)) >= 0 ? theme.text : "text-rose-600")}>
+                    {formatCurrency(metricsTimeframe === 'monthly' ? totalBalance : (yearlyIncome - yearlyExpenses))}
+                  </h2>
+                </div>
+                <Wallet size={32} className="text-slate-200 dark:text-slate-700 opacity-50 transition-transform group-hover:scale-110" />
+            </motion.div>
 
             <motion.div 
-              key="metric-expenses"
+              key="metric-income"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.1 }}
+              transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
               className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
             >
               <div className="flex items-center justify-between mb-2">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyExpenses}</p>
-                <ArrowDownLeft size={16} className="text-rose-500" />
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                  {metricsTimeframe === 'monthly' ? t.monthlyIncome : t.yearlyIncome}
+                </p>
+                <ArrowUpRight size={16} className="text-emerald-500" />
               </div>
-              <h2 className="text-3xl font-black tracking-tighter text-rose-600">
-                {formatCurrency(totalExpenses)}
+              <h2 className={cn("text-3xl font-black tracking-tighter", theme.text)}>
+                {formatCurrency(metricsTimeframe === 'monthly' ? monthlyIncome : yearlyIncome)}
               </h2>
             </motion.div>
-                  </React.Fragment>
-                )}
-              </AnimatePresence>
-        </div>
+
+              <motion.div 
+                key="metric-expenses"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.1 }}
+                className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                    {metricsTimeframe === 'monthly' ? t.monthlyExpenses : t.yearlyExpenses}
+                  </p>
+                  <ArrowDownLeft size={16} className="text-rose-500" />
+                </div>
+                <h2 className="text-3xl font-black tracking-tighter text-rose-600">
+                  {formatCurrency(metricsTimeframe === 'monthly' ? monthlyExpenses : yearlyExpenses)}
+                </h2>
+              </motion.div>
+                    </React.Fragment>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
 
         {/* Budget Progress Section */}
         <div id="tutorial-budget" className="space-y-4 sm:space-y-6">
@@ -2612,7 +2700,7 @@ function AppContent() {
                   <Filter size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type="text"
-                    placeholder={t.search}
+                    placeholder="Search expenditures, savings or vendors..."
                     value={searchQuery}
                     onChange={(e) => {
                       setSearchQuery(e.target.value);
@@ -2620,6 +2708,48 @@ function AppContent() {
                     }}
                     className="w-full pl-10 pr-4 py-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:text-slate-100 outline-none transition-all"
                   />
+                  {searchQuery && (
+                    <button
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                {/* Quick Expenditure vs Savings Filter Pills */}
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-gray-100 dark:border-slate-700 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimilarFilter(prev => prev?.type === 'expenditure' ? null : { query: searchQuery, type: 'expenditure' });
+                      setCurrentPage(1);
+                    }}
+                    className={cn(
+                      "px-2.5 py-1.5 rounded-lg transition-all cursor-pointer",
+                      similarFilter?.type === 'expenditure'
+                        ? "bg-rose-500 text-white shadow-xs"
+                        : "text-gray-500 dark:text-slate-400 hover:text-rose-600"
+                    )}
+                  >
+                    Expenses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimilarFilter(prev => prev?.type === 'saving' ? null : { query: searchQuery, type: 'saving' });
+                      setCurrentPage(1);
+                    }}
+                    className={cn(
+                      "px-2.5 py-1.5 rounded-lg transition-all cursor-pointer",
+                      similarFilter?.type === 'saving'
+                        ? "bg-emerald-500 text-white shadow-xs"
+                        : "text-gray-500 dark:text-slate-400 hover:text-emerald-600"
+                    )}
+                  >
+                    Income/Savings
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -2738,6 +2868,23 @@ function AppContent() {
             </AnimatePresence>
 
             <div className="space-y-3">
+              {/* Active Similar Search Alert Banner */}
+              {similarFilter && (
+                <div className="flex items-center justify-between bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-4 py-2.5 rounded-xl text-xs">
+                  <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                    <Sparkles size={14} className="text-amber-600" />
+                    <span>
+                      {t.findSimilarActive}: <strong>{similarFilter.query || (similarFilter.type === 'saving' ? 'Income / Savings' : 'Expenditures')}</strong>
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setSimilarFilter(null)}
+                    className="font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               <AnimatePresence mode="popLayout">
                 {isScanning && (
                   <motion.div
@@ -2842,6 +2989,22 @@ function AppContent() {
                       </div>
                       <div className="flex flex-col items-end sm:flex-row sm:items-center gap-1 sm:gap-4 shrink-0 ml-2 sm:ml-4">
                         <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          {/* 🔍 Find Similar Button */}
+                          <button
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => {
+                              const isIncome = tx.category === 'Income' || tx.category === 'Ingresos';
+                              setSimilarFilter({
+                                query: tx.description,
+                                type: isIncome ? 'saving' : 'expenditure'
+                              });
+                              setCurrentPage(1);
+                            }}
+                            className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-lg text-gray-400 hover:text-amber-500 transition-colors"
+                            title={t.findSimilar || "Find Similar"}
+                          >
+                            <Sparkles size={16} />
+                          </button>
                           <button 
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={() => setEditingTransaction(tx)}

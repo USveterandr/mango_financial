@@ -14,13 +14,15 @@ export interface ScannedEntry {
 
 // The JSON shape every scan prompt asks for. Shared so all prompts agree.
 export const SCAN_JSON_SPEC = `Respond ONLY with one valid JSON object in this exact shape:
-{"documentType":"receipt","merchant":"Store name","date":"YYYY-MM-DD","category":"...","subtotal":0.00,"tax":0.00,"tip":0.00,"total":0.00,"entries":[]}
+{"documentType":"receipt","merchant":"Store or Bank name","date":"YYYY-MM-DD","currency":"USD or DOP","category":"...","subtotal":0.00,"tax":0.00,"tip":0.00,"total":0.00,"entries":[]}
 
 Rules:
-- documentType is "receipt" for a store or restaurant receipt, "invoice" for a bill or invoice, "statement" for a bank or card statement with several separate transactions, or "other".
-- For a receipt or invoice, "total" MUST be the final amount paid or due, as printed on the TOTAL line: subtotal plus tax, tip and fees, minus discounts. Never use the subtotal as the total. Leave "entries" empty.
-- "tax", "tip" and "subtotal" are the printed amounts, or null if not shown.
-- For a statement, put each transaction row in "entries" as {"description":"...","amount":0.00,"category":"...","date":"YYYY-MM-DD"} and set "total" to null.
+- documentType is "receipt" for a store or restaurant receipt, "invoice" for a bill or invoice, "statement" for a bank account statement, credit card statement (including Dominican Republic banks like Banreservas, Banco Popular Dominicano, BHD León, Scotiabank, etc.) with multiple transactions, or "other".
+- For bank statements (extract ALL debit and credit transaction rows): put every transaction row in "entries" as:
+  {"description":"Vendor or transaction detail","amount":0.00,"category":"Food/Transport/Utilities/Income/Other","date":"YYYY-MM-DD"}
+  If the row represents income/deposit, category must be "Income".
+  If amounts are in Dominican Pesos (DOP or RD$), convert or state as standard positive decimal numbers (e.g. 1500.50).
+- For a single receipt or invoice, "total" MUST be the final amount paid or due. Leave "entries" empty.
 - Amounts are plain positive numbers without currency symbols.`;
 
 function num(v: unknown): number | null {
@@ -75,7 +77,8 @@ export function parseScanResult(text: string, today = new Date().toISOString().s
     .filter((e: ScannedEntry | null): e is ScannedEntry => !!e && e.amount > 0);
 
   const type = String(data.documentType || '').toLowerCase();
-  if (type === 'statement' && entries.length > 0) return entries;
+  // If there are multiple entries found, treat it as a statement or itemized document even if documentType was mislabeled
+  if ((type === 'statement' || entries.length > 1) && entries.length > 0) return entries;
 
   // One purchase: use the printed total; rebuild it from its parts if it's missing.
   const tax = num(data.tax);
