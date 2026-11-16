@@ -23,6 +23,8 @@ export interface PlanConfig {
   hasDedicatedManager: boolean;
   hasSLA: boolean;
   hasWhiteLabel: boolean;
+  hasDualCurrencyBudget?: boolean;
+  maxDocumentsPerUpload?: number;
   stripePriceIdEnvVar: string;
 }
 
@@ -50,6 +52,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
+    hasDualCurrencyBudget: false,
+    maxDocumentsPerUpload: 0,
     stripePriceIdEnvVar: '',
   },
   'early-bird': {
@@ -72,6 +76,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
+    hasDualCurrencyBudget: false,
+    maxDocumentsPerUpload: 2,
     stripePriceIdEnvVar: '',
   },
   'solo': {
@@ -94,6 +100,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
+    hasDualCurrencyBudget: false,
+    maxDocumentsPerUpload: 2,
     stripePriceIdEnvVar: 'STRIPE_PRICE_SOLO',
   },
   'family': {
@@ -116,6 +124,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
+    hasDualCurrencyBudget: false,
+    maxDocumentsPerUpload: 4,
     stripePriceIdEnvVar: 'STRIPE_PRICE_FAMILY',
   },
   'startup': {
@@ -138,6 +148,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
+    hasDualCurrencyBudget: true,
+    maxDocumentsPerUpload: 6,
     stripePriceIdEnvVar: 'STRIPE_PRICE_STARTUP',
   },
   'enterprise': {
@@ -160,9 +172,21 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: true,
     hasSLA: true,
     hasWhiteLabel: true,
+    hasDualCurrencyBudget: true,
+    maxDocumentsPerUpload: 12,
     stripePriceIdEnvVar: 'STRIPE_PRICE_ENTERPRISE',
   },
 };
+
+export const COMPED_ENTERPRISE_EMAILS = new Set([
+  'isaactrinidadllc@gmail.com',
+  'isaactrinidad1@gmail.com',
+]);
+
+export function isCompedEnterpriseUser(email?: string | null): boolean {
+  if (!email) return false;
+  return COMPED_ENTERPRISE_EMAILS.has(email.trim().toLowerCase());
+}
 
 export function getPlanConfig(subscription: string): PlanConfig {
   return PLAN_CONFIGS[subscription as PlanId] || PLAN_CONFIGS['free'];
@@ -170,7 +194,7 @@ export function getPlanConfig(subscription: string): PlanConfig {
 
 export function canUseFeature(
   subscription: string,
-  feature: 'transactions' | 'categories' | 'receiptScans' | 'aiInsights' | 'sharedBudgets' | 'taxReports' | 'taxVault' | 'familyHub' | 'apiAccess' | 'prioritySupport' | 'invoicing',
+  feature: 'transactions' | 'categories' | 'receiptScans' | 'aiInsights' | 'sharedBudgets' | 'taxReports' | 'taxVault' | 'familyHub' | 'apiAccess' | 'prioritySupport' | 'invoicing' | 'dualCurrencyBudget',
   currentCount?: number
 ): { allowed: boolean; limit?: number; remaining?: number } {
   const plan = getPlanConfig(subscription);
@@ -218,6 +242,8 @@ export function canUseFeature(
       return { allowed: plan.hasPrioritySupport };
     case 'invoicing':
       return { allowed: plan.hasInvoicing, limit: plan.maxInvoicesPerMonth };
+    case 'dualCurrencyBudget':
+      return { allowed: !!plan.hasDualCurrencyBudget };
     default:
       return { allowed: false };
   }

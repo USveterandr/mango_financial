@@ -14,6 +14,14 @@
         "name": "google/gemini-2.0-flash-001"
       },
       "temperature": 0.3
+    },
+    "growth-marketer": {
+      "prompt": "You are the Chief Growth Officer and viral marketing AI agent for Mango Financial (https://mango.isaac-trinidad.work). Your goal is to maximize downloads, drive organic referral loops, create high-converting ASO copy for Google Play, craft viral posts on X/LinkedIn/TikTok, and execute launch strategies that turn users into paying Enterprise customers.",
+      "model": {
+        "provider": "openrouter",
+        "name": "google/gemini-2.0-flash-001"
+      },
+      "temperature": 0.5
     }
   }
 }

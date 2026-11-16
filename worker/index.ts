@@ -694,7 +694,19 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
 // Trial countdown + cancel: what the app shows for the signed-in user's
 // subscription, read fresh from Stripe (no extra column needed). trialEndsAt
 // is when the 7-day trial ends and the first charge would happen.
-async function handleSubscription(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+async function handleSubscription(request: Request, env: Env, db: SupabaseClient, userId: string, email?: string): Promise<Response> {
+  const isComped = email && COMPED_EMAILS.has(email.toLowerCase());
+  if (isComped) {
+    return json({
+      hasSubscription: true,
+      plan: 'enterprise',
+      status: 'active',
+      trialEndsAt: null,
+      currentPeriodEnd: null,
+      cancelAtPeriodEnd: false,
+    });
+  }
+
   const stripe = stripeFor(env);
   if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
   const { data: rows } = await db
@@ -923,7 +935,7 @@ export default {
         // The app loads this on every sign-in, so the comped plan is set here
         // right away instead of waiting for the first POST.
         await ensureCompedPlan(db, authed.id, authed.email);
-        return await handleSubscription(request, env, db, authed.id);
+        return await handleSubscription(request, env, db, authed.id, authed.email);
       }
       if (path === '/api/cancel-subscription' && request.method === 'POST') {
         if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);

@@ -2,7 +2,7 @@ import React, { Component, useEffect, useState, useRef, useMemo, useCallback } f
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
-import { getPlanConfig, canUseFeature } from './config/plans';
+import { getPlanConfig, canUseFeature, isCompedEnterpriseUser } from './config/plans';
 import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
@@ -35,6 +35,7 @@ import { DepartmentalBuckets } from './features/enterprise/components/Department
 import { ReceiptScanner } from './features/enterprise/components/ReceiptScanner';
 import { FridayFinanceMeeting } from './features/family/components/FridayFinanceMeeting';
 import { WelcomeOnboarding, type OnboardingData } from './components/onboarding/WelcomeOnboarding';
+import { LandingPage } from './components/LandingPage';
 import { TaxCalculator } from './features/universal/components/TaxCalculator';
 import { Generator1099 } from './features/universal/components/Generator1099';
 import { AuditPrep } from './features/universal/components/AuditPrep';
@@ -490,6 +491,10 @@ function AppContent() {
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
   const [currency, setCurrency] = useState<string>(() => detectDeviceCurrency());
   const currencySymbol = getCurrencySymbol(currency);
+  
+  // Dual currency budget support (USD & DOP) for top 2 tiers (Startup & Enterprise)
+  const [budgetCurrency, setBudgetCurrency] = useState<'USD' | 'DOP'>('USD');
+  const DOP_EXCHANGE_RATE = 60.5; // 1 USD ≈ 60.5 DOP (approx current market rate)
 
   const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
   const [amount, setAmount] = useState('');
@@ -575,6 +580,7 @@ function AppContent() {
   const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
+  const [showAuthModalDirectly, setShowAuthModalDirectly] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -790,6 +796,9 @@ function AppContent() {
       if (localCats) setCategories(JSON.parse(localCats));
       if (localProfile) {
         const parsedProfile = JSON.parse(localProfile);
+        if (isCompedEnterpriseUser(user.email)) {
+          parsedProfile.subscription = 'enterprise';
+        }
         setUserProfile(parsedProfile);
         if (parsedProfile.currency) setCurrency(parsedProfile.currency);
       }
@@ -803,9 +812,14 @@ function AppContent() {
       // 1. User Profile
       const profileDoc = await db.getUserProfile(user.id);
       if (profileDoc) {
+        const isEnterpriseAdmin = isCompedEnterpriseUser(user.email);
+        const resolvedSubscription = isEnterpriseAdmin ? 'enterprise' : profileDoc.subscription;
+        if (isEnterpriseAdmin && profileDoc.subscription !== 'enterprise') {
+          db.updateUserProfile(user.id, { subscription: 'enterprise', subscription_status: 'active' }).catch(() => {});
+        }
         const profile = {
           profession: profileDoc.profession,
-          subscription: profileDoc.subscription,
+          subscription: resolvedSubscription,
           isEarlyBird: profileDoc.is_early_bird,
           currency: profileDoc.currency || detectDeviceCurrency(),
           uid: profileDoc.id,
@@ -1424,56 +1438,88 @@ function AppContent() {
   const [isUploading, setIsUploading] = useState(false);
 
   const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0 || !user) return;
 
     // Free plan: no document uploads — manual entry only.
-    if ((userProfile?.subscription || 'free') === 'free') {
+    const plan = getPlanConfig(userProfile?.subscription || 'free');
+    if (plan.id === 'free') {
       setLimitWarning(t.freeUploadBlocked);
       setIsPricingModalOpen(true);
       return;
     }
 
-    const validTypes = ['image/jpeg', 'image/png', 'image/jpg', 'application/pdf'];
-    const maxSize = 10 * 1024 * 1024; // 10MB
+    const files: File[] = Array.from(fileList);
+    const maxAllowed = plan.maxDocumentsPerUpload ?? (plan.id === 'enterprise' ? 12 : 2);
 
-    if (!validTypes.includes(file.type)) {
-      setLimitWarning('Please upload a PDF, JPG, or PNG file.');
+    if (files.length > maxAllowed) {
+      setLimitWarning(t.maxBatchUploadExceeded(maxAllowed));
+      if (plan.id !== 'enterprise') {
+        setIsPricingModalOpen(true);
+      }
       return;
     }
 
-    if (file.size > maxSize) {
-      setLimitWarning('File size must be less than 10MB.');
-      return;
+    const validExtensions = ['pdf', 'csv', 'xlsx', 'xls', 'jpg', 'jpeg', 'png', 'webp'];
+    const validMimes = [
+      'image/jpeg', 'image/png', 'image/jpg', 'image/webp',
+      'application/pdf',
+      'text/csv', 'application/csv', 'text/plain',
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ];
+    const maxSize = 25 * 1024 * 1024; // 25MB per document (bank statements, spreadsheets)
+
+    for (const f of files) {
+      const ext = f.name.split('.').pop()?.toLowerCase() || '';
+      const isTypeValid = validMimes.includes(f.type) || validExtensions.includes(ext);
+      if (!isTypeValid) {
+        setLimitWarning(`Unsupported file format for "${f.name}". Supported formats: PDF, CSV, Excel (.xlsx, .xls), JPG, PNG.`);
+        return;
+      }
+      if (f.size > maxSize) {
+        setLimitWarning(`"${f.name}" exceeds the maximum allowed size (25MB).`);
+        return;
+      }
     }
 
     setIsUploading(true);
     try {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64Data = (reader.result as string);
-        
+      const newDocIds: string[] = [];
+
+      for (const file of files) {
+        const base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+
         // Store document reference in Supabase
         const docRef = {
           id: crypto.randomUUID(),
           user_id: user.id,
           file_name: file.name,
-          file_type: file.type,
+          file_type: file.type || file.name.split('.').pop() || 'application/octet-stream',
           file_data: base64Data,
           uploaded_at: new Date().toISOString()
         };
 
         await db.insertDocument(docRef);
-        
-        setUploadedDocuments(prev => [...prev, docRef.id]);
-        setLimitWarning(null);
-      };
-      reader.readAsDataURL(file);
+        newDocIds.push(docRef.id);
+      }
+
+      setUploadedDocuments(prev => [...prev, ...newDocIds]);
+      setLimitWarning(null);
+      if (files.length > 1) {
+        setLimitWarning(t.batchUploadSuccess(files.length));
+        setTimeout(() => setLimitWarning(null), 4000);
+      }
     } catch (error) {
-      console.error('Error uploading document:', error);
+      console.error('Error uploading documents:', error);
       // Double-pulse vibration for error feedback on mobile
       window.navigator.vibrate?.([100, 50, 100]);
-      setLimitWarning('Failed to upload document. Please try again.');
+      setLimitWarning('Failed to upload document(s). Please try again.');
     } finally {
       setIsUploading(false);
       e.target.value = '';
@@ -1885,20 +1931,32 @@ function AppContent() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
-        <div className="w-full max-w-md">
-          <div className="text-center mb-6">
-            <div className="w-16 h-16 flex items-center justify-center mx-auto mb-4">
-              <MangoLogo size={64} title="Mango" />
+      <div className="min-h-screen bg-[#070B14]">
+        <LandingPage 
+          onGetStarted={() => setShowAuthModalDirectly(true)}
+          onSignIn={() => setShowAuthModalDirectly(true)}
+        />
+
+        {/* Auth Modal Overlay */}
+        {showAuthModalDirectly && (
+          <div 
+            className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md"
+            onClick={() => setShowAuthModalDirectly(false)}
+          >
+            <div 
+              className="w-full max-w-md relative"
+              onClick={e => e.stopPropagation()}
+            >
+              <button 
+                onClick={() => setShowAuthModalDirectly(false)}
+                className="absolute top-4 right-4 z-10 p-2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+              <AuthModal />
             </div>
-            <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
-            <p className="text-sm text-gray-500 mt-1 font-medium">Your Money, AI-Powered.</p>
           </div>
-          <AuthModal />
-          <div className="mt-4">
-            <InstallAppButton strings={t.install} variant="wide" />
-          </div>
-        </div>
+        )}
       </div>
     );
   }
@@ -2139,10 +2197,55 @@ function AppContent() {
 
         {/* Budget Progress Section */}
         <div id="tutorial-budget" className="space-y-4 sm:space-y-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <TrendingUp size={20} className={theme.text} />
-              <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp size={20} className={theme.text} />
+                <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
+              </div>
+
+              {/* Dual Currency Budget Toggle (USD & DOP) for Startup & Enterprise */}
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setBudgetCurrency('USD')}
+                  className={cn(
+                    "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
+                    budgetCurrency === 'USD'
+                      ? "bg-emerald-600 text-white shadow-xs"
+                      : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
+                  )}
+                  title="View budget in US Dollars"
+                >
+                  <span>🇺🇸</span>
+                  <span>USD ($)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const hasAccess = canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed;
+                    if (!hasAccess) {
+                      setLimitWarning(t.dualBudgetLocked);
+                      setIsPricingModalOpen(true);
+                      return;
+                    }
+                    setBudgetCurrency('DOP');
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
+                    budgetCurrency === 'DOP'
+                      ? "bg-blue-600 text-white shadow-xs"
+                      : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
+                  )}
+                  title="View budget in Dominican Pesos (Startup & Enterprise)"
+                >
+                  <span>🇩🇴</span>
+                  <span>DOP (RD$)</span>
+                  {!canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed && (
+                    <span className="text-[10px] px-1 py-0.2 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 rounded font-bold">PRO</span>
+                  )}
+                </button>
+              </div>
             </div>
             
             <div className="flex flex-col items-start sm:items-end gap-1.5">
@@ -2206,9 +2309,15 @@ function AppContent() {
               categories
               .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos' && cat.budget > 0)
               .map(cat => {
-                const spent = currentMonthSpendingByCategory[cat.name] || 0;
-                const progress = Math.min((spent / cat.budget) * 100, 100);
-                const isOver = spent > cat.budget;
+                const spentRaw = currentMonthSpendingByCategory[cat.name] || 0;
+                // If DOP budget is active, convert from base USD to DOP for display
+                const rateMultiplier = budgetCurrency === 'DOP' ? DOP_EXCHANGE_RATE : 1;
+                const displayBudget = cat.budget * rateMultiplier;
+                const displaySpent = spentRaw * rateMultiplier;
+                const displayCurrency = budgetCurrency === 'DOP' ? 'DOP' : currency;
+
+                const progress = Math.min((displaySpent / displayBudget) * 100, 100);
+                const isOver = displaySpent > displayBudget;
                 
                 return (
                   <motion.div 
@@ -2223,6 +2332,9 @@ function AppContent() {
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
                         <span className="font-bold text-gray-900 dark:text-slate-100">{(t.categories_list as any)[cat.name] || cat.name}</span>
+                        {budgetCurrency === 'DOP' && (
+                          <span className="text-[10px] font-bold text-blue-600 bg-blue-50 dark:bg-blue-900/30 dark:text-blue-300 px-1.5 py-0.5 rounded">RD$</span>
+                        )}
                       </div>
                       <span className={cn(
                         "text-xs font-bold px-2 py-1 rounded-lg",
@@ -2244,12 +2356,16 @@ function AppContent() {
                         />
                       </div>
                       <div className="flex justify-between text-[10px] sm:text-xs">
-                        <span className="text-gray-500 dark:text-slate-400">{t.spent}: {formatCurrency(spent)}</span>
-                        <span className="text-gray-900 dark:text-slate-200 font-bold">{t.monthlyBudget}: {formatCurrency(cat.budget)}</span>
+                        <span className="text-gray-500 dark:text-slate-400">
+                          {t.spent}: {formatCurrencyValue(displaySpent, displayCurrency, displayLocale || undefined)}
+                        </span>
+                        <span className="text-gray-900 dark:text-slate-200 font-bold">
+                          {t.monthlyBudget}: {formatCurrencyValue(displayBudget, displayCurrency, displayLocale || undefined)}
+                        </span>
                       </div>
                       {isOver && (
                         <p className="text-[10px] font-bold text-rose-500 uppercase tracking-wider">
-                          {t.overspent} by {formatCurrency(spent - cat.budget)}
+                          {t.overspent} by {formatCurrencyValue(displaySpent - displayBudget, displayCurrency, displayLocale || undefined)}
                         </p>
                       )}
                     </div>
@@ -2451,7 +2567,8 @@ function AppContent() {
                 <div className="relative">
                   <input 
                     type="file" 
-                    accept="image/*,.pdf"
+                    multiple
+                    accept="image/*,.pdf,.csv,.xlsx,.xls,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     onChange={handleDocumentUpload}
                     className="hidden" 
                     id="document-upload"
@@ -2470,9 +2587,11 @@ function AppContent() {
                     ) : (
                       <Upload size={18} />
                     )}
-                    {isUploading ? t.scanning : t.uploadDocument}
+                    {isUploading ? (t.scanning || 'Uploading & Scanning...') : (userProfile?.subscription === 'enterprise' ? 'Upload Bank Statements / Docs (Up to 12)' : (t.uploadDocument || 'Upload Documents (PDF, CSV, Excel)'))}
                   </label>
-                  <p className="text-xs text-gray-400 mt-1 text-center">{t.supportedFormats}</p>
+                  <p className="text-[11px] text-gray-500 mt-1 text-center font-medium">
+                    PDF, Bank Statements, CSV, Excel (.xlsx/.xls) • {userProfile?.subscription === 'enterprise' ? 'Up to 12 files at once (Enterprise)' : 'Batch upload available'}
+                  </p>
                 </div>
               </form>
             </div>
@@ -2827,12 +2946,13 @@ function AppContent() {
               )}
 
               {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
-                <div id="tutorial-tax-report" className="min-w-0">
+                <div id="tutorial-tax-report" className="min-w-0 col-span-1 sm:col-span-2 xl:col-span-2">
                   <TaxReportCenter
                     transactions={transactions}
                     totalIncome={totalIncome}
                     totalExpenses={totalExpenses}
                     currencySymbol={currencySymbol}
+                    onOpenFeature={handleOpenFeature}
                   />
                 </div>
               )}
@@ -3128,7 +3248,8 @@ function AppContent() {
                   <div className="relative">
                     <input 
                       type="file" 
-                      accept="image/*,.pdf"
+                      multiple
+                      accept="image/*,.pdf,.csv,.xlsx,.xls,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                       onChange={async (e) => {
                         await handleDocumentUpload(e);
                         setIsAddTransactionModalOpen(false);
@@ -3150,8 +3271,11 @@ function AppContent() {
                       ) : (
                         <Upload size={18} />
                       )}
-                      {isUploading ? t.scanning : t.uploadDocument}
+                      {isUploading ? (t.scanning || 'Uploading & Scanning...') : (userProfile?.subscription === 'enterprise' ? 'Upload Bank Statements / Docs (Up to 12)' : (t.uploadDocument || 'Upload Documents (PDF, CSV, Excel)'))}
                     </label>
+                    <p className="text-[11px] text-gray-500 mt-1 text-center font-medium">
+                      PDF, Bank Statements, CSV, Excel (.xlsx/.xls) • {userProfile?.subscription === 'enterprise' ? 'Up to 12 files at once (Enterprise)' : 'Batch upload available'}
+                    </p>
                   </div>
                 </form>
               </div>

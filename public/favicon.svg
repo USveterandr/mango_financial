@@ -1,8 +1,27 @@
 <svg width="64" height="64" viewBox="36 24 416 468" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="fav-mango-grad" x1="20%" y1="20%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="45%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </linearGradient>
+    <linearGradient id="fav-stem-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#5C3A21" />
+      <stop offset="100%" stop-color="#854D0E" />
+    </linearGradient>
+    <linearGradient id="fav-leaf-grad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#15803D" />
+      <stop offset="60%" stop-color="#22C55E" />
+      <stop offset="100%" stop-color="#4ADE80" />
+    </linearGradient>
+  </defs>
+
   <!-- Mango Leaf -->
-  <path d="M 224 98 C 258 46, 344 26, 424 52 C 384 114, 304 134, 224 98 Z" fill="#111827"/>
+  <path d="M 224 98 C 258 46, 344 26, 424 52 C 384 114, 304 134, 224 98 Z" fill="url(#fav-leaf-grad)"/>
+
   <!-- Mango Stem -->
-  <path d="M 192 154 C 192 114, 208 82, 232 66" fill="none" stroke="#111827" stroke-width="16" stroke-linecap="round"/>
+  <path d="M 192 154 C 192 114, 208 82, 232 66" fill="none" stroke="url(#fav-stem-grad)" stroke-width="16" stroke-linecap="round"/>
+
   <!-- Mango Body -->
-  <path d="M 188 148 C 118 148, 66 196, 66 266 C 66 348, 146 416, 224 456 C 282 486, 356 488, 396 446 C 436 404, 424 326, 384 262 C 344 198, 268 148, 188 148 Z" fill="#111827"/>
+  <path d="M 188 148 C 118 148, 66 196, 66 266 C 66 348, 146 416, 224 456 C 282 486, 356 488, 396 446 C 436 404, 424 326, 384 262 C 344 198, 268 148, 188 148 Z" fill="url(#fav-mango-grad)"/>
 </svg>
