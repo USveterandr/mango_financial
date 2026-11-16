@@ -164,6 +164,16 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
   },
 };
 
+export const COMPED_ENTERPRISE_EMAILS = new Set([
+  'isaactrinidadllc@gmail.com',
+  'isaactrinidad1@gmail.com',
+]);
+
+export function isCompedEnterpriseUser(email?: string | null): boolean {
+  if (!email) return false;
+  return COMPED_ENTERPRISE_EMAILS.has(email.trim().toLowerCase());
+}
+
 export function getPlanConfig(subscription: string): PlanConfig {
   return PLAN_CONFIGS[subscription as PlanId] || PLAN_CONFIGS['free'];
 }

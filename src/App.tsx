@@ -2,7 +2,7 @@ import React, { Component, useEffect, useState, useRef, useMemo, useCallback } f
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
-import { getPlanConfig, canUseFeature } from './config/plans';
+import { getPlanConfig, canUseFeature, isCompedEnterpriseUser } from './config/plans';
 import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
@@ -787,6 +787,9 @@ function AppContent() {
       if (localCats) setCategories(JSON.parse(localCats));
       if (localProfile) {
         const parsedProfile = JSON.parse(localProfile);
+        if (isCompedEnterpriseUser(user.email)) {
+          parsedProfile.subscription = 'enterprise';
+        }
         setUserProfile(parsedProfile);
         if (parsedProfile.currency) setCurrency(parsedProfile.currency);
       }
@@ -800,9 +803,14 @@ function AppContent() {
       // 1. User Profile
       const profileDoc = await db.getUserProfile(user.id);
       if (profileDoc) {
+        const isEnterpriseAdmin = isCompedEnterpriseUser(user.email);
+        const resolvedSubscription = isEnterpriseAdmin ? 'enterprise' : profileDoc.subscription;
+        if (isEnterpriseAdmin && profileDoc.subscription !== 'enterprise') {
+          db.updateUserProfile(user.id, { subscription: 'enterprise', subscription_status: 'active' }).catch(() => {});
+        }
         const profile = {
           profession: profileDoc.profession,
-          subscription: profileDoc.subscription,
+          subscription: resolvedSubscription,
           isEarlyBird: profileDoc.is_early_bird,
           currency: profileDoc.currency || detectDeviceCurrency(),
           uid: profileDoc.id,
