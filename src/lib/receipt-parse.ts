@@ -10,6 +10,7 @@ export interface ScannedEntry {
   category: string;
   date: string;
   tax?: number;
+  currency?: string;
 }
 
 // The JSON shape every scan prompt asks for. Shared so all prompts agree.
@@ -49,14 +50,16 @@ function findJson(text: string): any {
   return null;
 }
 
-function toEntry(e: any, fallbackDate: string, fallbackCategory: string): ScannedEntry | null {
+function toEntry(e: any, fallbackDate: string, fallbackCategory: string, defaultCurrency?: string): ScannedEntry | null {
   const amount = num(e?.amount);
   if (amount === null) return null;
+  const curr = e?.currency ? String(e.currency).toUpperCase() : defaultCurrency;
   return {
     description: String(e?.description || e?.merchant || 'Scanned Item'),
     amount: Math.abs(amount),
     category: String(e?.category || fallbackCategory),
     date: String(e?.date || fallbackDate),
+    ...(curr ? { currency: curr } : {}),
   };
 }
 
@@ -70,10 +73,13 @@ export function parseScanResult(text: string, today = new Date().toISOString().s
   }
   if (typeof data !== 'object') return [];
 
+  const rawCurrency = data.currency ? String(data.currency).toUpperCase().trim() : undefined;
+  const docCurrency = rawCurrency === 'RD$' || rawCurrency === 'PESOS' ? 'DOP' : (rawCurrency === '$' ? 'USD' : rawCurrency);
+
   const date = String(data.date || today);
   const category = String(data.category || 'Other');
   const entries: ScannedEntry[] = (Array.isArray(data.entries) ? data.entries : [])
-    .map((e: any) => toEntry(e, date, category))
+    .map((e: any) => toEntry(e, date, category, docCurrency))
     .filter((e: ScannedEntry | null): e is ScannedEntry => !!e && e.amount > 0);
 
   const type = String(data.documentType || '').toLowerCase();
@@ -100,6 +106,7 @@ export function parseScanResult(text: string, today = new Date().toISOString().s
       category: data.category ? category : (entries[0]?.category || category),
       date,
       ...(tax && tax > 0 ? { tax: round2(tax) } : {}),
+      ...(docCurrency ? { currency: docCurrency } : {}),
     }];
   }
   return entries;

@@ -487,7 +487,6 @@ function AppContent() {
   // Multi-currency support - auto-detect from device locale
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
   const [currency, setCurrency] = useState<string>(() => detectDeviceCurrency());
-  const currencySymbol = getCurrencySymbol(currency);
   
   // Dual currency budget support (USD & DOP) for top 2 tiers (Startup & Enterprise)
   const [budgetCurrency, setBudgetCurrency] = useState<'USD' | 'DOP'>('USD');
@@ -580,6 +579,13 @@ function AppContent() {
   const [showAuthModalDirectly, setShowAuthModalDirectly] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
   const [metricsTimeframe, setMetricsTimeframe] = useState<'monthly' | 'yearly'>('monthly');
+
+  // Multi-currency unification & clean isolation:
+  // For dual-currency tier users (Startup & Enterprise), activeCurrency follows budgetCurrency.
+  // For standard tier users, activeCurrency follows userProfile/preferences currency.
+  const hasDualAccess = canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed;
+  const activeCurrency = hasDualAccess ? budgetCurrency : currency;
+  const currencySymbol = getCurrencySymbol(activeCurrency);
   const [similarFilter, setSimilarFilter] = useState<{ query: string; type: 'expenditure' | 'saving' | 'all' } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -981,7 +987,7 @@ function AppContent() {
     setIsGeneratingInsight(true);
     try {
       const txSummary = filteredTx.slice(0, 30).map(t => `${t.description?.substring(0, 30)}:${formatCurrency(t.amount)}:${t.category?.substring(0, 15)}`).join("|");
-      const prompt = translations[language].aiInsightPrompt(txSummary, dateRangeStr);
+      const prompt = translations[language].aiInsightPrompt(txSummary, dateRangeStr, activeCurrency === 'DOP' ? 'Dominican Pesos (RD$ / DOP)' : activeCurrency);
       
       let insightText = '';
       try {
@@ -1206,12 +1212,13 @@ function AppContent() {
       const finalCategory = transactionCategory || category;
       const finalDate = transactionDate ? new Date(transactionDate).toISOString() : new Date().toISOString();
 
-      const newTx = {
+      const newTx: Transaction = {
         id: crypto.randomUUID(),
         amount: parseFloat(amount),
         description,
         category: finalCategory,
         date: finalDate,
+        currency: activeCurrency,
       };
 
       // Optimistic update
@@ -1334,7 +1341,8 @@ function AppContent() {
           amount: Math.abs(parseFloat(item.amount)) || 0,
           description: item.description || 'Scanned Item',
           category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
-          date: item.date || new Date().toISOString()
+          date: item.date || new Date().toISOString(),
+          currency: item.currency || activeCurrency,
         }));
 
         setPendingOcrTransactions(mappedScannedTxs);
@@ -1609,11 +1617,14 @@ function AppContent() {
     }
 
     try {
-      const newCat = {
+      const isDop = activeCurrency === 'DOP';
+      const parsedBudget = parseFloat(newCategoryBudget) || 0;
+      const newCat: Category = {
         id: crypto.randomUUID(),
         name: newCategoryName,
         color: newCategoryColor,
-        budget: parseFloat(newCategoryBudget) || 0,
+        budget: isDop ? 0 : parsedBudget,
+        budget_dop: isDop ? parsedBudget : undefined,
       };
 
       // Optimistic update
@@ -1639,7 +1650,20 @@ function AppContent() {
 
   const handleUpdateCategoryBudget = async (id: string, budget: number) => {
     try {
-      await db.updateCategoryBudget(id, budget);
+      const isDop = activeCurrency === 'DOP';
+      setCategories(prev => {
+        const updated = prev.map(c => {
+          if (c.id !== id) return c;
+          return isDop ? { ...c, budget_dop: budget } : { ...c, budget };
+        });
+        if (user) {
+          localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated));
+        }
+        return updated;
+      });
+      if (!isDop) {
+        await db.updateCategoryBudget(id, budget);
+      }
     } catch (error) {
       console.error('Error updating category budget:', error);
     }
@@ -1770,12 +1794,19 @@ function AppContent() {
   }, []);
 
   // Memoize filtered & sorted transactions to avoid recomputing on every render
+  // Filters strictly by the selected active currency to keep US$ and DOP completely separate
   const filteredTransactions = useMemo(() => {
     const query = searchQuery.toLowerCase();
     const simQuery = similarFilter?.query.toLowerCase() || '';
 
     return transactions
       .filter(tx => {
+        // Strict separation: If user has dual-currency tier or selected DOP/USD,
+        // transactions are partitioned strictly by their currency.
+        // If tx.currency is not set, default to USD.
+        const txCurrency = tx.currency || 'USD';
+        if (txCurrency !== activeCurrency) return false;
+
         const date = new Date(tx.date);
         const start = startDate ? new Date(startDate) : null;
         const end = endDate ? new Date(endDate) : null;
@@ -1814,7 +1845,7 @@ function AppContent() {
         }
         return 0;
       });
-  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig, similarFilter]);
+  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig, similarFilter, activeCurrency]);
 
   const totalPages = useMemo(() => Math.ceil(filteredTransactions.length / itemsPerPage), [filteredTransactions.length, itemsPerPage]);
   const paginatedTransactions = useMemo(() => filteredTransactions.slice(
@@ -1830,8 +1861,8 @@ function AppContent() {
   }, [country, numberFormat]);
 
   const formatCurrency = useCallback(
-    (amount: number | string) => formatCurrencyValue(amount, currency, displayLocale || undefined),
-    [currency, displayLocale]
+    (amount: number | string) => formatCurrencyValue(amount, activeCurrency, displayLocale || undefined),
+    [activeCurrency, displayLocale]
   );
 
   // Memoize all financial metrics in a single pass (supports Monthly and Yearly views)
@@ -2173,8 +2204,20 @@ function AppContent() {
 
             {/* 📊 KEY METRICS (Supports Monthly & Yearly at a Glance) */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Financial Snapshot</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Financial Snapshot</span>
+                  {hasDualAccess && (
+                    <span className={cn(
+                      "text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider",
+                      activeCurrency === 'DOP'
+                        ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                        : "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                    )}>
+                      {activeCurrency === 'DOP' ? '🇩🇴 DOP (RD$)' : '🇺🇸 USD ($)'}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-0.5 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
                   <button
                     type="button"
@@ -2392,16 +2435,16 @@ function AppContent() {
                 ))
               ) : (
               categories
-              .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos' && cat.budget > 0)
+              .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos')
+              .filter(cat => (activeCurrency === 'DOP' ? (cat.budget_dop || (cat.budget > 0 ? cat.budget * DOP_EXCHANGE_RATE : 0)) : cat.budget) > 0)
               .map(cat => {
-                const spentRaw = currentMonthSpendingByCategory[cat.name] || 0;
-                // If DOP budget is active, convert from base USD to DOP for display
-                const rateMultiplier = budgetCurrency === 'DOP' ? DOP_EXCHANGE_RATE : 1;
-                const displayBudget = cat.budget * rateMultiplier;
-                const displaySpent = spentRaw * rateMultiplier;
-                const displayCurrency = budgetCurrency === 'DOP' ? 'DOP' : currency;
+                const displaySpent = currentMonthSpendingByCategory[cat.name] || 0;
+                // Dedicated separate budget: if in DOP, use dedicated DOP budget or fallback
+                const displayBudget = activeCurrency === 'DOP' 
+                  ? (cat.budget_dop ?? (cat.budget > 0 ? cat.budget * DOP_EXCHANGE_RATE : 0))
+                  : cat.budget;
 
-                const progress = Math.min((displaySpent / displayBudget) * 100, 100);
+                const progress = displayBudget > 0 ? Math.min((displaySpent / displayBudget) * 100, 100) : 0;
                 const isOver = displaySpent > displayBudget;
                 
                 return (
@@ -2417,7 +2460,7 @@ function AppContent() {
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
                         <span className="font-bold text-gray-900 dark:text-slate-100">{(t.categories_list as any)[cat.name] || cat.name}</span>
-                        {budgetCurrency === 'DOP' && (
+                        {activeCurrency === 'DOP' && (
                           <span className="text-[10px] font-bold text-blue-600 bg-blue-50 dark:bg-blue-900/30 dark:text-blue-300 px-1.5 py-0.5 rounded">RD$</span>
                         )}
                       </div>
@@ -2442,15 +2485,15 @@ function AppContent() {
                       </div>
                       <div className="flex justify-between text-[10px] sm:text-xs">
                         <span className="text-gray-500 dark:text-slate-400">
-                          {t.spent}: {formatCurrencyValue(displaySpent, displayCurrency, displayLocale || undefined)}
+                          {t.spent}: {formatCurrency(displaySpent)}
                         </span>
                         <span className="text-gray-900 dark:text-slate-200 font-bold">
-                          {t.monthlyBudget}: {formatCurrencyValue(displayBudget, displayCurrency, displayLocale || undefined)}
+                          {t.monthlyBudget}: {formatCurrency(displayBudget)}
                         </span>
                       </div>
                       {isOver && (
                         <p className="text-[10px] font-bold text-rose-500 uppercase tracking-wider">
-                          {t.overspent} by {formatCurrencyValue(displaySpent - displayBudget, displayCurrency, displayLocale || undefined)}
+                          {t.overspent} by {formatCurrency(displaySpent - displayBudget)}
                         </p>
                       )}
                     </div>
@@ -2518,7 +2561,7 @@ function AppContent() {
                 </div>
 
                 <button 
-                  onClick={() => generateAIInsights(transactions, insightStartDate, insightEndDate)}
+                  onClick={() => generateAIInsights(filteredTransactions, insightStartDate, insightEndDate)}
                   disabled={isGeneratingInsight || !insightStartDate || !insightEndDate}
                   className="w-full mb-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -3108,7 +3151,7 @@ function AppContent() {
               {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
                 <div id="tutorial-tax-report" className="min-w-0 col-span-1 sm:col-span-2 xl:col-span-2">
                   <TaxReportCenter
-                    transactions={transactions}
+                    transactions={filteredTransactions}
                     totalIncome={totalIncome}
                     totalExpenses={totalExpenses}
                     currencySymbol={currencySymbol}

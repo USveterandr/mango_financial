@@ -122,8 +122,8 @@ export const translations = {
     },
     categorizePrompt: (description: string, amount: string, categories: string, symbol: string = '$') =>
       `Categorize this transaction: "${description}" for ${symbol}${amount}. Respond ONLY with one of these exact words: ${categories}.`,
-    aiInsightPrompt: (summary: string, dateRangeStr: string) =>
-      `Analyze these transactions ${dateRangeStr} and provide a detailed financial insight. Identify spending trends, suggest potential budget adjustments, and offer actionable advice (max 3-4 sentences) in English: ${summary}`,
+    aiInsightPrompt: (summary: string, dateRangeStr: string, currencyName: string = 'USD') =>
+      `Analyze these transactions in ${currencyName} ${dateRangeStr} and provide a detailed financial insight. IMPORTANT: All amounts are in ${currencyName}. Do NOT use any other currency symbol. Identify spending trends, suggest potential budget adjustments, and offer actionable advice (max 3-4 sentences) in English: ${summary}`,
     scanReceipt: "Scan Document",
     scanning: "Scanning...",
     scanPrompt: (categories: string) =>
@@ -398,8 +398,8 @@ export const translations = {
     },
     categorizePrompt: (description: string, amount: string, categories: string, symbol: string = '$') =>
       `Categoriza esta transacción: "${description}" por ${symbol}${amount}. Responde ÚNICAMENTE con una de estas palabras exactas: ${categories}.`,
-    aiInsightPrompt: (summary: string, dateRangeStr: string) =>
-      `Analiza estas transacciones ${dateRangeStr} y proporciona una perspectiva financiera detallada. Identifica tendencias de gasto, sugiere posibles ajustes de presupuesto y ofrece consejos prácticos (máximo 3-4 oraciones) en español: ${summary}`,
+    aiInsightPrompt: (summary: string, dateRangeStr: string, currencyName: string = 'DOP') =>
+      `Analiza estas transacciones expresadas en ${currencyName} ${dateRangeStr} y proporciona una perspectiva financiera detallada. IMPORTANTE: Todos los montos están expresados exclusivamente en ${currencyName}. No mezcles ni menciones otras monedas. Identifica tendencias de gasto, sugiere posibles ajustes de presupuesto y ofrece consejos prácticos (máximo 3-4 oraciones) en español: ${summary}`,
     scanReceipt: "Escanear Documento",
     scanning: "Escaneando...",
     scanPrompt: (categories: string) =>
