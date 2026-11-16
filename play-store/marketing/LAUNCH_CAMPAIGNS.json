@@ -1,0 +1,25 @@
+{
+  "productHunt": {
+    "tagline": "The AI financial copilot that calculates your real runway & cuts waste",
+    "shortDescription": "Track net worth, calculate runway freedom, automate 1099 taxes, and consult Enrique—your personal AI financial advisor.",
+    "firstComment": "Hey Product Hunt community! 👋\n\nWe built **Mango** because managing personal runway and business finances shouldn't require 5 spreadsheets and an expensive accountant.\n\nMost budgeting apps tell you what you spent *last month*. Mango tells you **how many months of runway you have left**, flags silent subscription leaks before they compound, and uses **Enrique (our AI copilot)** to deliver proactive, actionable financial fixes.\n\nHere is what's live today:\n🥭 **Runway & Freedom Number**: Live burn rate calculation down to the day.\n🤖 **Enrique AI Assistant**: Chat with your finances in plain English or Spanish.\n💼 **Tax Vault & 1099 Generator**: 1-click contractor tax summaries and audit defense records.\n⚡ **Enterprise Suite**: Client invoicing with Stripe, payroll scheduling, and team roster.\n\nWe'd love your feedback! Try it free: https://mango.isaac-trinidad.work"
+  },
+  "twitterThread": [
+    "1/ Most founders and freelancers die because they don't know their real runway.\n\nHere is how to calculate your true survival buffer in 30 seconds with @MangoFinancial 🧵👇",
+    "2/ Burn rate is rarely linear.\n\nHidden software subscriptions, seasonal fees, and surprise contractor payouts silently drain 15-25% of monthly revenue.\n\nMango tracks your burn velocity in real-time and computes your \"Freedom Number\"—how many months you can survive with zero income.",
+    "3/ Meet Enrique: our AI financial copilot.\n\nInstead of digging through tables, ask Enrique:\n• \"Where did $1,200 disappear to this week?\"\n• \"How much estimated tax do I owe for Q2?\"\n• \"Can I afford to hire a contractor right now?\"",
+    "4/ Tax season shouldn't be a nightmare.\n\nMango automatically categorizes deductions, estimates quarterly tax liabilities, and generates 1099-NEC forms with audit-ready proof.",
+    "5/ Mango is live on Web, PWA, and coming to Google Play.\n\nGet total financial clarity today: https://mango.isaac-trinidad.work\n\nRT if you care about financial freedom! 🥭🚀"
+  ],
+  "linkedinPost": "Cash flow is the oxygen of your business. If you run out of oxygen, nothing else matters.\n\nMost financial apps show you pretty retrospective graphs. But retrospect doesn't protect your runway.\n\nThat is why we built Mango (https://mango.isaac-trinidad.work):\n✅ Real-time Cash Burn & Runway Freedom Score\n✅ Enrique: AI Financial Copilot for instant diagnostics\n✅ Automated 1099 contractor reports & Tax Vault\n✅ Invoicing & payroll built for lean teams\n\nIf you are a founder, contractor, or business owner, what is the #1 financial metric you check every morning?\n\n#fintech #startups #personalfinance #entrepreneurship #cashflow #AI",
+  "redditPost": {
+    "subreddits": [
+      "r/sideproject",
+      "r/entrepeneur",
+      "r/personalfinance",
+      "r/freelance"
+    ],
+    "title": "I built an AI-powered financial runway tracker and 1099 tax assistant (Mango)",
+    "body": "Hey everyone,\n\nLike many freelancers and builders, I was frustrated by existing budgeting tools that only look backward at past expenses rather than forward at cash runway.\n\nI built Mango (https://mango.isaac-trinidad.work) to solve this:\n1. Calculates your 'Runway Freedom' score—telling you exactly how many months you can operate.\n2. Enrique, an integrated AI assistant that analyzes spending leaks and gives practical advice.\n3. Automated tax calculation, deductible expense categorizer, and contractor 1099 generator.\n4. Client invoicing and payroll tools.\n\nIt's live as a responsive web app and PWA, and we're preparing the Google Play Store release.\n\nWould love any thoughts on the UI and features!"
+  }
+}
