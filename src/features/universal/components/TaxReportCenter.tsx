@@ -127,50 +127,53 @@ export function TaxReportCenter({
         </div>
       </div>
 
-      {/* Quick Tax Tools - Fixed grid layout */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* Quick Tax Tools */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
         <motion.button
           whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
+          whileTap={{ scale: 0.97 }}
           onClick={() => onOpenFeature?.('taxCalculator')}
-          className="flex items-center gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-blue-100 shadow-sm hover:shadow-md transition-all min-w-0"
+          className="flex items-center gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-blue-100 hover:border-blue-300 shadow-xs hover:shadow-md transition-all text-left group w-full cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-blue-400"
+          type="button"
         >
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-blue-100 flex items-center justify-center shrink-0">
-            <Calculator size={20} className="text-blue-600 sm:w-6 sm:h-6" />
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-blue-50 group-hover:bg-blue-100 flex items-center justify-center shrink-0 transition-colors">
+            <Calculator size={20} className="text-blue-600 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-left min-w-0 flex-1">
-            <p className="font-bold text-blue-900 text-sm sm:text-base truncate">Tax Calculator</p>
-            <p className="text-[11px] sm:text-xs text-blue-500 truncate">Estimate quarterly</p>
+          <div className="min-w-0 flex-1">
+            <p className="font-bold text-blue-950 text-sm truncate">Tax Calculator</p>
+            <p className="text-xs text-blue-600/80 truncate">Estimate quarterly</p>
           </div>
         </motion.button>
 
         <motion.button
           whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
+          whileTap={{ scale: 0.97 }}
           onClick={() => onOpenFeature?.('generator1099')}
-          className="flex items-center gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow-md transition-all min-w-0"
+          className="flex items-center gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-emerald-100 hover:border-emerald-300 shadow-xs hover:shadow-md transition-all text-left group w-full cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-emerald-400"
+          type="button"
         >
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-emerald-100 flex items-center justify-center shrink-0">
-            <TrendingUp size={20} className="text-emerald-600 sm:w-6 sm:h-6" />
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-50 group-hover:bg-emerald-100 flex items-center justify-center shrink-0 transition-colors">
+            <TrendingUp size={20} className="text-emerald-600 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-left min-w-0 flex-1">
-            <p className="font-bold text-emerald-900 text-sm sm:text-base truncate">1099 Generator</p>
-            <p className="text-[11px] sm:text-xs text-emerald-500 truncate">For contractors</p>
+          <div className="min-w-0 flex-1">
+            <p className="font-bold text-emerald-950 text-sm truncate">1099 Generator</p>
+            <p className="text-xs text-emerald-600/80 truncate">For contractors</p>
           </div>
         </motion.button>
 
         <motion.button
           whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
+          whileTap={{ scale: 0.97 }}
           onClick={() => onOpenFeature?.('auditPrep')}
-          className="flex items-center gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-amber-100 shadow-sm hover:shadow-md transition-all min-w-0"
+          className="flex items-center gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-amber-100 hover:border-amber-300 shadow-xs hover:shadow-md transition-all text-left group w-full cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-400"
+          type="button"
         >
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-amber-100 flex items-center justify-center shrink-0">
-            <AlertCircle size={20} className="text-amber-600 sm:w-6 sm:h-6" />
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-amber-50 group-hover:bg-amber-100 flex items-center justify-center shrink-0 transition-colors">
+            <AlertCircle size={20} className="text-amber-600 group-hover:scale-110 transition-transform" />
           </div>
-          <div className="text-left min-w-0 flex-1">
-            <p className="font-bold text-amber-900 text-sm sm:text-base truncate">Audit Prep</p>
-            <p className="text-[11px] sm:text-xs text-amber-500 truncate">Organize records</p>
+          <div className="min-w-0 flex-1">
+            <p className="font-bold text-amber-950 text-sm truncate">Audit Prep</p>
+            <p className="text-xs text-amber-600/80 truncate">Organize records</p>
           </div>
         </motion.button>
       </div>
