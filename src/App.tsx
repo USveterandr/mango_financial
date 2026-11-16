@@ -32,6 +32,7 @@ import { DepartmentalBuckets } from './features/enterprise/components/Department
 import { ReceiptScanner } from './features/enterprise/components/ReceiptScanner';
 import { FridayFinanceMeeting } from './features/family/components/FridayFinanceMeeting';
 import { WelcomeOnboarding, type OnboardingData } from './components/onboarding/WelcomeOnboarding';
+import { LandingPage } from './components/LandingPage';
 import { TaxCalculator } from './features/universal/components/TaxCalculator';
 import { Generator1099 } from './features/universal/components/Generator1099';
 import { AuditPrep } from './features/universal/components/AuditPrep';
@@ -576,6 +577,7 @@ function AppContent() {
   const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
+  const [showAuthModalDirectly, setShowAuthModalDirectly] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -1926,20 +1928,32 @@ function AppContent() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
-        <div className="w-full max-w-md">
-          <div className="text-center mb-6">
-            <div className="w-16 h-16 flex items-center justify-center mx-auto mb-4">
-              <MangoLogo size={64} title="Mango" />
+      <div className="min-h-screen bg-[#070B14]">
+        <LandingPage 
+          onGetStarted={() => setShowAuthModalDirectly(true)}
+          onSignIn={() => setShowAuthModalDirectly(true)}
+        />
+
+        {/* Auth Modal Overlay */}
+        {showAuthModalDirectly && (
+          <div 
+            className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md"
+            onClick={() => setShowAuthModalDirectly(false)}
+          >
+            <div 
+              className="w-full max-w-md relative"
+              onClick={e => e.stopPropagation()}
+            >
+              <button 
+                onClick={() => setShowAuthModalDirectly(false)}
+                className="absolute top-4 right-4 z-10 p-2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+              <AuthModal />
             </div>
-            <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
-            <p className="text-sm text-gray-500 mt-1 font-medium">Your Money, AI-Powered.</p>
           </div>
-          <AuthModal />
-          <div className="mt-4">
-            <InstallAppButton strings={t.install} variant="wide" />
-          </div>
-        </div>
+        )}
       </div>
     );
   }
