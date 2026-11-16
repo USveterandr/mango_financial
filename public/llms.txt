@@ -5,7 +5,7 @@
 ## Pages
 
 - [Mango app](https://mango.isaac-trinidad.work/): Sign in and use the app.
-- [About Mango](https://mango.isaac-trinidad.work/landing.html): What Mango does, features, and pricing.
+- [About Mango](https://mango.isaac-trinidad.work/landing): What Mango does, features, and pricing.
 
 ## Features
 
