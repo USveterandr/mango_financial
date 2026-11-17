@@ -1,25 +1,36 @@
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  ShieldCheck, 
-  Sparkles, 
-  TrendingUp, 
-  Calculator, 
-  Receipt, 
-  ArrowRight, 
-  CheckCircle2, 
-  Flame, 
-  Clock, 
-  Users, 
-  FileText, 
-  Lock, 
-  Star, 
-  Zap, 
+import React, { useEffect, useState } from 'react';
+import {
+  Sparkles,
+  TrendingUp,
+  Calculator,
+  ArrowRight,
+  CheckCircle2,
+  FileText,
+  Zap,
   ChevronRight,
   Globe2,
-  AlertCircle
 } from 'lucide-react';
+import { PLAN_FEATURES, PLAN_PRICES } from '../config/plans';
 import { MangoLogo } from './MangoLogo';
+
+const SUPPORT_EMAIL = 'isaac@isaac-trinidad.com';
+
+// Display names for the plans, in the order they are shown.
+const PLAN_ORDER: { id: string; name: string }[] = [
+  { id: 'solo', name: 'Solo Saver' },
+  { id: 'family', name: 'Family Finance' },
+  { id: 'startup', name: 'Startup Sage' },
+  { id: 'enterprise', name: 'Enterprise Edge' },
+];
+const FEATURED_PLAN_ID = 'family';
+
+// What /api/promo/mango12 returns when the MANGO12 coupon is live and capped.
+interface PromoStatus {
+  code: string;
+  total: number;
+  remaining: number;
+  months: number | null;
+}
 
 interface LandingPageProps {
   onGetStarted: () => void;
@@ -27,47 +38,39 @@ interface LandingPageProps {
 }
 
 export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
-  // Live FOMO countdown timer (resets to 14m 59s to keep urgency high)
-  const [timeLeft, setTimeLeft] = useState(14 * 60 + 59);
-  const [spotsLeft, setSpotsLeft] = useState(4);
-  const [recentNotification, setRecentNotification] = useState<{ name: string; city: string; action: string } | null>(null);
+  // Launch promo counter. The numbers come from the coupon in Stripe; if the
+  // lookup fails or the promo is not running, the banner shows the trial only.
+  const [promo, setPromo] = useState<PromoStatus | null>(null);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setTimeLeft(prev => (prev > 0 ? prev - 1 : 14 * 60 + 59));
-    }, 1000);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    fetch('/api/promo/mango12')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (cancelled || !data || data.available !== true) return;
+        if (typeof data.total !== 'number' || typeof data.remaining !== 'number' || data.remaining <= 0) return;
+        setPromo({ code: String(data.code), total: data.total, remaining: data.remaining, months: typeof data.months === 'number' ? data.months : null });
+      })
+      .catch(() => {
+        // No counter without real numbers.
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  // Real-time FOMO social proof toast
-  useEffect(() => {
-    const notifications = [
-      { name: 'Carlos M.', city: 'Santo Domingo', action: 'claimed 1-Year Free Access' },
-      { name: 'Sarah K.', city: 'Miami, FL', action: 'unlocked Enterprise 12-Doc Upload' },
-      { name: 'Miguel R.', city: 'Santiago', action: 'generated automated 1099 Tax Vault' },
-      { name: 'David L.', city: 'Austin, TX', action: 'calculated 290-day cash runway' },
-    ];
-    let idx = 0;
-    const interval = setInterval(() => {
-      setRecentNotification(notifications[idx]);
-      idx = (idx + 1) % notifications.length;
-      setTimeout(() => setRecentNotification(null), 4500);
-    }, 9000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const minutes = Math.floor(timeLeft / 60);
-  const seconds = timeLeft % 60;
 
   return (
     <div className="min-h-screen bg-[#070B14] text-white selection:bg-amber-400 selection:text-black overflow-x-hidden relative">
-      {/* Top Urgency Banner */}
-      <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white text-xs sm:text-sm font-black py-2.5 px-4 text-center tracking-wide flex items-center justify-center gap-2 shadow-lg sticky top-0 z-50">
-        <Flame size={16} className="animate-bounce text-amber-200" />
-        <span>LIMITED FOUNDER OFFER: First 15 Users Get 1 Year Free. Only <span className="underline decoration-white font-extrabold">{spotsLeft} spots left</span>!</span>
-        <div className="bg-black/30 backdrop-blur-xs px-2.5 py-0.5 rounded-full font-mono text-xs border border-white/20">
-          {String(minutes).padStart(2, '0')}:{String(seconds).padStart(2, '0')}
-        </div>
+      {/* Offer banner */}
+      <div className="bg-slate-900 border-b border-white/10 text-slate-200 text-xs sm:text-sm font-semibold py-2.5 px-4 text-center">
+        {promo && promo.months ? (
+          <span>
+            First {promo.total} subscribers get {promo.months} months free with code{' '}
+            <strong className="text-amber-300">{promo.code}</strong>. {promo.remaining} of {promo.total} left.
+          </span>
+        ) : (
+          <span>Try any plan free for 7 days. No card needed to start.</span>
+        )}
       </div>
 
       {/* Navigation */}
@@ -78,24 +81,24 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
             <span className="text-xl font-black tracking-tight bg-gradient-to-r from-white via-amber-100 to-amber-400 bg-clip-text text-transparent">
               Mango
             </span>
-            <span className="text-[10px] ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
+            <span className="hidden sm:inline text-[10px] ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
               AI 2.0
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 sm:gap-4">
+        <div className="flex items-center gap-1 sm:gap-4">
           <button 
             onClick={onSignIn}
-            className="text-xs sm:text-sm font-bold text-gray-300 hover:text-white transition-colors cursor-pointer px-3 py-1.5"
+            className="text-xs sm:text-sm font-bold text-gray-300 hover:text-white transition-colors cursor-pointer px-3 py-2.5 whitespace-nowrap"
           >
             Sign In
           </button>
           <button 
             onClick={onGetStarted}
-            className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-xs sm:text-sm px-4 sm:px-5 py-2.5 rounded-xl shadow-lg shadow-amber-500/25 transition-all transform hover:scale-105 active:scale-95 cursor-pointer flex items-center gap-1.5"
+            className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-xs sm:text-sm px-4 sm:px-5 py-2.5 rounded-xl shadow-lg shadow-amber-500/25 transition-all transform hover:scale-105 active:scale-95 cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
           >
-            <span>Claim Free Year</span>
+            <span>Start Free Trial</span>
             <ArrowRight size={15} />
           </button>
         </div>
@@ -130,7 +133,7 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
               onClick={onGetStarted}
               className="w-full sm:w-auto bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 font-black text-base px-8 py-4 rounded-2xl shadow-xl shadow-amber-500/30 transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer flex items-center justify-center gap-2 group"
             >
-              <span>Get Started Free — No Card Needed</span>
+              <span>Start Free Trial</span>
               <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
             </button>
           </div>
@@ -138,31 +141,16 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
           {/* Micro trust indicators */}
           <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-8 pt-3 text-xs text-slate-400 font-medium">
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 size={15} className="text-emerald-400" /> Free 7-Day Trial On All Plans
+              <CheckCircle2 size={15} className="text-emerald-400" /> 7-Day Free Trial, No Card Needed
             </span>
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 size={15} className="text-emerald-400" /> Bank-Grade 256-Bit TLS Security
+              <CheckCircle2 size={15} className="text-emerald-400" /> Encrypted Connection (TLS)
             </span>
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 size={15} className="text-emerald-400" /> Cancel Anytime In 1 Click
+              <CheckCircle2 size={15} className="text-emerald-400" /> Cancel Anytime
             </span>
           </div>
 
-          {/* Social Proof Stars */}
-          <div className="pt-6 flex items-center justify-center gap-3">
-            <div className="flex -space-x-2">
-              <img className="w-8 h-8 rounded-full border-2 border-[#070B14]" src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces" alt="user" />
-              <img className="w-8 h-8 rounded-full border-2 border-[#070B14]" src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces" alt="user" />
-              <img className="w-8 h-8 rounded-full border-2 border-[#070B14]" src="https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&h=100&fit=crop&crop=faces" alt="user" />
-              <img className="w-8 h-8 rounded-full border-2 border-[#070B14]" src="https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100&h=100&fit=crop&crop=faces" alt="user" />
-            </div>
-            <div className="text-left">
-              <div className="flex text-amber-400 text-xs">
-                {'★'.repeat(5)}
-              </div>
-              <p className="text-[11px] text-slate-400">Loved by 1,200+ founders, freelancers & contractors</p>
-            </div>
-          </div>
         </div>
 
         {/* Hero Interactive App Mockup Preview */}
@@ -234,6 +222,7 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
               </div>
             </div>
           </div>
+          <p className="relative text-center text-xs text-slate-500 mt-3">Example screen with sample data.</p>
         </div>
 
         {/* Feature Highlights Grid */}
@@ -290,24 +279,75 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
           </div>
         </div>
 
-        {/* Final FOMO Urgency Card */}
+        {/* Pricing */}
+        <section id="pricing" aria-labelledby="pricing-heading" className="mt-24">
+          <div className="text-center max-w-2xl mx-auto mb-12">
+            <h2 id="pricing-heading" className="text-3xl sm:text-4xl font-black text-white">
+              Simple Monthly Pricing
+            </h2>
+            <p className="text-slate-400 mt-2 text-sm sm:text-base">
+              Every plan starts with a 7-day free trial. No card needed to start, and you can cancel anytime.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            {PLAN_ORDER.map(({ id, name }) => {
+              const price = PLAN_PRICES[id];
+              const details = PLAN_FEATURES[id];
+              const featured = id === FEATURED_PLAN_ID;
+              return (
+                <div
+                  key={id}
+                  className={`flex flex-col rounded-2xl p-6 border ${
+                    featured ? 'bg-slate-900 border-amber-500/60' : 'bg-slate-900/60 border-white/10'
+                  }`}
+                >
+                  <h3 className="font-bold text-lg text-white">{name}</h3>
+                  <p className="text-xs text-slate-400 mt-1">{price.tagline}</p>
+                  <p className="mt-4">
+                    <span className="text-4xl font-black text-white">${price.monthly}</span>
+                    <span className="text-sm text-slate-400"> / month</span>
+                  </p>
+                  <ul className="mt-5 space-y-2 text-sm text-slate-300 flex-1">
+                    {[details.users, details.bankAccounts, details.aiCapabilities, ...details.features].map(item => (
+                      <li key={item} className="flex items-start gap-2">
+                        <CheckCircle2 size={16} className="text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <button
+                    onClick={onGetStarted}
+                    aria-label={`Start free trial of ${name}`}
+                    className={`mt-6 w-full font-black text-sm px-5 py-3 rounded-xl transition-colors cursor-pointer ${
+                      featured
+                        ? 'bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 text-slate-950 hover:from-amber-300 hover:to-orange-400'
+                        : 'bg-white/10 text-white hover:bg-white/20'
+                    }`}
+                  >
+                    Start Free Trial
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Closing call to action */}
         <div className="mt-20 bg-gradient-to-br from-amber-600 via-orange-600 to-amber-700 rounded-3xl p-8 sm:p-12 text-center text-white relative overflow-hidden shadow-2xl">
           <div className="relative z-10 max-w-2xl mx-auto space-y-5">
-            <span className="bg-black/30 text-amber-200 text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wider border border-white/20">
-              Only {spotsLeft} Spots Remaining
-            </span>
             <h2 className="text-3xl sm:text-5xl font-black tracking-tight">
-              Start Your Free Year of Mango Today
+              Start Your 7-Day Free Trial
             </h2>
             <p className="text-white/90 text-sm sm:text-base">
-              Lock in early-bird pricing and full Enterprise capabilities before this promotional cohort closes.
+              Full access to the plan you pick for 7 days. No card needed to start.
             </p>
             <div className="pt-2">
               <button
                 onClick={onGetStarted}
                 className="bg-slate-950 hover:bg-slate-900 text-amber-400 font-black text-base px-10 py-4 rounded-2xl shadow-2xl transition-all transform hover:scale-105 active:scale-95 cursor-pointer inline-flex items-center gap-2"
               >
-                <span>Claim Your Account Free</span>
+                <span>Start Free Trial</span>
                 <ArrowRight size={18} />
               </button>
             </div>
@@ -315,27 +355,17 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
         </div>
       </main>
 
-      {/* Real-time FOMO Notification Toast */}
-      <AnimatePresence>
-        {recentNotification && (
-          <motion.div
-            initial={{ opacity: 0, x: -50, y: 20 }}
-            animate={{ opacity: 1, x: 0, y: 0 }}
-            exit={{ opacity: 0, x: -50 }}
-            className="fixed bottom-6 left-6 z-50 bg-slate-900/95 border border-white/20 text-white p-3.5 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-3 max-w-sm"
-          >
-            <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
-              <Zap size={18} />
-            </div>
-            <div className="text-xs">
-              <p className="font-bold text-white">
-                {recentNotification.name} <span className="text-slate-400 font-normal">from {recentNotification.city}</span>
-              </p>
-              <p className="text-amber-300 font-medium">just {recentNotification.action}</p>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <footer className="border-t border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-slate-400">
+          <p>&copy; {new Date().getFullYear()} Mango Budget Tracker</p>
+          <nav aria-label="Footer" className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+            <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
+            <a href="/privacy.html" className="hover:text-white transition-colors">Privacy</a>
+            <a href="/terms.html" className="hover:text-white transition-colors">Terms</a>
+            <a href={`mailto:${SUPPORT_EMAIL}`} className="hover:text-white transition-colors">Contact</a>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }
