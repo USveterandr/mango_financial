@@ -576,6 +576,7 @@ function AppContent() {
   const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
+  const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
   const [showAuthModalDirectly, setShowAuthModalDirectly] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
   const [metricsTimeframe, setMetricsTimeframe] = useState<'monthly' | 'yearly'>('monthly');
@@ -673,6 +674,77 @@ function AppContent() {
       setUserProfile(null);
     }
   }, [isAuthReady, user, language]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't trigger shortcuts if user is typing in an input, textarea or select
+      const activeElement = document.activeElement;
+      const isInput = activeElement && (
+        activeElement.tagName === 'INPUT' ||
+        activeElement.tagName === 'TEXTAREA' ||
+        activeElement.tagName === 'SELECT' ||
+        (activeElement as HTMLElement).isContentEditable
+      );
+
+      // Escape always closes topmost open modal regardless of focus
+      if (e.key === 'Escape') {
+        setIsAddTransactionModalOpen(false);
+        setIsShortcutsHelpOpen(false);
+        setIsCategoryModalOpen(false);
+        setIsHelpOpen(false);
+        setIsPricingModalOpen(false);
+        setIsPreferencesOpen(false);
+        setIsChatOpen(false);
+        setIsMoneyToolsOpen(false);
+        setIsTaxCalculatorOpen(false);
+        setIs1099GeneratorOpen(false);
+        setIsAuditPrepOpen(false);
+        setIsDepartmentalBucketsOpen(false);
+        setIsReceiptScannerOpen(false);
+        setIsFridayMeetingOpen(false);
+        setEditingTransaction(null);
+        return;
+      }
+
+      if (isInput) return;
+
+      // 'n' or 'N': Quick New Transaction modal
+      if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsAddTransactionModalOpen(prev => !prev);
+      }
+
+      // '/' : Focus transaction search bar
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        const searchInput = document.getElementById('transaction-search-input');
+        if (searchInput) {
+          searchInput.focus();
+        }
+      }
+
+      // 'm' or 'M': Open Money Tools Hub
+      if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsMoneyToolsOpen(prev => !prev);
+      }
+
+      // 'c' or 'C': Toggle Gemini AI Chatbot
+      if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsChatOpen(prev => !prev);
+      }
+
+      // '?' or 'Shift + /': Toggle Keyboard Shortcuts Help
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setIsShortcutsHelpOpen(prev => !prev);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   useEffect(() => {
     if (chatEndRef.current) {
@@ -2278,9 +2350,9 @@ function AppContent() {
                   {t.fixMyBudget}
                 </button>
               </div>
-              {/* Hypnotic Gradient Blobs */}
-              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/10 blur-[80px] animate-pulse" />
-              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-violet-500/10 blur-[80px] animate-pulse" />
+              {/* Clean Subtle Accents */}
+              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/5 blur-[50px] pointer-events-none" />
+              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-amber-500/5 blur-[50px] pointer-events-none" />
             </motion.div>
             )}
             </AnimatePresence>
@@ -2470,51 +2542,6 @@ function AppContent() {
                   )}
                 </button>
               </div>
-            </div>
-            
-            <div className="flex flex-col items-start sm:items-end gap-1.5">
-              <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-100 dark:border-slate-800 shadow-sm">
-                {Object.keys(THEMES).map((prof) => {
-                  const Icon = THEMES[prof].icon;
-                  return (
-                    <motion.button
-                      key={prof}
-                      whileTap={{ scale: 0.9 }}
-                      whileHover={{ scale: 1.05 }}
-                      onClick={() => updateProfile({ profession: prof })}
-                      className={cn(
-                        "w-10 h-10 rounded-lg transition-all flex items-center justify-center",
-                        userProfile?.profession === prof 
-                          ? `${THEMES[prof].primary} text-white shadow-lg ${THEMES[prof].shadow}` 
-                          : `bg-white dark:bg-slate-800 ${THEMES[prof].text} hover:bg-gray-50 dark:hover:bg-slate-700 border border-gray-100 dark:border-slate-700`
-                      )}
-                      title={t[prof as keyof typeof t] as string}
-                    >
-                      <Icon size={18} />
-                    </motion.button>
-                  );
-                })}
-              </div>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex items-center gap-2">
-                {t.selectProfession}: 
-                <span className={cn("transition-colors duration-500", theme.text)}>
-                  {t[userProfile?.profession as keyof typeof t] as string}
-                </span>
-                {themeUpdateSuccess && (
-                  <motion.span 
-                    initial={{ opacity: 0, x: -5 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    className="text-emerald-500 lowercase font-medium"
-                  >
-                    ✓ updated
-                  </motion.span>
-                )}
-              </p>
-              {userProfile?.profession && (
-                <p className="text-[9px] text-gray-400 italic mr-1 max-w-45 text-right leading-tight">
-                  {(t.themeDescriptions as any)[userProfile.profession]}
-                </p>
-              )}
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
@@ -2838,18 +2865,28 @@ function AppContent() {
                 <div className="flex-1 min-w-50 relative">
                   <Filter size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
+                    id="transaction-search-input"
                     type="text"
-                    placeholder="Search expenditures, savings or vendors..."
+                    aria-label="Search expenditures, savings or vendors"
+                    placeholder="Search expenditures, savings or vendors... (Press '/' to search)"
                     value={searchQuery}
                     onChange={(e) => {
                       setSearchQuery(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="w-full pl-10 pr-4 py-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:text-slate-100 outline-none transition-all"
+                    className="w-full pl-10 pr-12 py-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:text-slate-100 outline-none transition-all"
                   />
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+                    {!searchQuery && (
+                      <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-bold text-gray-400 bg-gray-100 dark:bg-slate-700 rounded border border-gray-200 dark:border-slate-600">
+                        /
+                      </kbd>
+                    )}
+                  </div>
                   {searchQuery && (
                     <button
                       onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                     >
                       <X size={14} />
@@ -4577,6 +4614,65 @@ function AppContent() {
         onStartTutorial={() => setIsTutorialOpen(true)}
         onBrowseFeatures={() => setIsHelpOpen(true)}
       />
+
+      {/* Keyboard Shortcuts Cheatsheet Modal */}
+      <AnimatePresence>
+        {isShortcutsHelpOpen && (
+          <div 
+            className="fixed inset-0 z-110 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={() => setIsShortcutsHelpOpen(false)}
+          >
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              onClick={e => e.stopPropagation()}
+              className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 w-full max-w-md overflow-hidden"
+            >
+              <div className="p-5 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+                    <Sparkles size={18} />
+                  </div>
+                  <h3 className="font-bold text-lg text-gray-900 dark:text-white">Keyboard Shortcuts</h3>
+                </div>
+                <button 
+                  onClick={() => setIsShortcutsHelpOpen(false)}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-slate-200"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-5 space-y-3">
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Quick New Transaction</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">N</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Focus Transaction Search</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">/</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Open Money Tools Hub</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">M</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Toggle AI Financial Assistant</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">C</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Close Open Modal / Sheet</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">Esc</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Show Shortcuts Cheatsheet</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">?</kbd>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

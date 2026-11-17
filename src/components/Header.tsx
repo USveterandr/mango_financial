@@ -71,7 +71,7 @@ export function Header({
               <div className="w-10 h-10 flex items-center justify-center">
                 <MangoLogo size={36} />
               </div>
-              <span className="font-bold text-xl text-gray-900 dark:text-white hidden sm:inline-block">Mango</span>
+              <h1 className="font-bold text-xl text-gray-900 dark:text-white hidden sm:inline-block">Mango</h1>
             </div>
           </div>
 
