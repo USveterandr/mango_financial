@@ -5,10 +5,10 @@ import {
   Camera,
   CheckCircle2,
   ChevronRight,
+  FileText,
   Languages,
   Search,
   ShieldCheck,
-  TrendingDown,
   Zap,
 } from 'lucide-react';
 import { PLAN_FEATURES, PLAN_PRICES } from '../config/plans';
@@ -110,12 +110,12 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
         <div className="text-center max-w-4xl mx-auto space-y-6">
           {/* Eyebrow */}
           <p className="inline-flex items-center px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-amber-300 text-xs sm:text-sm font-bold">
-            Budgeting for one-income families
+            For freelancers, contractors and the self-employed
           </p>
 
           {/* Headline */}
           <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight leading-[1.08]">
-            One income.{' '}
+            Irregular income.{' '}
             <span className="bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 bg-clip-text text-transparent">
               Know how long
             </span>{' '}
@@ -124,7 +124,7 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
 
           {/* Subheading */}
           <p className="text-base sm:text-xl text-slate-300 max-w-2xl mx-auto font-normal leading-relaxed">
-            Mango turns your bills, spending and savings into one number: <strong className="text-white font-semibold">how many months your family is covered if the paychecks stop</strong>. Then it shows you where the money is leaking, so that number can grow.
+            Mango puts your personal and business money in one place and turns it into one number: <strong className="text-white font-semibold">how many months you can cover with no new income</strong>. It also estimates what to set aside for taxes, so April is not a surprise.
           </p>
 
           {/* Primary action */}
@@ -173,11 +173,11 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
               <div className="bg-gradient-to-br from-emerald-950/40 to-slate-900 border border-emerald-500/30 rounded-2xl p-5 space-y-3">
                 <p className="text-xs font-black text-emerald-400 uppercase tracking-wider">Freedom Number</p>
                 <div>
-                  <p className="text-4xl font-black text-white">2 <span className="text-base font-normal text-slate-400">months</span></p>
-                  <p className="text-xs text-slate-400 mt-1">How long you are covered with no income</p>
+                  <p className="text-4xl font-black text-white">3 <span className="text-base font-normal text-slate-400">months</span></p>
+                  <p className="text-xs text-slate-400 mt-1">Household and business costs covered with no new income</p>
                 </div>
                 <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                  <div className="bg-emerald-400 h-full w-[33%] rounded-full"></div>
+                  <div className="bg-emerald-400 h-full w-[50%] rounded-full"></div>
                 </div>
               </div>
 
@@ -196,16 +196,14 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
                 </div>
               </div>
 
-              {/* Card 3: Savings goal */}
+              {/* Card 3: Tax estimate */}
               <div className="bg-gradient-to-br from-amber-950/40 to-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-3">
-                <p className="text-xs font-black text-amber-300 uppercase tracking-wider">Emergency cushion</p>
+                <p className="text-xs font-black text-amber-300 uppercase tracking-wider">Estimated taxes</p>
                 <div>
-                  <p className="text-2xl font-black text-white">$640 <span className="text-base font-normal text-slate-400">of $1,000</span></p>
-                  <p className="text-xs text-slate-400 mt-1">Savings goal</p>
+                  <p className="text-2xl font-black text-white">$1,840</p>
+                  <p className="text-xs text-slate-400 mt-1">Estimated payment due January 15</p>
                 </div>
-                <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                  <div className="bg-amber-400 h-full w-[64%] rounded-full"></div>
-                </div>
+                <p className="text-xs text-slate-400">Based on your income so far and the tax rate you set</p>
               </div>
             </div>
           </div>
@@ -215,21 +213,20 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
         {/* Why it matters */}
         <div className="mt-24 max-w-3xl mx-auto text-center">
           <h2 className="text-3xl sm:text-4xl font-black text-white">
-            When it is all on you, a surprise bill is the whole month
+            When you are the business, every slow month is personal
           </h2>
           <p className="text-slate-300 mt-4 text-base sm:text-lg leading-relaxed">
-            Two in three parents had a major unexpected expense in the past year, and a car or home repair typically ran $1,000 to $1,999.
-            Mango will not make those bills disappear. It shows you how ready you are, and what to change this month to be more ready.
+            About half of small businesses say uneven cash flow is a financial challenge. When your income swings and nobody withholds your taxes, the question is not just what you spent. It is how long you can keep going.
           </p>
           <p className="text-xs text-slate-500 mt-3">
             Source:{' '}
             <a
-              href="https://www.federalreserve.gov/publications/2026-economic-well-being-of-us-households-in-2025-economic-hardships.htm"
+              href="https://www.fedsmallbusiness.org/reports/survey/2025/2025-report-on-employer-firms"
               target="_blank"
               rel="noopener noreferrer"
               className="underline hover:text-slate-300"
             >
-              Federal Reserve, Economic Well-Being of U.S. Households in 2025
+              Federal Reserve Banks, 2025 Report on Employer Firms
             </a>
           </p>
         </div>
@@ -238,20 +235,20 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
         <div className="mt-20">
           <div className="text-center max-w-2xl mx-auto mb-14">
             <h2 className="text-3xl sm:text-4xl font-black text-white">
-              Built for the parent who does it all
+              Built for the owner, not the accountant
             </h2>
             <p className="text-slate-400 mt-2 text-sm sm:text-base">
-              No spreadsheets. No judgment. Just a clear picture and a next step.
+              Mango is not bookkeeping software. It is your whole financial picture, personal and business, in one place.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {[
-              { icon: ShieldCheck, tone: 'bg-emerald-500/20 text-emerald-400', title: 'Your Freedom Number', body: 'One number that tells you how many months your family is covered with no income. Watch it move as you save and cut costs.' },
+              { icon: ShieldCheck, tone: 'bg-emerald-500/20 text-emerald-400', title: 'Your Freedom Number', body: 'How many months you can cover your household and business costs with no new income. Watch it move as you save and cut costs.' },
+              { icon: Calculator, tone: 'bg-purple-500/20 text-purple-400', title: 'Fewer tax surprises', body: 'Estimate what you may owe from your income so far, with a quarterly schedule for setting money aside. An estimate, not tax advice.' },
+              { icon: FileText, tone: 'bg-blue-500/20 text-blue-400', title: 'Invoices and clients', body: 'Create invoices for your clients, print or save them as PDF, and mark them paid. Included on Startup Sage and Enterprise Edge.' },
+              { icon: Camera, tone: 'bg-rose-500/20 text-rose-400', title: 'Snap it, skip the typing', body: 'Take a photo of a receipt or upload a bank statement and Mango fills in the transactions. No bank login needed.' },
               { icon: Search, tone: 'bg-amber-500/20 text-amber-400', title: 'Find the leaks', body: 'Mango spots subscriptions and repeat charges that add up, so you can cancel, downgrade, or keep them on purpose.' },
-              { icon: Camera, tone: 'bg-blue-500/20 text-blue-400', title: 'Snap it, skip the typing', body: 'Take a photo of a receipt or upload a bank statement and Mango fills in the transactions. No bank login needed.' },
-              { icon: TrendingDown, tone: 'bg-rose-500/20 text-rose-400', title: 'A plan for the debt', body: 'Compare payoff plans side by side and see the date you could be debt-free.' },
-              { icon: Calculator, tone: 'bg-purple-500/20 text-purple-400', title: 'No tax-time surprises', body: 'Estimate what you may owe and see a quarterly schedule for setting money aside.' },
               { icon: Languages, tone: 'bg-teal-500/20 text-teal-400', title: 'English y español', body: 'Use the app in English or Spanish, and switch any time.' },
             ].map(({ icon: Icon, tone, title, body }) => (
               <div key={title} className="bg-slate-900/60 border border-white/10 rounded-2xl p-6 space-y-3">
