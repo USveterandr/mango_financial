@@ -3,7 +3,7 @@ import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, isCompedEnterpriseUser } from './config/plans';
-import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
+import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue, TOP_CURRENCIES, TOP_CURRENCY_FLAGS } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
@@ -488,9 +488,23 @@ function AppContent() {
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
   const [currency, setCurrency] = useState<string>(() => detectDeviceCurrency());
   
-  // Dual currency budget support (USD & DOP) for top 2 tiers (Startup & Enterprise)
-  const [budgetCurrency, setBudgetCurrency] = useState<'USD' | 'DOP'>('USD');
-  const DOP_EXCHANGE_RATE = 60.5; // 1 USD ≈ 60.5 DOP (approx current market rate)
+  // Dual currency budget support for top 2 tiers (Startup & Enterprise)
+  // Allows user to pick primary and secondary currency independently (persisted in localStorage)
+  const [primaryCurrency, setPrimaryCurrency] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mango_primary_currency') || 'USD';
+    } catch {
+      return 'USD';
+    }
+  });
+  const [secondaryCurrency, setSecondaryCurrency] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mango_secondary_currency') || 'EUR';
+    } catch {
+      return 'EUR';
+    }
+  });
+  const [selectedCurrencySlot, setSelectedCurrencySlot] = useState<'primary' | 'secondary'>('primary');
 
   const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
   const [amount, setAmount] = useState('');
@@ -582,10 +596,10 @@ function AppContent() {
   const [metricsTimeframe, setMetricsTimeframe] = useState<'monthly' | 'yearly'>('monthly');
 
   // Multi-currency unification & clean isolation:
-  // For dual-currency tier users (Startup & Enterprise), activeCurrency follows budgetCurrency.
+  // For dual-currency tier users (Startup & Enterprise), user can toggle between their two chosen currencies.
   // For standard tier users, activeCurrency follows userProfile/preferences currency.
   const hasDualAccess = canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed;
-  const activeCurrency = hasDualAccess ? budgetCurrency : currency;
+  const activeCurrency = hasDualAccess ? (selectedCurrencySlot === 'primary' ? primaryCurrency : secondaryCurrency) : currency;
   const currencySymbol = getCurrencySymbol(activeCurrency);
   const [similarFilter, setSimilarFilter] = useState<{ query: string; type: 'expenditure' | 'saving' | 'all' } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -1785,14 +1799,14 @@ function AppContent() {
     }
 
     try {
-      const isDop = activeCurrency === 'DOP';
+      const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
       const parsedBudget = parseFloat(newCategoryBudget) || 0;
       const newCat: Category = {
         id: crypto.randomUUID(),
         name: newCategoryName,
         color: newCategoryColor,
-        budget: isDop ? 0 : parsedBudget,
-        budget_dop: isDop ? parsedBudget : undefined,
+        budget: isSecondary ? 0 : parsedBudget,
+        budget_secondary: isSecondary ? parsedBudget : undefined,
       };
 
       // Optimistic update
@@ -1818,18 +1832,18 @@ function AppContent() {
 
   const handleUpdateCategoryBudget = async (id: string, budget: number) => {
     try {
-      const isDop = activeCurrency === 'DOP';
+      const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
       setCategories(prev => {
         const updated = prev.map(c => {
           if (c.id !== id) return c;
-          return isDop ? { ...c, budget_dop: budget } : { ...c, budget };
+          return isSecondary ? { ...c, budget_secondary: budget } : { ...c, budget };
         });
         if (user) {
           localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated));
         }
         return updated;
       });
-      if (!isDop) {
+      if (!isSecondary) {
         await db.updateCategoryBudget(id, budget);
       }
     } catch (error) {
@@ -2500,48 +2514,95 @@ function AppContent() {
                 <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
               </div>
 
-              {/* Dual Currency Budget Toggle (USD & DOP) for Startup & Enterprise */}
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
+              {/* User-Selected Dual Currency Budget Toggles for Startup & Enterprise */}
+              {hasDualAccess ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
+                    {/* Primary Currency Button */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCurrencySlot('primary')}
+                      className={cn(
+                        "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
+                        selectedCurrencySlot === 'primary'
+                          ? "bg-emerald-600 text-white shadow-xs"
+                          : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
+                      )}
+                      title={`Active: Primary currency (${primaryCurrency})`}
+                    >
+                      <span>{TOP_CURRENCY_FLAGS[primaryCurrency] || '💵'}</span>
+                      <span>{primaryCurrency} ({getCurrencySymbol(primaryCurrency)})</span>
+                    </button>
+
+                    {/* Secondary Currency Button */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCurrencySlot('secondary')}
+                      className={cn(
+                        "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
+                        selectedCurrencySlot === 'secondary'
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
+                      )}
+                      title={`Active: Secondary currency (${secondaryCurrency})`}
+                    >
+                      <span>{TOP_CURRENCY_FLAGS[secondaryCurrency] || '💶'}</span>
+                      <span>{secondaryCurrency} ({getCurrencySymbol(secondaryCurrency)})</span>
+                    </button>
+                  </div>
+
+                  {/* Pickers to allow user to freely choose their 2 currencies */}
+                  <div className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-slate-400">
+                    <span className="text-[11px] font-medium hidden md:inline">Currencies:</span>
+                    <select
+                      value={primaryCurrency}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPrimaryCurrency(val);
+                        try { localStorage.setItem('mango_primary_currency', val); } catch {}
+                      }}
+                      className="px-2 py-1 text-xs font-semibold rounded-lg bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 outline-none cursor-pointer"
+                      title="Select your primary currency"
+                    >
+                      {TOP_CURRENCIES.map(code => (
+                        <option key={`p-${code}`} value={code}>
+                          {TOP_CURRENCY_FLAGS[code] || ''} {code}
+                        </option>
+                      ))}
+                    </select>
+
+                    <span className="text-gray-400">&</span>
+
+                    <select
+                      value={secondaryCurrency}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSecondaryCurrency(val);
+                        try { localStorage.setItem('mango_secondary_currency', val); } catch {}
+                      }}
+                      className="px-2 py-1 text-xs font-semibold rounded-lg bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 outline-none cursor-pointer"
+                      title="Select your secondary currency"
+                    >
+                      {TOP_CURRENCIES.map(code => (
+                        <option key={`s-${code}`} value={code}>
+                          {TOP_CURRENCY_FLAGS[code] || ''} {code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setBudgetCurrency('USD')}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
-                    budgetCurrency === 'USD'
-                      ? "bg-emerald-600 text-white shadow-xs"
-                      : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
-                  )}
-                  title="View budget in US Dollars"
+                  onClick={() => setIsPricingModalOpen(true)}
+                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-400 hover:bg-gray-200 transition-all cursor-pointer"
+                  title="Upgrade to unlock dual simultaneous currencies"
                 >
-                  <span>🇺🇸</span>
-                  <span>USD ($)</span>
+                  <span>{TOP_CURRENCY_FLAGS[currency] || '💵'}</span>
+                  <span>{currency} ({getCurrencySymbol(currency)})</span>
+                  <span className="text-[10px] px-1 py-0.2 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 rounded font-bold">2 CURRENCIES</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const hasAccess = canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed;
-                    if (!hasAccess) {
-                      setLimitWarning(t.dualBudgetLocked);
-                      setIsPricingModalOpen(true);
-                      return;
-                    }
-                    setBudgetCurrency('DOP');
-                  }}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
-                    budgetCurrency === 'DOP'
-                      ? "bg-blue-600 text-white shadow-xs"
-                      : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
-                  )}
-                  title="View budget in Dominican Pesos (Startup & Enterprise)"
-                >
-                  <span>🇩🇴</span>
-                  <span>DOP (RD$)</span>
-                  {!canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed && (
-                    <span className="text-[10px] px-1 py-0.2 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 rounded font-bold">PRO</span>
-                  )}
-                </button>
-              </div>
+              )}
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
@@ -2559,13 +2620,15 @@ function AppContent() {
               ) : (
               categories
               .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos')
-              .filter(cat => (activeCurrency === 'DOP' ? (cat.budget_dop || (cat.budget > 0 ? cat.budget * DOP_EXCHANGE_RATE : 0)) : cat.budget) > 0)
+              .filter(cat => {
+                const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+                const b = isSecondary ? (cat.budget_secondary ?? cat.budget) : cat.budget;
+                return b > 0;
+              })
               .map(cat => {
                 const displaySpent = currentMonthSpendingByCategory[cat.name] || 0;
-                // Dedicated separate budget: if in DOP, use dedicated DOP budget or fallback
-                const displayBudget = activeCurrency === 'DOP' 
-                  ? (cat.budget_dop ?? (cat.budget > 0 ? cat.budget * DOP_EXCHANGE_RATE : 0))
-                  : cat.budget;
+                const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+                const displayBudget = isSecondary ? (cat.budget_secondary ?? cat.budget) : cat.budget;
 
                 const progress = displayBudget > 0 ? Math.min((displaySpent / displayBudget) * 100, 100) : 0;
                 const isOver = displaySpent > displayBudget;
@@ -2583,9 +2646,9 @@ function AppContent() {
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
                         <span className="font-bold text-gray-900 dark:text-slate-100">{(t.categories_list as any)[cat.name] || cat.name}</span>
-                        {activeCurrency === 'DOP' && (
-                          <span className="text-[10px] font-bold text-blue-600 bg-blue-50 dark:bg-blue-900/30 dark:text-blue-300 px-1.5 py-0.5 rounded">RD$</span>
-                        )}
+                        <span className="text-[10px] font-bold text-slate-500 bg-gray-100 dark:bg-slate-800 dark:text-slate-300 px-1.5 py-0.5 rounded">
+                          {currencySymbol}
+                        </span>
                       </div>
                       <span className={cn(
                         "text-xs font-bold px-2 py-1 rounded-lg",
