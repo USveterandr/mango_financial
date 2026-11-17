@@ -1491,36 +1491,131 @@ function AppContent() {
     }
 
     setIsUploading(true);
+    setOcrProgress(5);
     try {
       const newDocIds: string[] = [];
+      const extractedTransactions: Transaction[] = [];
+      const categoryNames = categories.map(c => c.name).join(", ");
 
-      for (const file of files) {
-        const base64Data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setOcrProgress(Math.round(((i + 0.2) / files.length) * 80));
 
-        // Store document reference in Supabase
+        let rawBase64 = '';
+        let fileMime = file.type;
+
+        // If it's an image, optimize/compress it
+        if (file.type.startsWith('image/')) {
+          const prepared = await prepareReceiptImage(file);
+          rawBase64 = prepared.data;
+          fileMime = prepared.mimeType;
+        } else {
+          // PDF or text/csv
+          rawBase64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const res = String(reader.result || '');
+              const base64 = res.includes(',') ? res.split(',')[1] : res;
+              resolve(base64);
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          });
+        }
+
+        const dataUrl = `data:${fileMime || 'application/octet-stream'};base64,${rawBase64}`;
+
+        // 1. Store document in Supabase
         const docRef = {
           id: crypto.randomUUID(),
           user_id: user.id,
           file_name: file.name,
-          file_type: file.type || file.name.split('.').pop() || 'application/octet-stream',
-          file_data: base64Data,
+          file_type: fileMime || file.name.split('.').pop() || 'application/octet-stream',
+          file_data: dataUrl,
           uploaded_at: new Date().toISOString()
         };
 
-        await db.insertDocument(docRef);
+        db.insertDocument(docRef)
+          .then(saved => { if (saved) setUploadedDocuments(prev => [...prev, docRef.id]); })
+          .catch(err => console.error('Error storing document:', err));
         newDocIds.push(docRef.id);
+
+        // 2. Perform AI extraction / OCR on document
+        try {
+          let entries: any[] = [];
+          const ext = file.name.split('.').pop()?.toLowerCase() || '';
+
+          if (ext === 'csv' || ext === 'txt' || fileMime.includes('csv') || fileMime.includes('text/plain')) {
+            // Read CSV as text directly for fast prompt processing
+            const csvText = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(String(reader.result || ''));
+              reader.readAsText(file);
+            });
+            const textResponse = await aiGenerate(
+              `${translations[language].scanPrompt(categoryNames)}\n\nDOCUMENT CONTENTS (${file.name}):\n${csvText.slice(0, 15000)}`
+            );
+            entries = parseScanResult(textResponse);
+          } else {
+            // Multimodal OCR for PDF or Image bank statements
+            const responseText = await aiGenerateMultimodal(
+              translations[language].scanPrompt(categoryNames),
+              rawBase64,
+              fileMime || 'application/pdf'
+            );
+            entries = parseScanResult(responseText);
+
+            if (!entries || entries.length === 0) {
+              const fallbackResponse = await aiGenerateMultimodal(
+                translations[language].scanPromptFallback(categoryNames),
+                rawBase64,
+                fileMime || 'application/pdf'
+              );
+              entries = parseScanResult(fallbackResponse);
+            }
+          }
+
+          if (entries && entries.length > 0) {
+            for (const item of entries) {
+              // Ensure correct currency: if document mentions DOP or if active currency is DOP
+              const itemCurrency = (item.currency && (item.currency.toUpperCase() === 'DOP' || item.currency.toUpperCase() === 'RD$'))
+                ? 'DOP'
+                : (item.currency?.toUpperCase() === 'USD' ? 'USD' : activeCurrency);
+
+              extractedTransactions.push({
+                id: crypto.randomUUID(),
+                amount: Math.abs(parseFloat(item.amount)) || 0,
+                description: item.description || file.name,
+                category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
+                date: item.date || new Date().toISOString().split('T')[0],
+                currency: itemCurrency,
+              });
+            }
+          }
+        } catch (ocrErr) {
+          console.warn(`Extraction failed for ${file.name}:`, ocrErr);
+        }
       }
 
       setUploadedDocuments(prev => [...prev, ...newDocIds]);
       setLimitWarning(null);
-      if (files.length > 1) {
-        setLimitWarning(t.batchUploadSuccess(files.length));
-        setTimeout(() => setLimitWarning(null), 4000);
+
+      if (extractedTransactions.length > 0) {
+        setOcrProgress(100);
+        setPendingOcrTransactions(extractedTransactions);
+        setIsVerifyModalOpen(true);
+        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + files.length }));
+      } else {
+        if (files.length > 1) {
+          setLimitWarning(t.batchUploadSuccess(files.length));
+          setTimeout(() => setLimitWarning(null), 4000);
+        } else {
+          setLimitWarning(
+            language === 'en'
+              ? 'Document uploaded, but no transactions could be read. Please enter manually.'
+              : 'Documento subido, pero no se reconocieron transacciones legibles. Ingresa manualmente.'
+          );
+        }
       }
     } catch (error) {
       console.error('Error uploading documents:', error);
@@ -1529,6 +1624,7 @@ function AppContent() {
       setLimitWarning('Failed to upload document(s). Please try again.');
     } finally {
       setIsUploading(false);
+      setOcrProgress(0);
       e.target.value = '';
     }
   };
