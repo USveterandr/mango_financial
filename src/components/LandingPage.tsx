@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Sparkles,
-  TrendingUp,
-  Calculator,
   ArrowRight,
+  Calculator,
+  Camera,
   CheckCircle2,
-  FileText,
-  Zap,
   ChevronRight,
-  Globe2,
+  Languages,
+  Search,
+  ShieldCheck,
+  TrendingDown,
+  Zap,
 } from 'lucide-react';
 import { PLAN_FEATURES, PLAN_PRICES } from '../config/plans';
 import { MangoLogo } from './MangoLogo';
@@ -107,27 +108,26 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
       {/* Hero Section */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 sm:pt-16 pb-20">
         <div className="text-center max-w-4xl mx-auto space-y-6">
-          {/* Eyebrow badge */}
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 backdrop-blur-md shadow-inner text-amber-300 text-xs sm:text-sm font-bold">
-            <Sparkles size={15} className="text-amber-400 animate-spin" />
-            <span>Stop Guessing Your Cash Flow. Protect Your Freedom.</span>
-          </div>
+          {/* Eyebrow */}
+          <p className="inline-flex items-center px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-amber-300 text-xs sm:text-sm font-bold">
+            Budgeting for one-income families
+          </p>
 
-          {/* Punchy Title */}
+          {/* Headline */}
           <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight leading-[1.08]">
-            Never Wonder If You’re{' '}
+            One income.{' '}
             <span className="bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 bg-clip-text text-transparent">
-              Running Out of Money
+              Know how long
             </span>{' '}
-            Again.
+            you&rsquo;re covered.
           </h1>
 
           {/* Subheading */}
           <p className="text-base sm:text-xl text-slate-300 max-w-2xl mx-auto font-normal leading-relaxed">
-            The all-in-one financial cockpit that calculates your exact <strong className="text-white font-semibold">Runway Freedom Number</strong>, predicts tax liability, and gives you <strong className="text-amber-300 font-semibold">Enrique: your AI Copilot</strong> who stops silent cash leaks before they hurt.
+            Mango turns your bills, spending and savings into one number: <strong className="text-white font-semibold">how many months your family is covered if the paychecks stop</strong>. Then it shows you where the money is leaking, so that number can grow.
           </p>
 
-          {/* High Conversion CTA Container */}
+          {/* Primary action */}
           <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-4 max-w-md mx-auto">
             <button
               onClick={onGetStarted}
@@ -144,7 +144,7 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
               <CheckCircle2 size={15} className="text-emerald-400" /> 7-Day Free Trial, No Card Needed
             </span>
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 size={15} className="text-emerald-400" /> Encrypted Connection (TLS)
+              <CheckCircle2 size={15} className="text-emerald-400" /> No Bank Login Required
             </span>
             <span className="flex items-center gap-1.5">
               <CheckCircle2 size={15} className="text-emerald-400" /> Cancel Anytime
@@ -165,117 +165,103 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
                 <div className="w-3 h-3 rounded-full bg-emerald-500/80"></div>
                 <span className="text-xs text-slate-400 ml-2 font-mono">mango.isaac-trinidad.work</span>
               </div>
-              <div className="text-xs bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded-full font-bold">
-                ● LIVE SYNC
-              </div>
             </div>
 
             {/* Dashboard Teaser Grid */}
             <div className="p-6 sm:p-8 grid grid-cols-1 md:grid-cols-3 gap-5">
               {/* Card 1: Freedom Number */}
               <div className="bg-gradient-to-br from-emerald-950/40 to-slate-900 border border-emerald-500/30 rounded-2xl p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-black text-emerald-400 uppercase tracking-wider">FREEDOM NUMBER</span>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Safe</span>
-                </div>
+                <p className="text-xs font-black text-emerald-400 uppercase tracking-wider">Freedom Number</p>
                 <div>
-                  <p className="text-4xl font-black text-white">291 <span className="text-base font-normal text-slate-400">months</span></p>
-                  <p className="text-xs text-slate-400 mt-1">Zero-income survival buffer</p>
+                  <p className="text-4xl font-black text-white">2 <span className="text-base font-normal text-slate-400">months</span></p>
+                  <p className="text-xs text-slate-400 mt-1">How long you are covered with no income</p>
                 </div>
                 <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                  <div className="bg-emerald-400 h-full w-[95%] rounded-full"></div>
+                  <div className="bg-emerald-400 h-full w-[33%] rounded-full"></div>
                 </div>
               </div>
 
-              {/* Card 2: Enrique AI Alert */}
+              {/* Card 2: Enrique finds a leak */}
               <div className="bg-gradient-to-br from-indigo-950/40 to-slate-900 border border-indigo-500/30 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-black text-indigo-300 uppercase tracking-wider">ENRIQUE COPILOT</span>
-                  <Zap size={14} className="text-amber-400" />
+                  <p className="text-xs font-black text-indigo-300 uppercase tracking-wider">Enrique, your AI assistant</p>
+                  <Zap size={14} className="text-amber-400" aria-hidden="true" />
                 </div>
                 <p className="text-sm font-semibold text-white">
-                  "Found 3 dormant subscriptions draining $420/year. Cancel them with 1 click."
+                  &ldquo;I found 3 subscriptions you may not be using. Together they cost $35 a month.&rdquo;
                 </p>
                 <div className="flex items-center gap-2 pt-1 text-xs text-amber-300 font-bold">
-                  <span>Action: Save $35/mo</span>
-                  <ChevronRight size={14} />
+                  <span>That is $420 a year</span>
+                  <ChevronRight size={14} aria-hidden="true" />
                 </div>
               </div>
 
-              {/* Card 3: Dual Currency Budget (USD & DOP) */}
+              {/* Card 3: Savings goal */}
               <div className="bg-gradient-to-br from-amber-950/40 to-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-black text-amber-300 uppercase tracking-wider">DUAL CURRENCY BUDGET</span>
-                  <span className="text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-bold">NEW</span>
+                <p className="text-xs font-black text-amber-300 uppercase tracking-wider">Emergency cushion</p>
+                <div>
+                  <p className="text-2xl font-black text-white">$640 <span className="text-base font-normal text-slate-400">of $1,000</span></p>
+                  <p className="text-xs text-slate-400 mt-1">Savings goal</p>
                 </div>
-                <div className="flex items-baseline justify-between">
-                  <div>
-                    <p className="text-2xl font-black text-white">$4,021</p>
-                    <p className="text-[10px] text-slate-400">USD Budget</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xl font-black text-amber-400">RD$ 243,270</p>
-                    <p className="text-[10px] text-slate-400">Dominican Pesos</p>
-                  </div>
+                <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                  <div className="bg-amber-400 h-full w-[64%] rounded-full"></div>
                 </div>
-                <p className="text-xs text-slate-400">Instant toggle between US Dollars &amp; Dominican Pesos</p>
               </div>
             </div>
           </div>
           <p className="relative text-center text-xs text-slate-500 mt-3">Example screen with sample data.</p>
         </div>
 
-        {/* Feature Highlights Grid */}
-        <div className="mt-24">
+        {/* Why it matters */}
+        <div className="mt-24 max-w-3xl mx-auto text-center">
+          <h2 className="text-3xl sm:text-4xl font-black text-white">
+            When it is all on you, a surprise bill is the whole month
+          </h2>
+          <p className="text-slate-300 mt-4 text-base sm:text-lg leading-relaxed">
+            Two in three parents had a major unexpected expense in the past year, and a car or home repair typically ran $1,000 to $1,999.
+            Mango will not make those bills disappear. It shows you how ready you are, and what to change this month to be more ready.
+          </p>
+          <p className="text-xs text-slate-500 mt-3">
+            Source:{' '}
+            <a
+              href="https://www.federalreserve.gov/publications/2026-economic-well-being-of-us-households-in-2025-economic-hardships.htm"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-slate-300"
+            >
+              Federal Reserve, Economic Well-Being of U.S. Households in 2025
+            </a>
+          </p>
+        </div>
+
+        {/* Features */}
+        <div className="mt-20">
           <div className="text-center max-w-2xl mx-auto mb-14">
             <h2 className="text-3xl sm:text-4xl font-black text-white">
-              Built for People Who Want Financial Peace of Mind
+              Built for the parent who does it all
             </h2>
             <p className="text-slate-400 mt-2 text-sm sm:text-base">
-              Say goodbye to messy spreadsheets and surprise quarterly tax headaches.
+              No spreadsheets. No judgment. Just a clear picture and a next step.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="bg-slate-900/60 border border-white/10 rounded-2xl p-6 space-y-3 hover:border-amber-500/50 transition-colors">
-              <div className="w-12 h-12 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
-                <Calculator size={24} />
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[
+              { icon: ShieldCheck, tone: 'bg-emerald-500/20 text-emerald-400', title: 'Your Freedom Number', body: 'One number that tells you how many months your family is covered with no income. Watch it move as you save and cut costs.' },
+              { icon: Search, tone: 'bg-amber-500/20 text-amber-400', title: 'Find the leaks', body: 'Mango spots subscriptions and repeat charges that add up, so you can cancel, downgrade, or keep them on purpose.' },
+              { icon: Camera, tone: 'bg-blue-500/20 text-blue-400', title: 'Snap it, skip the typing', body: 'Take a photo of a receipt or upload a bank statement and Mango fills in the transactions. No bank login needed.' },
+              { icon: TrendingDown, tone: 'bg-rose-500/20 text-rose-400', title: 'A plan for the debt', body: 'Compare payoff plans side by side and see the date you could be debt-free.' },
+              { icon: Calculator, tone: 'bg-purple-500/20 text-purple-400', title: 'No tax-time surprises', body: 'Estimate what you may owe and see a quarterly schedule for setting money aside.' },
+              { icon: Languages, tone: 'bg-teal-500/20 text-teal-400', title: 'English y español', body: 'Use the app in English or Spanish, and switch any time.' },
+            ].map(({ icon: Icon, tone, title, body }) => (
+              <div key={title} className="bg-slate-900/60 border border-white/10 rounded-2xl p-6 space-y-3">
+                <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${tone}`}>
+                  <Icon size={24} aria-hidden="true" />
+                </div>
+                <h3 className="font-bold text-lg text-white">{title}</h3>
+                <p className="text-sm text-slate-400 leading-relaxed">{body}</p>
               </div>
-              <h3 className="font-bold text-lg text-white">Quarterly Tax Vault</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Automatically reserve taxes on every dollar earned and estimate your IRS liability so you never face April panic.
-              </p>
-            </div>
-
-            <div className="bg-slate-900/60 border border-white/10 rounded-2xl p-6 space-y-3 hover:border-emerald-500/50 transition-colors">
-              <div className="w-12 h-12 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-                <TrendingUp size={24} />
-              </div>
-              <h3 className="font-bold text-lg text-white">1099-NEC Generator</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Generate 1-click contractor payment summaries and organized audit defense records ready for your CPA.
-              </p>
-            </div>
-
-            <div className="bg-slate-900/60 border border-white/10 rounded-2xl p-6 space-y-3 hover:border-blue-500/50 transition-colors">
-              <div className="w-12 h-12 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center">
-                <FileText size={24} />
-              </div>
-              <h3 className="font-bold text-lg text-white">12-Document Batch Upload</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Upload up to 12 bank statements, PDFs, Excel sheets, and CSVs simultaneously. Our AI parses every line in seconds.
-              </p>
-            </div>
-
-            <div className="bg-slate-900/60 border border-white/10 rounded-2xl p-6 space-y-3 hover:border-purple-500/50 transition-colors">
-              <div className="w-12 h-12 rounded-xl bg-purple-500/20 text-purple-400 flex items-center justify-center">
-                <Globe2 size={24} />
-              </div>
-              <h3 className="font-bold text-lg text-white">USD &amp; DOP Dual Budget</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Run cross-border finances effortlessly with native support for Dominican Pesos and US Dollars in one seamless interface.
-              </p>
-            </div>
+            ))}
           </div>
         </div>
 
@@ -340,7 +326,7 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
               Start Your 7-Day Free Trial
             </h2>
             <p className="text-white/90 text-sm sm:text-base">
-              Full access to the plan you pick for 7 days. No card needed to start.
+              Find out your Freedom Number. No card needed to start.
             </p>
             <div className="pt-2">
               <button
