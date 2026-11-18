@@ -3,7 +3,7 @@ import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
-import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue, TOP_CURRENCIES, TOP_CURRENCY_FLAGS } from './config/currency';
+import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
@@ -24,6 +24,8 @@ import { FamilyHarmonyHub } from './features/universal/components/FamilyHarmonyH
 import { TaxReportCenter } from './features/universal/components/TaxReportCenter';
 import { SubscriptionsDashboard } from './features/universal/components/SubscriptionsDashboard';
 import { ReportsView } from './features/universal/components/ReportsView';
+import { AdminPanel } from './features/universal/components/AdminPanel';
+import { isAdminEmail } from './lib/admin';
 import { detectSubscriptions, nextBillingDate, monthlyCost, type DetectedSubscription, type TrackedSubscription } from './lib/subscriptions';
 import { HelpCenter } from './components/help/HelpCenter';
 import { TutorialWizard } from './components/onboarding/TutorialWizard';
@@ -662,23 +664,7 @@ function AppContent() {
   // Multi-currency support - auto-detect from device locale
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
   const [currency, setCurrency] = useState<string>(() => detectDeviceCurrency());
-
-  // Dual currency budget support for top 2 tiers (Startup & Enterprise)
-  const [primaryCurrency, setPrimaryCurrency] = useState<string>(() => {
-    try {
-      return localStorage.getItem('mango_primary_currency') || 'USD';
-    } catch {
-      return 'USD';
-    }
-  });
-  const [secondaryCurrency, setSecondaryCurrency] = useState<string>(() => {
-    try {
-      return localStorage.getItem('mango_secondary_currency') || 'EUR';
-    } catch {
-      return 'EUR';
-    }
-  });
-  const [selectedCurrencySlot, setSelectedCurrencySlot] = useState<'primary' | 'secondary'>('primary');
+  const currencySymbol = getCurrencySymbol(currency);
 
   const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
   const [amount, setAmount] = useState('');
@@ -712,9 +698,6 @@ function AppContent() {
     receiptScans: 0,
   });
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const hasDualAccess = userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise';
-  const activeCurrency = hasDualAccess ? (selectedCurrencySlot === 'primary' ? primaryCurrency : secondaryCurrency) : currency;
-  const currencySymbol = getCurrencySymbol(activeCurrency);
 
   // After Stripe Checkout, re-read the plan until the webhook has saved it.
   useEffect(() => {
@@ -871,6 +854,7 @@ function AppContent() {
   const [dismissedCandidates, setDismissedCandidates] = useState<string[]>([]);
   const [isDetectingSubs, setIsDetectingSubs] = useState(false);
   const [isSubscriptionsOpen, setIsSubscriptionsOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
 
   const updateSubscriptions = (updater: (prev: TrackedSubscription[]) => TrackedSubscription[]) => {
     setSubscriptions(prev => {
@@ -2416,97 +2400,25 @@ function AppContent() {
                   );
                 })}
               </div>
-
-              {/* User-Selected Dual Currency Budget Toggles for Startup & Enterprise */}
-              {hasDualAccess ? (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
-                    {/* Primary Currency Button */}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedCurrencySlot('primary')}
-                      className={cn(
-                        "min-h-[40px] sm:min-h-[34px] px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
-                        selectedCurrencySlot === 'primary'
-                          ? "bg-emerald-600 text-white shadow-xs"
-                          : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
-                      )}
-                      title={`Active: Primary currency (${primaryCurrency})`}
-                    >
-                      <span>{TOP_CURRENCY_FLAGS[primaryCurrency] || '💵'}</span>
-                      <span>{primaryCurrency} ({getCurrencySymbol(primaryCurrency)})</span>
-                    </button>
-
-                    {/* Secondary Currency Button */}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedCurrencySlot('secondary')}
-                      className={cn(
-                        "min-h-[40px] sm:min-h-[34px] px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
-                        selectedCurrencySlot === 'secondary'
-                          ? "bg-blue-600 text-white shadow-xs"
-                          : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
-                      )}
-                      title={`Active: Secondary currency (${secondaryCurrency})`}
-                    >
-                      <span>{TOP_CURRENCY_FLAGS[secondaryCurrency] || '💶'}</span>
-                      <span>{secondaryCurrency} ({getCurrencySymbol(secondaryCurrency)})</span>
-                    </button>
-                  </div>
-
-                  {/* Pickers to allow user to freely choose their 2 currencies */}
-                  <div className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-slate-400">
-                    <span className="text-[11px] font-medium hidden md:inline">Currencies:</span>
-                    <select
-                      aria-label="Primary currency"
-                      value={primaryCurrency}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPrimaryCurrency(val);
-                        try { localStorage.setItem('mango_primary_currency', val); } catch {}
-                      }}
-                      className="min-h-[40px] sm:min-h-[34px] px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 outline-none cursor-pointer"
-                      title="Select your primary currency"
-                    >
-                      {TOP_CURRENCIES.map(code => (
-                        <option key={`p-${code}`} value={code}>
-                          {TOP_CURRENCY_FLAGS[code] || ''} {code}
-                        </option>
-                      ))}
-                    </select>
-
-                    <span className="text-gray-400">&</span>
-
-                    <select
-                      aria-label="Secondary currency"
-                      value={secondaryCurrency}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSecondaryCurrency(val);
-                        try { localStorage.setItem('mango_secondary_currency', val); } catch {}
-                      }}
-                      className="min-h-[40px] sm:min-h-[34px] px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 outline-none cursor-pointer"
-                      title="Select your secondary currency"
-                    >
-                      {TOP_CURRENCIES.map(code => (
-                        <option key={`s-${code}`} value={code}>
-                          {TOP_CURRENCY_FLAGS[code] || ''} {code}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsPricingModalOpen(true)}
-                  className="min-h-[40px] sm:min-h-[34px] flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-400 hover:bg-gray-200 transition-all cursor-pointer"
-                  title="Upgrade to unlock dual simultaneous currencies"
-                >
-                  <span>{TOP_CURRENCY_FLAGS[currency] || '💵'}</span>
-                  <span>{currency} ({getCurrencySymbol(currency)})</span>
-                  <span className="text-[10px] px-1 py-0.2 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 rounded font-bold">2 CURRENCIES</span>
-                </button>
+              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex items-center gap-2">
+                {t.selectProfession}: 
+                <span className={cn("transition-colors duration-500", theme.text)}>
+                  {t[userProfile?.profession as keyof typeof t] as string}
+                </span>
+                {themeUpdateSuccess && (
+                  <motion.span 
+                    initial={{ opacity: 0, x: -5 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    className="text-emerald-500 lowercase font-medium"
+                  >
+                    ✓ updated
+                  </motion.span>
+                )}
+              </p>
+              {userProfile?.profession && (
+                <p className="text-[9px] text-gray-400 italic mr-1 max-w-[180px] text-right leading-tight">
+                  {(t.themeDescriptions as any)[userProfile.profession]}
+                </p>
               )}
             </div>
           </div>
@@ -2524,17 +2436,11 @@ function AppContent() {
                 ))
               ) : (
               categories
-              .filter(cat => {
-                const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
-                const b = isSecondary ? (cat.budget_secondary ?? cat.budget) : cat.budget;
-                return cat.name !== 'Income' && cat.name !== 'Ingresos' && b > 0;
-              })
+              .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos' && cat.budget > 0)
               .map(cat => {
                 const spent = currentMonthSpendingByCategory[cat.name] || 0;
-                const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
-                const displayBudget = isSecondary ? (cat.budget_secondary ?? cat.budget) : cat.budget;
-                const progress = displayBudget > 0 ? Math.min((spent / displayBudget) * 100, 100) : 0;
-                const isOver = spent > displayBudget;
+                const progress = Math.min((spent / cat.budget) * 100, 100);
+                const isOver = spent > cat.budget;
                 
                 return (
                   <motion.div 
@@ -2571,11 +2477,11 @@ function AppContent() {
                       </div>
                       <div className="flex justify-between text-[10px] sm:text-xs">
                         <span className="text-gray-500 dark:text-slate-400">{t.spent}: {formatCurrency(spent)}</span>
-                        <span className="text-gray-900 dark:text-slate-200 font-bold">{t.monthlyBudget}: {formatCurrency(displayBudget)}</span>
+                        <span className="text-gray-900 dark:text-slate-200 font-bold">{t.monthlyBudget}: {formatCurrency(cat.budget)}</span>
                       </div>
                       {isOver && (
                         <p className="text-[10px] font-bold text-rose-500 uppercase tracking-wider">
-                          {t.overspent} by {formatCurrency(spent - displayBudget)}
+                          {t.overspent} by {formatCurrency(spent - cat.budget)}
                         </p>
                       )}
                     </div>
@@ -3210,6 +3116,31 @@ function AppContent() {
                 </button>
               </div>
 
+              {/* Admin: users, plans, and accounts — Isaac only. The tile is
+                  hidden for everyone else; the Worker enforces it server-side. */}
+              {isAdminEmail(user?.email) && (
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsAdminOpen(true)}
+                    className="w-full h-full text-left bg-white dark:bg-slate-900 p-6 rounded-[2rem] border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow"
+                  >
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className={cn("w-11 h-11 rounded-2xl flex items-center justify-center text-white shadow-lg", theme.primary, theme.shadow)}>
+                        <Users size={22} />
+                      </div>
+                      <h3 className="font-bold text-gray-900 dark:text-white">{t.admin.title}</h3>
+                    </div>
+                    <p className="text-sm text-gray-500 dark:text-slate-400">
+                      {t.admin.subtitle}
+                    </p>
+                    <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
+                      {t.admin.totalUsers} <ChevronRight size={14} />
+                    </span>
+                  </button>
+                </div>
+              )}
+
               {/* Deeper reporting: year-over-year + category trends */}
               <div className="min-w-0 sm:col-span-2 lg:col-span-3 xl:col-span-4">
                 <ReportsView
@@ -3280,21 +3211,11 @@ function AppContent() {
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="fixed bottom-40 sm:bottom-44 right-4 sm:right-6 mb-[env(safe-area-inset-bottom)] w-[calc(100vw-2rem)] sm:w-96 h-[55vh] max-h-125 bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-50 overflow-hidden"
+            className="fixed bottom-24 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 h-[60vh] max-h-[500px] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-40 overflow-hidden"
           >
-            <div className={cn("px-4 py-3 text-white flex items-center justify-between gap-2", theme.primary)}>
-              <div className="flex items-center gap-2">
-                <Sparkles size={18} />
-                <h4 className="font-bold">{t.chatWithGemini}</h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsChatOpen(false)}
-                className="min-w-[40px] min-h-[40px] rounded-full hover:bg-white/15 flex items-center justify-center transition-colors cursor-pointer"
-                aria-label={t.cancel || 'Close chat'}
-              >
-                <X size={18} />
-              </button>
+            <div className={cn("p-4 text-white flex items-center gap-2", theme.primary)}>
+              <Sparkles size={18} />
+              <h4 className="font-bold">{t.chatWithGemini}</h4>
             </div>
             
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -4652,6 +4573,24 @@ function AppContent() {
                 theme={theme}
                 t={t}
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Modal — Isaac only (the tile only renders for him, and the
+          Worker enforces admin access on every admin endpoint) */}
+      {isAdminOpen && (
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsAdminOpen(false)}>
+          <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">{t.admin.title}</h2>
+              <button onClick={() => setIsAdminOpen(false)} className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              <AdminPanel t={t} />
             </div>
           </div>
         </div>
