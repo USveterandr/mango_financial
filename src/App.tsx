@@ -2276,6 +2276,7 @@ function AppContent() {
         onAvatarClick={() => { setIsMobileMenuOpen(false); setIsPhotoModalOpen(true); }}
         onAvatarUpdated={handleAvatarUpdated}
         onOpenPreferences={() => { setIsMobileMenuOpen(false); setIsPreferencesOpen(true); }}
+        onSignOut={handleSignOut}
         onNavigate={handleNavigateTab}
         onLockedFeature={(feature, plan) => setUpgradePrompt({ feature, plan })}
         onOpenFeature={(feature) => {
