@@ -7,13 +7,6 @@ export const translations = {
     totalBalance: "Total Balance",
     monthlyIncome: "Monthly Income",
     monthlyExpenses: "Monthly Expenses",
-    yearlyIncome: "Yearly Income",
-    yearlyExpenses: "Yearly Expenses",
-    yearlyNet: "Yearly Net Savings",
-    monthlyView: "Monthly",
-    yearlyView: "Yearly",
-    findSimilar: "Find Similar",
-    findSimilarActive: "Showing similar items for",
     aiInsights: "AI Insights",
     addTransaction: "Add Transaction",
     description: "Description",
@@ -49,11 +42,6 @@ export const translations = {
     overspent: "Overspent",
     setGoal: "Set Goal",
     budgetProgress: "Budget Progress",
-    dualBudgetUSD: "USD Budget ($)",
-    dualBudgetDOP: "DOP Budget (RD$)",
-    dualBudgetLocked: "Dual Currency Budget (USD & DOP) is an exclusive feature of Startup and Enterprise tiers.",
-    batchUploadSuccess: (n: number) => `Successfully uploaded and processed ${n} documents.`,
-    maxBatchUploadExceeded: (max: number) => `You can upload up to ${max} documents at a time on your current plan. Upgrade to Enterprise to upload up to 12 documents simultaneously.`,
     pricing: "Pricing Plans",
     pricingHeadline: "Smart pricing for every stage of your financial journey",
     pricingSubheadline: "All plans include a 7-day free trial. Add your card at checkout and get 30% off your first bill.",
@@ -89,6 +77,14 @@ export const translations = {
     foundingOfferClaiming: "Claiming…",
     foundingOfferClaimSuccess: (code: string, months: number) => `${code} applied — ${months} months free on your subscription.`,
     foundingOfferClaimError: "Could not apply that code. Please try again.",
+    foundingOfferEndsDec6: "The founding offer ends Dec 6.",
+    mango12OfferTitle: "12 months free with MANGO12",
+    mango12OfferBody: "100% off any plan for 12 months. Only 100 people can claim it — once they're gone, it's gone.",
+    mango12OfferClaimed: (claimed: number, total: number) => `MANGO12: ${claimed} of ${total} claimed`,
+    mango12OfferEnded: "MANGO12 has been fully claimed — 100 people signed up.",
+    promoMango12Paused: "MANGO12 starts Dec 7, after the founding offer ends.",
+    promoMango12Ended: "MANGO12 has been fully claimed — 100 people signed up with it.",
+    promoFoundingEnded: "The founding offer has ended. MANGO12 is now available.",
     referTitle: "Refer friends, get $6 off",
     referBody: "Share your code. When a friend pays for 3 months, you get $6 off your next bill — no limit.",
     referCopy: "Copy link",
@@ -117,9 +113,7 @@ export const translations = {
     freeUploadBlocked: "The free plan doesn't include uploading or scanning documents. Add transactions by hand, or pick a plan to unlock it.",
     trialEndedTitle: "Your free trial ended",
     trialEndedBody: "Pick a plan to keep everything working. Or stay on the free plan: read-only, 9 transactions a month, added by hand.",
-    first15Promo: "Founding offer: 12 months free on any plan",
-    first15PromoSub: "For the first 99 members. Tap to apply code MANGO12, then pick a plan.",
-    first15PromoCta: "Use MANGO12",
+    first15Promo: "12 months free on any plan with code MANGO12 — no card required.",
     promoClaimed: "Promo Claimed! Enjoy 1 year of free access.",
     selectProfession: "Select Your Profession",
     creative: "Creative / Designer",
@@ -143,22 +137,20 @@ export const translations = {
     },
     categorizePrompt: (description: string, amount: string, categories: string, symbol: string = '$') =>
       `Categorize this transaction: "${description}" for ${symbol}${amount}. Respond ONLY with one of these exact words: ${categories}.`,
-    aiInsightPrompt: (summary: string, dateRangeStr: string, currencyName: string = 'USD') =>
-      `Analyze these transactions in ${currencyName} ${dateRangeStr} and provide a detailed financial insight. IMPORTANT: All amounts are in ${currencyName}. Do NOT use any other currency symbol. Identify spending trends, suggest potential budget adjustments, and offer actionable advice (max 3-4 sentences) in English: ${summary}`,
+    aiInsightPrompt: (summary: string, dateRangeStr: string) =>
+      `Analyze these transactions ${dateRangeStr} and provide a detailed financial insight. Identify spending trends, suggest potential budget adjustments, and offer actionable advice (max 3-4 sentences) in English: ${summary}`,
     scanReceipt: "Scan Document",
     scanning: "Scanning...",
     scanPrompt: (categories: string) =>
-      `You are an expert financial OCR agent. Analyze this document (receipt, invoice, bank statement, or credit card bill).
-      If this is a bank statement or credit card statement (such as Dominican Republic banks Banreservas, Banco Popular, BHD León, Scotiabank, or US banks):
-      Extract ALL transaction entries into the "entries" array with their merchant/description, amount (in standard positive numbers), category (${categories}), and date (YYYY-MM-DD). If an entry is a deposit or payroll, categorize as "Income".
-      If this is a single receipt or bill, find the merchant, date, and TOTAL line.
-      The category must be one of: ${categories}.
+      `You are an expert financial OCR agent. Analyze this document (receipt, invoice, bank statement, or bill).
+      Find the merchant, the date, and the subtotal, tax, tip and TOTAL lines.
+      The category must be exactly one of these: ${categories}.
 
       ${SCAN_JSON_SPEC}`,
     scanPromptFallback: (categories: string) =>
-      `The previous scan failed to find clear data. Look again carefully at every line, table row, date, and amount in this document.
-      Search for transaction rows, vendor names, dates, amounts, and deposits.
-      For bank statements, extract every row into "entries". If unsure of category, use "Other" or "Income" for credits. Valid categories: ${categories}.
+      `The previous scan failed to find clear data. Look again carefully at every part of this image.
+      Search for the vendor name, the date, and the lines "Subtotal", "Tax", "Tip", "Total", "Balance Due", "Amount Paid".
+      If unsure of the category, use "Other". Valid categories: ${categories}.
       Even partial information is useful.
 
       ${SCAN_JSON_SPEC}`,
@@ -193,9 +185,9 @@ export const translations = {
       done: "Got it",
       installed: "Mango is installed. Open it from your Home Screen or app list.",
     },
-    chatWithGemini: "Enrique, Mango Assistant",
+    chatWithGemini: "Chat with Gemini",
     chatPlaceholder: "Ask me anything about your finances...",
-    chatSystemInstruction: "You are Enrique, a personal financial assistant in Mango. You help users analyze their transactions, spending patterns, and budgets. Be concise, friendly, and professional.",
+    chatSystemInstruction: "You are a helpful financial assistant. You can analyze the user's transactions and categories to provide advice. Be concise and professional.",
     search: "Search transactions...",
     all: "All",
     sortBy: "Sort by",
@@ -448,13 +440,6 @@ export const translations = {
     totalBalance: "Saldo Total",
     monthlyIncome: "Ingresos Mensuales",
     monthlyExpenses: "Gastos Mensuales",
-    yearlyIncome: "Ingresos Anuales",
-    yearlyExpenses: "Gastos Anuales",
-    yearlyNet: "Ahorro Neto Anual",
-    monthlyView: "Mensual",
-    yearlyView: "Anual",
-    findSimilar: "Buscar Similares",
-    findSimilarActive: "Mostrando similares a",
     aiInsights: "Perspectivas de IA",
     addTransaction: "Agregar Transacción",
     description: "Descripción",
@@ -490,11 +475,6 @@ export const translations = {
     overspent: "Excedido",
     setGoal: "Establecer Meta",
     budgetProgress: "Progreso del Presupuesto",
-    dualBudgetUSD: "Presupuesto USD ($)",
-    dualBudgetDOP: "Presupuesto DOP (RD$)",
-    dualBudgetLocked: "El presupuesto de doble divisa (USD y DOP) es una función exclusiva de los planes Startup y Enterprise.",
-    batchUploadSuccess: (n: number) => `Se subieron y procesaron exitosamente ${n} documentos.`,
-    maxBatchUploadExceeded: (max: number) => `Puedes subir hasta ${max} documentos a la vez con tu plan actual. Actualiza a Enterprise para subir hasta 12 documentos simultáneamente.`,
     pricing: "Planes de Suscripción",
     pricingSubheadline: "Todos los planes incluyen una prueba gratis de 7 días. Agrega tu tarjeta al pagar y obtén 30% de descuento en tu primera factura.",
     soloSaver: "Ahorrador Solitario",
@@ -525,6 +505,14 @@ export const translations = {
     foundingOfferClaiming: "Reclamando…",
     foundingOfferClaimSuccess: (code: string, months: number) => `${code} aplicado — ${months} meses gratis en tu suscripción.`,
     foundingOfferClaimError: "No se pudo aplicar ese código. Inténtalo de nuevo.",
+    foundingOfferEndsDec6: "La oferta de lanzamiento termina el 6 de diciembre.",
+    mango12OfferTitle: "12 meses gratis con MANGO12",
+    mango12OfferBody: "100% de descuento en cualquier plan por 12 meses. Solo 100 personas pueden reclamarlo — cuando se acaben, se acabó.",
+    mango12OfferClaimed: (claimed: number, total: number) => `MANGO12: ${claimed} de ${total} reclamados`,
+    mango12OfferEnded: "MANGO12 ya se reclamó por completo — 100 personas se registraron.",
+    promoMango12Paused: "MANGO12 empieza el 7 de diciembre, después de que termine la oferta de lanzamiento.",
+    promoMango12Ended: "MANGO12 ya se reclamó por completo — 100 personas se registraron con él.",
+    promoFoundingEnded: "La oferta de lanzamiento terminó. MANGO12 ya está disponible.",
     referTitle: "Refiere amigos, obtén $6 de descuento",
     referBody: "Comparte tu código. Cuando un amigo pague por 3 meses, obtienes $6 de descuento en tu próxima factura, sin límite.",
     referCopy: "Copiar enlace",
@@ -692,9 +680,7 @@ export const translations = {
     freeUploadBlocked: "El plan gratis no incluye subir ni escanear documentos. Agrega transacciones a mano, o elige un plan para desbloquearlo.",
     trialEndedTitle: "Tu prueba gratis terminó",
     trialEndedBody: "Elige un plan para seguir con todo. O quédate en el plan gratis: solo lectura, 9 transacciones al mes, agregadas a mano.",
-    first15Promo: "Oferta de fundadores: 12 meses gratis en cualquier plan",
-    first15PromoSub: "Para los primeros 99 miembros. Toca para aplicar el código MANGO12 y luego elige un plan.",
-    first15PromoCta: "Usar MANGO12",
+    first15Promo: "12 meses gratis en cualquier plan con el código MANGO12 — no necesitas tarjeta.",
     promoClaimed: "¡Promoción Reclamada! Disfruta de 1 año de acceso gratuito.",
     selectProfession: "Selecciona tu Profesión",
     creative: "Creativo / Diseñador",
@@ -718,22 +704,21 @@ export const translations = {
     },
     categorizePrompt: (description: string, amount: string, categories: string, symbol: string = '$') =>
       `Categoriza esta transacción: "${description}" por ${symbol}${amount}. Responde ÚNICAMENTE con una de estas palabras exactas: ${categories}.`,
-    aiInsightPrompt: (summary: string, dateRangeStr: string, currencyName: string = 'DOP') =>
-      `Analiza estas transacciones expresadas en ${currencyName} ${dateRangeStr} y proporciona una perspectiva financiera detallada. IMPORTANTE: Todos los montos están expresados exclusivamente en ${currencyName}. No mezcles ni menciones otras monedas. Identifica tendencias de gasto, sugiere posibles ajustes de presupuesto y ofrece consejos prácticos (máximo 3-4 oraciones) en español: ${summary}`,
+    aiInsightPrompt: (summary: string, dateRangeStr: string) =>
+      `Analiza estas transacciones ${dateRangeStr} y proporciona una perspectiva financiera detallada. Identifica tendencias de gasto, sugiere posibles ajustes de presupuesto y ofrece consejos prácticos (máximo 3-4 oraciones) en español: ${summary}`,
     scanReceipt: "Escanear Documento",
     scanning: "Escaneando...",
     scanPrompt: (categories: string) =>
-      `Eres un agente experto de OCR financiero. Analiza este documento (recibo, factura o estado de cuenta bancario).
-      Si es un estado de cuenta bancario o de tarjeta (incluyendo bancos de República Dominicana como Banreservas, Banco Popular, BHD León, Scotiabank, etc.):
-      Extrae TODAS las transacciones en la lista "entries" con su descripción/comercio, monto positivo en números, categoría (${categories}) y fecha (YYYY-MM-DD). Si es depósito o crédito, clasifica como "Income" o "Ingresos".
-      Si es un recibo o factura única, extrae el comercio, fecha y TOTAL.
+      `Analiza este documento (recibo, factura o estado de cuenta).
+      Busca el comercio, la fecha y las líneas de subtotal, impuesto, propina y TOTAL.
       La categoría debe ser exactamente una de: ${categories}.
+      Escribe los textos (merchant, description) tal como aparecen en el documento.
 
       ${SCAN_JSON_SPEC}`,
     scanPromptFallback: (categories: string) =>
-      `El escaneo anterior no encontró datos claros. Mira con cuidado cada fila y tabla del documento.
-      Busca transacciones bancarias, nombres de comercio, fechas y montos.
-      Para estados de cuenta, extrae cada transacción en "entries". Si no estás seguro de la categoría, usa "Other". Categorías válidas: ${categories}.
+      `El escaneo anterior no encontró datos claros. Mira con cuidado toda la imagen.
+      Busca el comercio, la fecha y las líneas "Subtotal", "Impuesto", "Tax", "Propina", "Total".
+      Si no estás seguro de la categoría, usa "Other". Categorías válidas: ${categories}.
 
       ${SCAN_JSON_SPEC}`,
     clearFilter: "Limpiar Filtro",
@@ -767,9 +752,9 @@ export const translations = {
       done: "Entendido",
       installed: "Mango está instalado. Ábrelo desde tu pantalla de inicio o tu lista de apps.",
     },
-    chatWithGemini: "Enrique, Asistente Mango",
+    chatWithGemini: "Chatear con Gemini",
     chatPlaceholder: "Pregúntame lo que sea sobre tus finanzas...",
-    chatSystemInstruction: "Eres Enrique, un asistente financiero personal en Mango. Ayudas a los usuarios a analizar sus transacciones, patrones de gasto y presupuestos. Sé conciso, amable y profesional.",
+    chatSystemInstruction: "Eres un asistente financiero útil. Puedes analizar las transacciones y categorías del usuario para brindar consejos. Sé conciso y profesional.",
     search: "Buscar transacciones...",
     all: "Todo",
     sortBy: "Ordenar por",
