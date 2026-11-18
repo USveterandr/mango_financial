@@ -65,10 +65,12 @@ export interface Env {
 }
 
 // gemini-2.0-flash was shut down by Google on June 1, 2026. Override with GEMINI_MODEL.
-const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
+// gemini-3.6-flash is now a previous-generation model and was answering 503 (busy)
+// for long stretches, so the current Flash model leads.
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 // Tried in order when the main model is busy or gone (Google's model list, Nov 2026).
 // GEMINI_FALLBACK_MODEL (comma-separated) replaces this list.
-const DEFAULT_GEMINI_FALLBACKS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const DEFAULT_GEMINI_FALLBACKS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
 // Taken from OpenRouter's public model list on Nov 12, 2026. Override with OPENROUTER_MODEL.
 const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 
@@ -216,6 +218,20 @@ function geminiErrorMessage(status: number, data: any): string {
 // moment and then works again, so a failed call is retried before giving up.
 const GEMINI_RETRY_STATUSES = new Set([500, 502, 503, 504]);
 const GEMINI_RETRY_DELAYS_MS = [1500, 4000];
+// One call to Google may not hang longer than this.
+const GEMINI_CALL_TIMEOUT_MS = 120_000;
+// After this long in total, no further model is tried, so a scan always ends
+// with an answer instead of waiting for minutes.
+const GEMINI_TOTAL_BUDGET_MS = 150_000;
+
+// Models from 3.8 on dropped sampling settings such as temperature.
+function takesSampling(model: string): boolean {
+  const m = /^gemini-(\d+)\.(\d+)/.exec(model);
+  if (!m) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major < 3 || (major === 3 && minor < 8);
+}
 
 async function callGemini(env: Env, model: string, payload: string, retries = GEMINI_RETRY_DELAYS_MS.length): Promise<{ status: number; data: any }> {
   let last = { status: 502, data: {} as any };
@@ -224,15 +240,22 @@ async function callGemini(env: Env, model: string, payload: string, retries = GE
     try {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! }, body: payload },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
+          body: payload,
+          signal: AbortSignal.timeout(GEMINI_CALL_TIMEOUT_MS),
+        },
       );
       const data: any = await res.json().catch(() => ({}));
       last = { status: res.status, data };
       if (res.ok || !GEMINI_RETRY_STATUSES.has(res.status)) return last;
       console.warn('Gemini retryable error', model, res.status, data?.error?.status, 'attempt', attempt + 1);
-    } catch (err) {
+    } catch (err: any) {
+      const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
       console.warn('Gemini request failed', model, String(err), 'attempt', attempt + 1);
-      last = { status: 502, data: {} };
+      last = { status: timedOut ? 504 : 502, data: {} };
+      if (timedOut) return last; // a second try would wait just as long
     }
   }
   return last;
@@ -265,39 +288,78 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
 
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const scan = !!multimodal || body?.scan === true;
-  // Newer models (3.8 and later) dropped sampling settings such as temperature,
-  // so fallbacks get only the output limit.
-  const payloadFor = (withSampling: boolean) => JSON.stringify({
+  const payloadFor = (m: string) => JSON.stringify({
     contents: [{ role: 'user', parts }],
     ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
     generationConfig: {
       maxOutputTokens: scan ? MAX_SCAN_OUTPUT_TOKENS : MAX_TEXT_OUTPUT_TOKENS,
-      ...(withSampling ? { temperature: scan ? 0.1 : 0.7 } : {}),
+      ...(takesSampling(m) ? { temperature: scan ? 0.1 : 0.7 } : {}),
     },
   });
-
-  let { status, data } = await callGemini(env, model, payloadFor(true));
-  // When the main model stays busy, down or retired, try the next one. A 400
-  // from a fallback may be a setting it doesn't take, so it moves on too.
   const fallbacks = (env.GEMINI_FALLBACK_MODEL
     ? env.GEMINI_FALLBACK_MODEL.split(',').map(m => m.trim()).filter(Boolean)
     : DEFAULT_GEMINI_FALLBACKS).filter(m => m !== model);
-  for (const next of fallbacks) {
-    if (status >= 200 && status < 300) break;
-    if (status < 500 && status !== 404 && status !== 400) break;
-    if (status === 400 && next === fallbacks[0]) break; // the main model couldn't read the request itself
-    console.warn('Gemini falling back', model, status, '->', next);
-    ({ status, data } = await callGemini(env, next, payloadFor(false), 1));
-  }
-  if (status < 200 || status >= 300) {
-    console.error('Gemini error', status, data?.error?.status, data?.error?.message);
-    return json({ error: geminiErrorMessage(status, data), aiStatus: status }, 502);
-  }
-  const candidate = data?.candidates?.[0];
-  const text = (candidate?.content?.parts || [])
-    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('');
-  return json({ text, ...(candidate?.finishReason === 'MAX_TOKENS' ? { truncated: true } : {}) });
+
+  const work = async (): Promise<{ body: any; status: number }> => {
+    const started = Date.now();
+    // One quick retry on the main model, then move on: a busy model tends to stay busy.
+    let { status, data } = await callGemini(env, model, payloadFor(model), 1);
+    // When the main model stays busy, down or retired, try the next one. A 400
+    // from a fallback may be a setting it doesn't take, so it moves on too.
+    for (const next of fallbacks) {
+      if (status >= 200 && status < 300) break;
+      if (status < 500 && status !== 404 && status !== 400) break;
+      if (status === 400 && next === fallbacks[0]) break; // the main model couldn't read the request itself
+      if (Date.now() - started > GEMINI_TOTAL_BUDGET_MS) break;
+      console.warn('Gemini falling back', model, status, '->', next);
+      ({ status, data } = await callGemini(env, next, payloadFor(next), 1));
+    }
+    if (status < 200 || status >= 300) {
+      console.error('Gemini error', status, data?.error?.status, data?.error?.message);
+      return { body: { error: geminiErrorMessage(status, data), aiStatus: status }, status: 502 };
+    }
+    const candidate = data?.candidates?.[0];
+    const text = (candidate?.content?.parts || [])
+      .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+      .join('');
+    return { body: { text, ...(candidate?.finishReason === 'MAX_TOKENS' ? { truncated: true } : {}) }, status: 200 };
+  };
+
+  // Reading a long statement can take a minute or more. Browsers, VPNs and
+  // proxies may drop a connection that stays silent that long, so scans
+  // answer at once and send a space every few seconds until the result is
+  // ready. Leading spaces are valid JSON.
+  if (scan) return keepAliveJson(work());
+  const { body: out, status: code } = await work();
+  return json(out, code);
+}
+
+// Sends 200 at once, a space every 5 seconds while `work` runs, then the JSON.
+// An error carries its real status in the body as `status`, because the
+// response status was already sent.
+function keepAliveJson(work: Promise<{ body: any; status: number }>): Response {
+  const enc = new TextEncoder();
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const pulse = setInterval(() => { writer.write(enc.encode(' ')).catch(() => {}); }, 5_000);
+  (async () => {
+    let out: any;
+    try {
+      const { body, status } = await work;
+      out = status >= 400 ? { ...body, status } : body;
+    } catch (err: any) {
+      console.error('AI scan failed', err?.message);
+      out = { error: 'Mango could not finish reading this document. Please try again.', status: 500 };
+    } finally {
+      clearInterval(pulse);
+    }
+    await writer.write(enc.encode(JSON.stringify(out))).catch(() => {});
+    await writer.close().catch(() => {});
+  })();
+  return new Response(readable, {
+    status: 200,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+  });
 }
 
 async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {

@@ -29,9 +29,21 @@ export async function apiPost<T = any>(path: string, body: unknown): Promise<T> 
   } catch {
     throw new ApiError('Mango could not reach its server. Check your connection and try again.', 0);
   }
-  const json = await res.json().catch(() => ({}));
+  let json: any = {};
+  try {
+    json = await res.json();
+  } catch {
+    // A long AI scan streams its answer; if the connection drops part way the
+    // body is cut off. That is a lost connection, not a bad answer.
+    if (res.ok) {
+      throw new ApiError('Mango lost the connection while reading. Try again.', 0);
+    }
+    json = {};
+  }
   if (!res.ok || json?.error) {
-    throw new ApiError(json?.error || `Request failed (${res.status})`, res.status);
+    // Scans answer 200 at once and put the real status in the body.
+    const status = res.ok && typeof json?.status === 'number' ? json.status : res.status;
+    throw new ApiError(json?.error || `Request failed (${status})`, status);
   }
   return json as T;
 }
