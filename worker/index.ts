@@ -28,7 +28,6 @@ export interface Env {
   // AI
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
-  GEMINI_FALLBACK_MODEL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
 
@@ -39,6 +38,12 @@ export interface Env {
   STRIPE_PRICE_FAMILY?: string;
   STRIPE_PRICE_STARTUP?: string;
   STRIPE_PRICE_ENTERPRISE?: string;
+  // Annual prices (30% off the 12-month total, already baked into the price).
+  // Env override; when unset the hardcoded created Price IDs below are used.
+  STRIPE_PRICE_SOLO_ANNUAL?: string;
+  STRIPE_PRICE_FAMILY_ANNUAL?: string;
+  STRIPE_PRICE_STARTUP_ANNUAL?: string;
+  STRIPE_PRICE_ENTERPRISE_ANNUAL?: string;
   // 30% off the first bill, applied when the customer adds a card at checkout.
   STRIPE_COUPON_CARD30?: string;
   // MANGO12: 100% off any plan for 12 months, once per new subscriber.
@@ -52,25 +57,17 @@ export interface Env {
   // Cloudflare dashboard; RESEND_FROM is the sender shown on the emails.
   RESEND_API_KEY?: string;
   RESEND_FROM?: string;
-  // Or Mailgun, used first when both are set: MAILGUN_API_KEY is a secret;
-  // MAILGUN_DOMAIN is the verified sending domain (e.g. mg.example.com);
-  // MAILGUN_FROM is the sender; MAILGUN_REGION is 'eu' for an EU account.
-  MAILGUN_API_KEY?: string;
-  MAILGUN_DOMAIN?: string;
-  MAILGUN_FROM?: string;
-  MAILGUN_REGION?: string;
 
   // App
   BASE_URL?: string;
+
+  // Founding-offer launch override (ISO 8601 timestamp). When set, it wins
+  // over FOUNDING_OFFER_START_ISO below. See the founding-offer section.
+  FOUNDING_OFFER_START?: string;
 }
 
 // gemini-2.0-flash was shut down by Google on June 1, 2026. Override with GEMINI_MODEL.
-// gemini-3.6-flash is now a previous-generation model and was answering 503 (busy)
-// for long stretches, so the current Flash model leads.
-const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
-// Tried in order when the main model is busy or gone (Google's model list, Nov 2026).
-// GEMINI_FALLBACK_MODEL (comma-separated) replaces this list.
-const DEFAULT_GEMINI_FALLBACKS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
+const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
 // Taken from OpenRouter's public model list on Nov 12, 2026. Override with OPENROUTER_MODEL.
 const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 
@@ -78,14 +75,36 @@ const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 // Every plan gets the same 7-day trial.
 const TRIAL_DAYS: Record<string, number> = { solo: 7, family: 7, startup: 7, enterprise: 7 };
 
+// ---------- founding offer (MANGO5 / MANGO3, 24 hours) ----------
+// The founding offer is MANGO5 / MANGO3: 100% off any plan for 5 or 3
+// months, first 99 people each (Stripe enforces the 99 via each coupon's
+// max_redemptions). It runs for exactly 24 hours from launch. The launch
+// date is NOT set yet — Isaac sets FOUNDING_OFFER_START_ISO to the launch
+// timestamp (ISO 8601, e.g. "2026-11-20T14:00:00Z") when he says "go".
+// Until then it stays null and the offer is not live. MANGO12 (100% off for
+// 12 months, once per new subscriber) is NOT part of the founding offer: it
+// is uncapped and has no deadline, so it keeps working after the founding
+// offer ends.
+// Env override: set FOUNDING_OFFER_START in the Cloudflare dashboard to the
+// same ISO timestamp; when set, it wins over the constant below, so the
+// launch can be armed without a code change.
+const FOUNDING_OFFER_START_ISO: string | null = null;
+const FOUNDING_OFFER_HOURS = 24;
+
+// The fixed deadline of the founding offer, in ms since epoch — launch start
+// + 24 hours — or null when the offer has not launched yet. The countdown in
+// the app and the checkout deadline check both read this one value, so the
+// deadline can never drift or reset.
+function foundingOfferEndsAt(env: Env): number | null {
+  const raw = env.FOUNDING_OFFER_START || FOUNDING_OFFER_START_ISO;
+  if (!raw) return null;
+  const start = Date.parse(raw);
+  if (Number.isNaN(start)) return null;
+  return start + FOUNDING_OFFER_HOURS * 3600 * 1000;
+}
+
 const MAX_PROMPT_CHARS = 20_000;
-const MAX_IMAGE_BASE64_CHARS = 18_000_000; // about 13 MB of image or PDF, under Gemini's 20 MB inline limit
-// A bank statement can have hundreds of rows, and each row is about 30 tokens
-// of JSON. 2048 tokens cut most statements off mid-answer, so the JSON never
-// parsed and the app said no transactions could be read. Document scans get a
-// much larger budget and a low temperature, since they copy numbers.
-const MAX_TEXT_OUTPUT_TOKENS = 2048;
-const MAX_SCAN_OUTPUT_TOKENS = 32768;
+const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
 
 // ---------- helpers ----------
 
@@ -128,11 +147,6 @@ async function ensureCompedPlan(db: SupabaseClient, userId: string, email: strin
     .eq('id', userId);
   return true;
 }
-
-// Promo codes are capped at the first PROMO_LIMIT people each. Stripe's
-// max_redemptions on the coupon is the hard stop; checking times_redeemed
-// first gives people a clear message instead of a failed checkout.
-const PROMO_LIMIT = 99;
 
 // ---------- referrals ----------
 // Every user gets a referral code, derived from their Supabase user id so no
@@ -180,6 +194,28 @@ function priceIds(env: Env): Record<string, string> {
   };
 }
 
+// Annual prices, created Nov 18, 2026 on the live "Mango Budget Tracker"
+// account: 30% off the 12-month total, already baked into the price
+// (Solo $83.75, Family $142.55, Startup $251.75, Enterprise $671.75 per year).
+// Env override wins when set; otherwise the created Price IDs below are the
+// fallback, so no Cloudflare dashboard action is needed. These are Price IDs
+// (public identifiers), not secrets.
+const ANNUAL_PRICE_IDS: Record<string, string> = {
+  solo: 'price_1Ud8zqAcLZep0bRk9BLNTk9D',
+  family: 'price_1Ud8zqAcLZep0bRkglARtcc2',
+  startup: 'price_1Ud8zrAcLZep0bRk20oryQVY',
+  enterprise: 'price_1Ud8zsAcLZep0bRkGwZgu7a0',
+};
+
+function annualPriceIds(env: Env): Record<string, string> {
+  return {
+    solo: env.STRIPE_PRICE_SOLO_ANNUAL || ANNUAL_PRICE_IDS.solo,
+    family: env.STRIPE_PRICE_FAMILY_ANNUAL || ANNUAL_PRICE_IDS.family,
+    startup: env.STRIPE_PRICE_STARTUP_ANNUAL || ANNUAL_PRICE_IDS.startup,
+    enterprise: env.STRIPE_PRICE_ENTERPRISE_ANNUAL || ANNUAL_PRICE_IDS.enterprise,
+  };
+}
+
 function stripeFor(env: Env): Stripe | null {
   if (!env.STRIPE_SECRET_KEY) return null;
   return new Stripe(env.STRIPE_SECRET_KEY, { httpClient: Stripe.createFetchHttpClient() });
@@ -209,56 +245,7 @@ function geminiErrorMessage(status: number, data: any): string {
   if (status === 429) return "The AI key's free quota is used up for now. Try again later.";
   if (status === 404) return 'The AI model was not found.';
   if (status === 400) return 'Google could not read this request.';
-  if (status === 503) return 'The AI service is busy right now. Please try again in a minute.';
-  if (status === 504) return 'The AI took too long to read this. Try again, or upload fewer pages.';
   return 'The AI service did not answer. Please try again.';
-}
-
-// Google's AI often answers 500, 503 (overloaded) or 504 (took too long) for a
-// moment and then works again, so a failed call is retried before giving up.
-const GEMINI_RETRY_STATUSES = new Set([500, 502, 503, 504]);
-const GEMINI_RETRY_DELAYS_MS = [1500, 4000];
-// One call to Google may not hang longer than this.
-const GEMINI_CALL_TIMEOUT_MS = 120_000;
-// After this long in total, no further model is tried, so a scan always ends
-// with an answer instead of waiting for minutes.
-const GEMINI_TOTAL_BUDGET_MS = 150_000;
-
-// Models from 3.8 on dropped sampling settings such as temperature.
-function takesSampling(model: string): boolean {
-  const m = /^gemini-(\d+)\.(\d+)/.exec(model);
-  if (!m) return false;
-  const major = Number(m[1]);
-  const minor = Number(m[2]);
-  return major < 3 || (major === 3 && minor < 8);
-}
-
-async function callGemini(env: Env, model: string, payload: string, retries = GEMINI_RETRY_DELAYS_MS.length): Promise<{ status: number; data: any }> {
-  let last = { status: 502, data: {} as any };
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    if (attempt > 0) await new Promise(r => setTimeout(r, GEMINI_RETRY_DELAYS_MS[attempt - 1]));
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
-          body: payload,
-          signal: AbortSignal.timeout(GEMINI_CALL_TIMEOUT_MS),
-        },
-      );
-      const data: any = await res.json().catch(() => ({}));
-      last = { status: res.status, data };
-      if (res.ok || !GEMINI_RETRY_STATUSES.has(res.status)) return last;
-      console.warn('Gemini retryable error', model, res.status, data?.error?.status, 'attempt', attempt + 1);
-    } catch (err: any) {
-      const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-      console.warn('Gemini request failed', model, String(err), 'attempt', attempt + 1);
-      last = { status: timedOut ? 504 : 502, data: {} };
-      if (timedOut) return last; // a second try would wait just as long
-    }
-  }
-  return last;
 }
 
 async function handleGemini(request: Request, env: Env, userId: string): Promise<Response> {
@@ -281,85 +268,34 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
     if (!data || !/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(mimeType)) {
       return json({ error: 'Only JPEG, PNG, WebP, HEIC images or PDF files are supported.' }, 400);
     }
-    if (data.length > MAX_IMAGE_BASE64_CHARS) return json({ error: 'The file is too large.' }, 413);
+    if (data.length > MAX_IMAGE_BASE64_CHARS) return json({ error: 'The image is too large.' }, 413);
     parts.push({ inlineData: { mimeType, data } });
   }
   parts.push({ text: prompt });
 
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const scan = !!multimodal || body?.scan === true;
-  const payloadFor = (m: string) => JSON.stringify({
-    contents: [{ role: 'user', parts }],
-    ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-    generationConfig: {
-      maxOutputTokens: scan ? MAX_SCAN_OUTPUT_TOKENS : MAX_TEXT_OUTPUT_TOKENS,
-      ...(takesSampling(m) ? { temperature: scan ? 0.1 : 0.7 } : {}),
+  const upstream = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+        generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+      }),
     },
-  });
-  const fallbacks = (env.GEMINI_FALLBACK_MODEL
-    ? env.GEMINI_FALLBACK_MODEL.split(',').map(m => m.trim()).filter(Boolean)
-    : DEFAULT_GEMINI_FALLBACKS).filter(m => m !== model);
+  );
 
-  const work = async (): Promise<{ body: any; status: number }> => {
-    const started = Date.now();
-    // One quick retry on the main model, then move on: a busy model tends to stay busy.
-    let { status, data } = await callGemini(env, model, payloadFor(model), 1);
-    // When the main model stays busy, down or retired, try the next one. A 400
-    // from a fallback may be a setting it doesn't take, so it moves on too.
-    for (const next of fallbacks) {
-      if (status >= 200 && status < 300) break;
-      if (status < 500 && status !== 404 && status !== 400) break;
-      if (status === 400 && next === fallbacks[0]) break; // the main model couldn't read the request itself
-      if (Date.now() - started > GEMINI_TOTAL_BUDGET_MS) break;
-      console.warn('Gemini falling back', model, status, '->', next);
-      ({ status, data } = await callGemini(env, next, payloadFor(next), 1));
-    }
-    if (status < 200 || status >= 300) {
-      console.error('Gemini error', status, data?.error?.status, data?.error?.message);
-      return { body: { error: geminiErrorMessage(status, data), aiStatus: status }, status: 502 };
-    }
-    const candidate = data?.candidates?.[0];
-    const text = (candidate?.content?.parts || [])
-      .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-      .join('');
-    return { body: { text, ...(candidate?.finishReason === 'MAX_TOKENS' ? { truncated: true } : {}) }, status: 200 };
-  };
-
-  // Reading a long statement can take a minute or more. Browsers, VPNs and
-  // proxies may drop a connection that stays silent that long, so scans
-  // answer at once and send a space every few seconds until the result is
-  // ready. Leading spaces are valid JSON.
-  if (scan) return keepAliveJson(work());
-  const { body: out, status: code } = await work();
-  return json(out, code);
-}
-
-// Sends 200 at once, a space every 5 seconds while `work` runs, then the JSON.
-// An error carries its real status in the body as `status`, because the
-// response status was already sent.
-function keepAliveJson(work: Promise<{ body: any; status: number }>): Response {
-  const enc = new TextEncoder();
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-  const writer = writable.getWriter();
-  const pulse = setInterval(() => { writer.write(enc.encode(' ')).catch(() => {}); }, 5_000);
-  (async () => {
-    let out: any;
-    try {
-      const { body, status } = await work;
-      out = status >= 400 ? { ...body, status } : body;
-    } catch (err: any) {
-      console.error('AI scan failed', err?.message);
-      out = { error: 'Mango could not finish reading this document. Please try again.', status: 500 };
-    } finally {
-      clearInterval(pulse);
-    }
-    await writer.write(enc.encode(JSON.stringify(out))).catch(() => {});
-    await writer.close().catch(() => {});
-  })();
-  return new Response(readable, {
-    status: 200,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
-  });
+  const data: any = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) {
+    console.error('Gemini error', upstream.status, data?.error?.status, data?.error?.message);
+    return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
+  }
+  const text = (data?.candidates?.[0]?.content?.parts || [])
+    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+    .join('');
+  return json({ text });
 }
 
 async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
@@ -430,8 +366,11 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   // Promo codes (MANGO12 / MANGO5 / MANGO3) are entered in the app, not in
   // Stripe Checkout: Stripe refuses a session with both discounts and
   // allow_promotion_codes, so the app applies the coupon directly. 100% off
-  // any plan for 12, 5 or 3 months, once per new subscriber, first 99 people
-  // each (Stripe enforces the 99 via the coupon's max_redemptions).
+  // any plan for 12, 5 or 3 months, once per new subscriber. MANGO12 is
+  // uncapped and has no deadline. MANGO5 / MANGO3 are the founding offer:
+  // first 99 people each (Stripe enforces the 99 via the coupon's
+  // max_redemptions) and only for 24 hours from launch (see
+  // foundingOfferEndsAt). The 99 cap and the deadline never apply to MANGO12.
   const promoCode = typeof body?.promoCode === 'string' ? body.promoCode.trim().toUpperCase() : '';
   const promoCoupons: Record<string, string | undefined> = {
     MANGO12: env.STRIPE_COUPON_MANGO12,
@@ -440,11 +379,25 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   };
   // Referral code from the ?ref= link the new user arrived on (localStorage).
   const referralCode = typeof body?.referralCode === 'string' ? body.referralCode.trim() : '';
-  const priceId = priceIds(env)[planId];
+  // Annual billing: the yearly price is already 30% off the 12-month total,
+  // so the card30 30%-off-first-bill coupon must NOT apply to it — that
+  // would discount twice. A promo code still wins when given (MANGO12 on an
+  // annual price means the first year free, which is correct).
+  const billingPeriod: 'monthly' | 'annual' = body?.billingPeriod === 'annual' ? 'annual' : 'monthly';
+  const priceId = billingPeriod === 'annual' ? annualPriceIds(env)[planId] : priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
   if (isComped) return json({ error: 'Your Enterprise plan is complimentary — there is nothing to pay.' }, 400);
   if (promoCode && !(promoCode in promoCoupons)) return json({ error: 'That promo code is not recognized.' }, 400);
   if (promoCode && !promoCoupons[promoCode]) return json({ error: 'That promo code is not available yet.' }, 400);
+  // Founding-offer deadline: MANGO5 / MANGO3 stop working once the 24-hour
+  // window from launch has passed. MANGO12 is not deadline-limited — it
+  // keeps working after the founding offer ends.
+  if (promoCode === 'MANGO5' || promoCode === 'MANGO3') {
+    const endsAt = foundingOfferEndsAt(env);
+    if (endsAt !== null && Date.now() > endsAt) {
+      return json({ error: 'This founding offer has ended.' }, 400);
+    }
+  }
 
   const { data: rows, error } = await db
     .from('user_profiles')
@@ -477,10 +430,6 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   if (promoCode) {
     const prior = await stripe.subscriptions.list({ customer: customerId, limit: 1 });
     if (prior.data.length > 0) return json({ error: `${promoCode} is for new subscribers only.` }, 400);
-    const coupon = await stripe.coupons.retrieve(promoCoupons[promoCode]!).catch(() => null);
-    if (!coupon || !coupon.valid || (coupon.times_redeemed || 0) >= PROMO_LIMIT) {
-      return json({ error: `${promoCode} has been claimed by its first ${PROMO_LIMIT} people and is no longer available.` }, 400);
-    }
   }
 
   // Referral attribution: the code decodes to the referrer's user id. A code
@@ -494,10 +443,11 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   // One discount per subscription (Stripe's rule): a promo code wins over the
   // 30% card discount when entered. Card path: checkout always collects a
   // card, and a card on file earns 30% off the first bill (coupon
-  // STRIPE_COUPON_CARD30, duration once). No-card path: 'if_required' lets
+  // STRIPE_COUPON_CARD30, duration once) — monthly only. Annual is already
+  // 30% off the year, so no card30 there. No-card path: 'if_required' lets
   // the trial start with no card, and no coupon — the discount is a one-time
   // offer for card signups only.
-  const coupon = promoCode ? promoCoupons[promoCode] : !noCard ? env.STRIPE_COUPON_CARD30 : undefined;
+  const coupon = promoCode ? promoCoupons[promoCode] : billingPeriod === 'annual' ? undefined : !noCard ? env.STRIPE_COUPON_CARD30 : undefined;
   const session = await stripe.checkout.sessions.create({
     customer: customerId,
     mode: 'subscription',
@@ -505,50 +455,17 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
     success_url: `${base}/?checkout=success&plan=${encodeURIComponent(planId)}`,
     cancel_url: `${base}/?checkout=cancel`,
     client_reference_id: userId,
-    metadata: { userId, planId },
+    metadata: { userId, planId, billingPeriod },
     integration_identifier: CHECKOUT_INTEGRATION_ID,
     payment_method_collection: noCard ? 'if_required' : 'always',
     ...(coupon ? { discounts: [{ coupon }] } : {}),
     subscription_data: {
-      metadata: { userId, planId, ...(referredBy ? { referred_by_code: referredBy.referredByCode, referred_by_userId: referredBy.referredByUserId, referral_months_paid: '0' } : {}) },
+      metadata: { userId, planId, billingPeriod, ...(referredBy ? { referred_by_code: referredBy.referredByCode, referred_by_userId: referredBy.referredByUserId, referral_months_paid: '0' } : {}) },
       ...(TRIAL_DAYS[planId] ? { trial_period_days: TRIAL_DAYS[planId] } : {}),
     },
   });
 
   return json({ url: session.url, sessionId: session.id });
-}
-
-// Landing-page promo counter (GET, public). The numbers come straight from the
-// MANGO12 coupon in Stripe, so the page can only show a limit Stripe enforces:
-// a coupon that is used up or invalid reports
-// available: false and the page shows no counter. Cached for a minute per
-// isolate so page views do not each call Stripe.
-const PROMO_STATUS_TTL_MS = 60_000;
-let promoStatusCache: { at: number; body: Record<string, unknown> } | null = null;
-
-async function handlePromoStatus(env: Env): Promise<Response> {
-  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60', 'X-Content-Type-Options': 'nosniff' };
-  if (promoStatusCache && Date.now() - promoStatusCache.at < PROMO_STATUS_TTL_MS) {
-    return new Response(JSON.stringify(promoStatusCache.body), { headers });
-  }
-  let body: Record<string, unknown> = { available: false };
-  const stripe = stripeFor(env);
-  if (stripe && env.STRIPE_COUPON_MANGO12) {
-    try {
-      const coupon = await stripe.coupons.retrieve(env.STRIPE_COUPON_MANGO12);
-      // The checkout enforces PROMO_LIMIT even when the coupon itself has no
-      // max_redemptions, so the counter uses the smaller of the two.
-      const total = Math.min(coupon.max_redemptions ?? PROMO_LIMIT, PROMO_LIMIT);
-      const remaining = Math.max(0, total - (coupon.times_redeemed || 0));
-      if (coupon.valid && coupon.percent_off === 100 && remaining > 0) {
-        body = { available: true, code: 'MANGO12', total, remaining, months: coupon.duration_in_months ?? null };
-      }
-    } catch (err) {
-      console.error('Promo status lookup failed', err instanceof Error ? err.message : err);
-    }
-  }
-  promoStatusCache = { at: Date.now(), body };
-  return new Response(JSON.stringify(body), { headers });
 }
 
 async function handlePortal(request: Request, env: Env, db: SupabaseClient, userId: string, isComped = false): Promise<Response> {
@@ -572,6 +489,10 @@ async function handlePortal(request: Request, env: Env, db: SupabaseClient, user
 function planForPrice(env: Env, priceId: string | undefined): string | null {
   if (!priceId) return null;
   for (const [plan, id] of Object.entries(priceIds(env))) {
+    if (id && id === priceId) return plan;
+  }
+  // Annual prices map to the same plan as their monthly price.
+  for (const [plan, id] of Object.entries(annualPriceIds(env))) {
     if (id && id === priceId) return plan;
   }
   return null;
@@ -661,8 +582,8 @@ async function downgradeTrialEndedUnpaid(stripe: Stripe, db: SupabaseClient, inv
 // day 15 (reminders). Sent flags live on the subscription metadata, so a
 // retried cron run never sends the same email twice. The emails are bilingual
 // (English, then Spanish) and link back to the app, where the day-8 paywall
-// opens on its own. Sends through Mailgun (MAILGUN_API_KEY + MAILGUN_DOMAIN)
-// or Resend (RESEND_API_KEY + a verified RESEND_FROM domain); with neither,
+// opens on its own. Needs RESEND_API_KEY (a secret, set in the Cloudflare
+// dashboard) and a verified sending domain for RESEND_FROM; without the key
 // nothing sends and the cron just logs it.
 
 function trialEmailContent(step: string, appUrl: string): { subject: string; html: string } {
@@ -692,27 +613,7 @@ function trialEmailContent(step: string, appUrl: string): { subject: string; htm
   }
 }
 
-function hasEmailProvider(env: Env): boolean {
-  return Boolean((env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN) || env.RESEND_API_KEY);
-}
-
 async function sendEmail(env: Env, to: string, subject: string, html: string): Promise<boolean> {
-  if (env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN) {
-    const host = env.MAILGUN_REGION === 'eu' ? 'api.eu.mailgun.net' : 'api.mailgun.net';
-    const form = new URLSearchParams({
-      from: env.MAILGUN_FROM || `Mango <hello@${env.MAILGUN_DOMAIN}>`,
-      to,
-      subject,
-      html,
-    });
-    const res = await fetch(`https://${host}/v3/${encodeURIComponent(env.MAILGUN_DOMAIN)}/messages`, {
-      method: 'POST',
-      headers: { Authorization: `Basic ${btoa(`api:${env.MAILGUN_API_KEY}`)}` },
-      body: form,
-    });
-    if (!res.ok) console.error('Mailgun send failed', res.status, await res.text());
-    return res.ok;
-  }
   if (!env.RESEND_API_KEY) return false;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -731,8 +632,8 @@ async function sendEmail(env: Env, to: string, subject: string, html: string): P
 async function runTrialEmailSeries(env: Env, db: SupabaseClient): Promise<void> {
   const stripe = stripeFor(env);
   if (!stripe) return;
-  if (!hasEmailProvider(env)) {
-    console.warn('Trial email series skipped: no email provider (Mailgun or Resend) is set');
+  if (!env.RESEND_API_KEY) {
+    console.warn('Trial email series skipped: RESEND_API_KEY is not set');
     return;
   }
   const appUrl = env.BASE_URL || 'https://mango.isaac-trinidad.work';
@@ -783,6 +684,101 @@ async function runTrialEmailSeries(env: Env, db: SupabaseClient): Promise<void> 
   }
 }
 
+// ---------- founding-offer emails (Resend, hourly cron) ----------
+// The founding offer (MANGO5 / MANGO3) lasts exactly 24 hours from launch,
+// so the emails go to free-plan users who never paid a real bill, in up to
+// three steps picked from the time remaining on each hourly cron run:
+//   > 12h left: "live" — the offer just launched, 24 hours to claim it.
+//   4–12h left: "12h" — reminder, about 12 hours left.
+//   0–4h left: "lastcall" — about 4 hours left.
+// Timing design, stated honestly: the cron runs hourly, so a step lands
+// within an hour of its window opening — the "12h" email may arrive when
+// 11–12 hours remain, the "last call" when 3–4 hours remain. A step is
+// never sent twice: sent flags live on the subscription metadata, same as
+// the trial series. A user who becomes free mid-offer (trial ends during
+// the 24 hours) simply enters at whatever step matches the time remaining.
+// Free users who never started a subscription have no subscription metadata
+// to flag on, so they are not emailed — the target is the trial-ended
+// unpaid group, whose past_due / incomplete / unpaid / canceled
+// subscriptions carry the flags. Like the trial series, nothing sends
+// without RESEND_API_KEY; the sequence is built ready to send once Isaac
+// provides the key and a verified sending domain.
+
+function foundingEmailContent(step: string, appUrl: string, endsAt: Date): { subject: string; html: string } {
+  const endText = endsAt.toLocaleString('en-US', {
+    timeZone: 'America/New_York',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  const link = `<p><a href="${appUrl}">Open Mango to claim it</a> / <a href="${appUrl}">Abre Mango para reclamarlo</a></p>`;
+  const offer = `Use code MANGO5 for 5 months free or MANGO3 for 3 months free — 100% off any plan, for the first 99 people each. The offer ends ${endText} Eastern. After that, MANGO12 (12 months free) is still available.<br><br>Usa el código MANGO5 para 5 meses gratis o MANGO3 para 3 meses gratis — 100% de descuento en cualquier plan, para las primeras 99 personas con cada código. La oferta termina el ${endText}, hora del Este. Después, MANGO12 (12 meses gratis) seguirá disponible.`;
+  switch (step) {
+    case '12h':
+      return {
+        subject: 'About 12 hours left on the Mango founding offer',
+        html: `<p>Hi — about 12 hours are left on the Mango founding offer. ${offer}</p>${link}`,
+      };
+    case 'lastcall':
+      return {
+        subject: 'Last call: the Mango founding offer ends in about 4 hours',
+        html: `<p>Hi — the Mango founding offer ends in about 4 hours. ${offer}</p>${link}`,
+      };
+    default:
+      return {
+        subject: 'Mango founding offer: 5 or 3 months free, for 24 hours',
+        html: `<p>Hi — the Mango founding offer is live for 24 hours. ${offer}</p>${link}`,
+      };
+  }
+}
+
+async function runFoundingOfferEmailSeries(env: Env, db: SupabaseClient): Promise<void> {
+  const endsAtMs = foundingOfferEndsAt(env);
+  if (endsAtMs === null) return; // not launched yet
+  const remainingMs = endsAtMs - Date.now();
+  if (remainingMs <= 0) return; // offer ended
+  const stripe = stripeFor(env);
+  if (!stripe) return;
+  if (!env.RESEND_API_KEY) {
+    console.warn('Founding-offer email series skipped: RESEND_API_KEY is not set');
+    return;
+  }
+  const appUrl = env.BASE_URL || 'https://mango.isaac-trinidad.work';
+  const hourMs = 3600 * 1000;
+  const step = remainingMs > 12 * hourMs ? 'live' : remainingMs > 4 * hourMs ? '12h' : 'lastcall';
+  const flag = `founding_email_${step}`;
+
+  const sendForSubscription = async (sub: Stripe.Subscription): Promise<void> => {
+    const userId = sub.metadata?.userId;
+    if (!userId) return;
+    if (sub.metadata?.[flag] === 'true') return;
+    // Free plan only — the target is trial-ended-unpaid users, not paying
+    // or trialing ones. user_profiles.subscription is the check.
+    const { data: profiles } = await db.from('user_profiles').select('subscription').eq('id', userId);
+    if (profiles?.[0]?.subscription !== 'free') return;
+    // Only accounts that never paid a real bill; a renewal failure on a
+    // paying account is Stripe dunning, not this series.
+    const customerId = idOf(sub.customer);
+    const paid = await stripe.invoices.list({ customer: customerId, status: 'paid', limit: 1 });
+    if (paid.data.some((inv) => (inv.amount_paid || 0) > 0)) return;
+    const { data } = await db.auth.admin.getUserById(userId);
+    const email = data?.user?.email;
+    if (!email) return;
+    const content = foundingEmailContent(step, appUrl, new Date(endsAtMs));
+    const sent = await sendEmail(env, email, content.subject, content.html);
+    if (sent) {
+      await stripe.subscriptions.update(sub.id, { metadata: { ...sub.metadata, [flag]: 'true' } });
+      console.log('Founding-offer email sent', step, email);
+    }
+  };
+
+  for (const status of ['past_due', 'incomplete', 'unpaid', 'canceled'] as const) {
+    const list = await stripe.subscriptions.list({ status, limit: 100 });
+    for (const sub of list.data) await sendForSubscription(sub);
+  }
+}
+
 function subscriptionOfInvoice(invoice: any): string | undefined {
   // Newer API versions move the subscription under parent.subscription_details.
   return idOf(invoice?.parent?.subscription_details?.subscription) || idOf(invoice?.subscription);
@@ -792,9 +788,8 @@ function subscriptionOfInvoice(invoice: any): string | undefined {
 // for 3 months (3 monthly invoices with an amount actually paid). Each paid
 // invoice bumps referral_months_paid on the subscription — Stripe is the
 // record — and at 3 the $6 lands as Stripe customer credit on the referrer's
-// next bill. One $6 per referred subscriber, one time only, no cap on how many
-// people someone refers. $0 invoices (trials, a promo code's free months)
-// don't count, and a subscription canceled before month 3 earns nothing.
+// next bill. One $6 per referral, no cap. $0 invoices (trials, MANGO12's free
+// year) don't count, and a subscription canceled before month 3 earns nothing.
 // referral_last_invoice keeps a retried webhook delivery from counting twice.
 async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invoice: Stripe.Invoice): Promise<void> {
   if ((invoice.amount_paid || 0) <= 0) return;
@@ -815,18 +810,11 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
     const { data } = await db.from('user_profiles').select('stripe_customer_id').eq('id', referredByUserId);
     const referrerCustomerId = data?.[0]?.stripe_customer_id;
     if (referrerCustomerId) {
-      // The idempotency key makes the $6 land once per referred subscription,
-      // even if the metadata update below fails and Stripe retries the event.
-      await stripe.customers.createBalanceTransaction(
-        referrerCustomerId,
-        {
-          amount: -600,
-          currency: 'usd',
-          description: 'Referral reward — $6 credit',
-          metadata: { referred_subscription: subscriptionId },
-        },
-        { idempotencyKey: `referral-reward-${subscriptionId}` },
-      );
+      await stripe.customers.createBalanceTransaction(referrerCustomerId, {
+        amount: -600,
+        currency: 'usd',
+        description: 'Referral reward — $6 credit',
+      });
       update.referral_reward_granted = 'true';
       console.log('Referral reward granted: $6 credit to', referrerCustomerId);
     } else {
@@ -836,22 +824,41 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
   await stripe.subscriptions.update(subscriptionId, { metadata: update });
 }
 
+// Founding-offer status (GET, public): whether the 24-hour MANGO5/MANGO3
+// offer is live, when it ends, and how many of the 99 redemptions Stripe has
+// actually counted (times_redeemed — the real number, never invented). A
+// coupon that isn't configured, or a Stripe call that fails, reports
+// claimed: null and the app hides that counter. This endpoint never throws
+// a 500: on any failure it answers with nulls.
+async function handleFoundingOfferStatus(env: Env): Promise<Response> {
+  const endsAtMs = foundingOfferEndsAt(env);
+  const stripe = stripeFor(env);
+  const claimedFor = async (couponId: string | undefined): Promise<number | null> => {
+    if (!couponId || !stripe) return null;
+    try {
+      const coupon = await stripe.coupons.retrieve(couponId);
+      return typeof coupon.times_redeemed === 'number' ? coupon.times_redeemed : null;
+    } catch (err: any) {
+      console.error('Founding-offer coupon lookup failed', couponId, err?.message);
+      return null;
+    }
+  };
+  const [mango5, mango3] = await Promise.all([
+    claimedFor(env.STRIPE_COUPON_MANGO5),
+    claimedFor(env.STRIPE_COUPON_MANGO3),
+  ]);
+  return json({
+    launched: endsAtMs !== null,
+    endsAt: endsAtMs !== null ? new Date(endsAtMs).toISOString() : null,
+    mango5: { claimed: mango5, total: 99 },
+    mango3: { claimed: mango3, total: 99 },
+  });
+}
+
 // Trial countdown + cancel: what the app shows for the signed-in user's
 // subscription, read fresh from Stripe (no extra column needed). trialEndsAt
 // is when the 7-day trial ends and the first charge would happen.
-async function handleSubscription(request: Request, env: Env, db: SupabaseClient, userId: string, email?: string): Promise<Response> {
-  const isComped = email && COMPED_EMAILS.has(email.toLowerCase());
-  if (isComped) {
-    return json({
-      hasSubscription: true,
-      plan: 'enterprise',
-      status: 'active',
-      trialEndsAt: null,
-      currentPeriodEnd: null,
-      cancelAtPeriodEnd: false,
-    });
-  }
-
+async function handleSubscription(request: Request, env: Env, db: SupabaseClient, userId: string): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
   const { data: rows } = await db
@@ -1057,10 +1064,6 @@ export default {
         });
       }
 
-      if (path === '/api/promo/mango12' && request.method === 'GET') {
-        return await handlePromoStatus(env);
-      }
-
       const db = supabaseFor(env);
 
       // Stripe calls this one, signed with STRIPE_WEBHOOK_SECRET; no user token.
@@ -1076,15 +1079,17 @@ export default {
         return await handleReferrals(request, env, authed.id);
       }
 
+      // Founding-offer status (GET, public): live countdown + real claim counts.
+      if (path === '/api/founding-offer-status' && request.method === 'GET') {
+        return await handleFoundingOfferStatus(env);
+      }
+
       // Trial countdown (GET) and cancel/resume (POST), signed in.
       if (path === '/api/subscription' && request.method === 'GET') {
         if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
         const authed = await userFrom(request, db);
         if (!authed) return json({ error: 'Please sign in again.' }, 401);
-        // The app loads this on every sign-in, so the comped plan is set here
-        // right away instead of waiting for the first POST.
-        await ensureCompedPlan(db, authed.id, authed.email);
-        return await handleSubscription(request, env, db, authed.id, authed.email);
+        return await handleSubscription(request, env, db, authed.id);
       }
       if (path === '/api/cancel-subscription' && request.method === 'POST') {
         if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
@@ -1124,13 +1129,20 @@ export default {
     }
   },
 
-  // Daily cron (see wrangler.jsonc triggers): the trial-end email series.
+  // Hourly cron (see wrangler.jsonc triggers): the trial-end email series
+  // plus the founding-offer series. The trial series is idempotent via its
+  // subscription-metadata flags, so running it hourly instead of daily never
+  // re-sends an email — each step's flag is checked before sending. The
+  // founding-offer series picks its step from the time remaining on each
+  // run, which is why the cron has to be hourly: a daily cron could not hit
+  // the +12h and +20h marks inside a 24-hour offer.
   async scheduled(_event: unknown, env: Env): Promise<void> {
     const db = supabaseFor(env);
     if (!db) {
-      console.warn('Trial email series skipped: database is not configured');
+      console.warn('Email series skipped: database is not configured');
       return;
     }
     await runTrialEmailSeries(env, db);
+    await runFoundingOfferEmailSeries(env, db);
   },
 };
