@@ -23,9 +23,8 @@ export interface PlanConfig {
   hasDedicatedManager: boolean;
   hasSLA: boolean;
   hasWhiteLabel: boolean;
-  hasDualCurrencyBudget?: boolean;
-  maxDocumentsPerUpload?: number;
   stripePriceIdEnvVar: string;
+  stripePriceIdAnnualEnvVar: string;
 }
 
 export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
@@ -52,9 +51,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
-    hasDualCurrencyBudget: false,
-    maxDocumentsPerUpload: 0,
     stripePriceIdEnvVar: '',
+    stripePriceIdAnnualEnvVar: '',
   },
   'early-bird': {
     id: 'early-bird',
@@ -76,9 +74,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
-    hasDualCurrencyBudget: false,
-    maxDocumentsPerUpload: 2,
     stripePriceIdEnvVar: '',
+    stripePriceIdAnnualEnvVar: '',
   },
   'solo': {
     id: 'solo',
@@ -100,9 +97,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
-    hasDualCurrencyBudget: false,
-    maxDocumentsPerUpload: 2,
     stripePriceIdEnvVar: 'STRIPE_PRICE_SOLO',
+    stripePriceIdAnnualEnvVar: 'STRIPE_PRICE_SOLO_ANNUAL',
   },
   'family': {
     id: 'family',
@@ -124,9 +120,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
-    hasDualCurrencyBudget: false,
-    maxDocumentsPerUpload: 4,
     stripePriceIdEnvVar: 'STRIPE_PRICE_FAMILY',
+    stripePriceIdAnnualEnvVar: 'STRIPE_PRICE_FAMILY_ANNUAL',
   },
   'startup': {
     id: 'startup',
@@ -148,9 +143,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: false,
     hasSLA: false,
     hasWhiteLabel: false,
-    hasDualCurrencyBudget: true,
-    maxDocumentsPerUpload: 6,
     stripePriceIdEnvVar: 'STRIPE_PRICE_STARTUP',
+    stripePriceIdAnnualEnvVar: 'STRIPE_PRICE_STARTUP_ANNUAL',
   },
   'enterprise': {
     id: 'enterprise',
@@ -172,21 +166,10 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
     hasDedicatedManager: true,
     hasSLA: true,
     hasWhiteLabel: true,
-    hasDualCurrencyBudget: true,
-    maxDocumentsPerUpload: 12,
     stripePriceIdEnvVar: 'STRIPE_PRICE_ENTERPRISE',
+    stripePriceIdAnnualEnvVar: 'STRIPE_PRICE_ENTERPRISE_ANNUAL',
   },
 };
-
-export const COMPED_ENTERPRISE_EMAILS = new Set([
-  'isaactrinidadllc@gmail.com',
-  'isaactrinidad1@gmail.com',
-]);
-
-export function isCompedEnterpriseUser(email?: string | null): boolean {
-  if (!email) return false;
-  return COMPED_ENTERPRISE_EMAILS.has(email.trim().toLowerCase());
-}
 
 export function getPlanConfig(subscription: string): PlanConfig {
   return PLAN_CONFIGS[subscription as PlanId] || PLAN_CONFIGS['free'];
@@ -194,7 +177,7 @@ export function getPlanConfig(subscription: string): PlanConfig {
 
 export function canUseFeature(
   subscription: string,
-  feature: 'transactions' | 'categories' | 'receiptScans' | 'aiInsights' | 'sharedBudgets' | 'taxReports' | 'taxVault' | 'familyHub' | 'apiAccess' | 'prioritySupport' | 'invoicing' | 'dualCurrencyBudget',
+  feature: 'transactions' | 'categories' | 'receiptScans' | 'aiInsights' | 'sharedBudgets' | 'taxReports' | 'taxVault' | 'familyHub' | 'apiAccess' | 'prioritySupport' | 'invoicing',
   currentCount?: number
 ): { allowed: boolean; limit?: number; remaining?: number } {
   const plan = getPlanConfig(subscription);
@@ -242,18 +225,16 @@ export function canUseFeature(
       return { allowed: plan.hasPrioritySupport };
     case 'invoicing':
       return { allowed: plan.hasInvoicing, limit: plan.maxInvoicesPerMonth };
-    case 'dualCurrencyBudget':
-      return { allowed: !!plan.hasDualCurrencyBudget };
     default:
       return { allowed: false };
   }
 }
 
-export const PLAN_PRICES: Record<string, { monthly: string; nameKey: string; tagline: string; trialDays: number }> = {
-  solo: { monthly: '9.97', nameKey: 'soloSaver', tagline: 'Best for young professionals', trialDays: 7 },
-  family: { monthly: '16.97', nameKey: 'familyFinance', tagline: 'Most popular for households', trialDays: 7 },
-  startup: { monthly: '29.97', nameKey: 'startupSage', tagline: 'Best value for growing businesses', trialDays: 7 },
-  enterprise: { monthly: '79.97', nameKey: 'enterpriseEdge', tagline: 'For scaling organizations', trialDays: 7 },
+export const PLAN_PRICES: Record<string, { monthly: string; annual: string; nameKey: string; tagline: string; trialDays: number }> = {
+  solo: { monthly: '9.97', annual: '83.75', nameKey: 'soloSaver', tagline: 'Best for young professionals', trialDays: 7 },
+  family: { monthly: '16.97', annual: '142.55', nameKey: 'familyFinance', tagline: 'Most popular for households', trialDays: 7 },
+  startup: { monthly: '29.97', annual: '251.75', nameKey: 'startupSage', tagline: 'Best value for growing businesses', trialDays: 7 },
+  enterprise: { monthly: '79.97', annual: '671.75', nameKey: 'enterpriseEdge', tagline: 'For scaling organizations', trialDays: 7 },
 };
 
 export const PLAN_FEATURES: Record<string, { users: string; bankAccounts: string; aiCapabilities: string; features: string[] }> = {
