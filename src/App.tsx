@@ -3,7 +3,7 @@ import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, isCompedEnterpriseUser } from './config/plans';
-import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
+import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue, TOP_CURRENCIES, TOP_CURRENCY_FLAGS } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
@@ -490,11 +490,24 @@ function AppContent() {
   // Multi-currency support - auto-detect from device locale
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
   const [currency, setCurrency] = useState<string>(() => detectDeviceCurrency());
-  const currencySymbol = getCurrencySymbol(currency);
   
-  // Dual currency budget support (USD & DOP) for top 2 tiers (Startup & Enterprise)
-  const [budgetCurrency, setBudgetCurrency] = useState<'USD' | 'DOP'>('USD');
-  const DOP_EXCHANGE_RATE = 60.5; // 1 USD ≈ 60.5 DOP (approx current market rate)
+  // Dual currency budget support for top 2 tiers (Startup & Enterprise)
+  // Allows user to pick primary and secondary currency independently (persisted in localStorage)
+  const [primaryCurrency, setPrimaryCurrency] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mango_primary_currency') || 'USD';
+    } catch {
+      return 'USD';
+    }
+  });
+  const [secondaryCurrency, setSecondaryCurrency] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mango_secondary_currency') || 'EUR';
+    } catch {
+      return 'EUR';
+    }
+  });
+  const [selectedCurrencySlot, setSelectedCurrencySlot] = useState<'primary' | 'secondary'>('primary');
 
   const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
   const [amount, setAmount] = useState('');
@@ -580,8 +593,18 @@ function AppContent() {
   const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
+  const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
   const [showAuthModalDirectly, setShowAuthModalDirectly] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
+  const [metricsTimeframe, setMetricsTimeframe] = useState<'monthly' | 'yearly'>('monthly');
+
+  // Multi-currency unification & clean isolation:
+  // For dual-currency tier users (Startup & Enterprise), user can toggle between their two chosen currencies.
+  // For standard tier users, activeCurrency follows userProfile/preferences currency.
+  const hasDualAccess = canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed;
+  const activeCurrency = hasDualAccess ? (selectedCurrencySlot === 'primary' ? primaryCurrency : secondaryCurrency) : currency;
+  const currencySymbol = getCurrencySymbol(activeCurrency);
+  const [similarFilter, setSimilarFilter] = useState<{ query: string; type: 'expenditure' | 'saving' | 'all' } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [sortConfig, setSortConfig] = useState<{ key: keyof Transaction; direction: 'asc' | 'desc' }>({ key: 'date', direction: 'desc' });
@@ -668,6 +691,77 @@ function AppContent() {
       setUserProfile(null);
     }
   }, [isAuthReady, user, language]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't trigger shortcuts if user is typing in an input, textarea or select
+      const activeElement = document.activeElement;
+      const isInput = activeElement && (
+        activeElement.tagName === 'INPUT' ||
+        activeElement.tagName === 'TEXTAREA' ||
+        activeElement.tagName === 'SELECT' ||
+        (activeElement as HTMLElement).isContentEditable
+      );
+
+      // Escape always closes topmost open modal regardless of focus
+      if (e.key === 'Escape') {
+        setIsAddTransactionModalOpen(false);
+        setIsShortcutsHelpOpen(false);
+        setIsCategoryModalOpen(false);
+        setIsHelpOpen(false);
+        setIsPricingModalOpen(false);
+        setIsPreferencesOpen(false);
+        setIsChatOpen(false);
+        setIsMoneyToolsOpen(false);
+        setIsTaxCalculatorOpen(false);
+        setIs1099GeneratorOpen(false);
+        setIsAuditPrepOpen(false);
+        setIsDepartmentalBucketsOpen(false);
+        setIsReceiptScannerOpen(false);
+        setIsFridayMeetingOpen(false);
+        setEditingTransaction(null);
+        return;
+      }
+
+      if (isInput) return;
+
+      // 'n' or 'N': Quick New Transaction modal
+      if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsAddTransactionModalOpen(prev => !prev);
+      }
+
+      // '/' : Focus transaction search bar
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        const searchInput = document.getElementById('transaction-search-input');
+        if (searchInput) {
+          searchInput.focus();
+        }
+      }
+
+      // 'm' or 'M': Open Money Tools Hub
+      if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsMoneyToolsOpen(prev => !prev);
+      }
+
+      // 'c' or 'C': Toggle Gemini AI Chatbot
+      if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsChatOpen(prev => !prev);
+      }
+
+      // '?' or 'Shift + /': Toggle Keyboard Shortcuts Help
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setIsShortcutsHelpOpen(prev => !prev);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   useEffect(() => {
     if (chatEndRef.current) {
@@ -982,7 +1076,7 @@ function AppContent() {
     setIsGeneratingInsight(true);
     try {
       const txSummary = filteredTx.slice(0, 30).map(t => `${t.description?.substring(0, 30)}:${formatCurrency(t.amount)}:${t.category?.substring(0, 15)}`).join("|");
-      const prompt = translations[language].aiInsightPrompt(txSummary, dateRangeStr);
+      const prompt = translations[language].aiInsightPrompt(txSummary, dateRangeStr, activeCurrency === 'DOP' ? 'Dominican Pesos (RD$ / DOP)' : activeCurrency);
       
       let insightText = '';
       try {
@@ -1207,12 +1301,13 @@ function AppContent() {
       const finalCategory = transactionCategory || category;
       const finalDate = transactionDate ? new Date(transactionDate).toISOString() : new Date().toISOString();
 
-      const newTx = {
+      const newTx: Transaction = {
         id: crypto.randomUUID(),
         amount: parseFloat(amount),
         description,
         category: finalCategory,
         date: finalDate,
+        currency: activeCurrency,
       };
 
       // Optimistic update
@@ -1335,7 +1430,8 @@ function AppContent() {
           amount: Math.abs(parseFloat(item.amount)) || 0,
           description: item.description || 'Scanned Item',
           category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
-          date: item.date || new Date().toISOString()
+          date: item.date || new Date().toISOString(),
+          currency: item.currency || activeCurrency,
         }));
 
         setPendingOcrTransactions(mappedScannedTxs);
@@ -1484,36 +1580,131 @@ function AppContent() {
     }
 
     setIsUploading(true);
+    setOcrProgress(5);
     try {
       const newDocIds: string[] = [];
+      const extractedTransactions: Transaction[] = [];
+      const categoryNames = categories.map(c => c.name).join(", ");
 
-      for (const file of files) {
-        const base64Data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setOcrProgress(Math.round(((i + 0.2) / files.length) * 80));
 
-        // Store document reference in Supabase
+        let rawBase64 = '';
+        let fileMime = file.type;
+
+        // If it's an image, optimize/compress it
+        if (file.type.startsWith('image/')) {
+          const prepared = await prepareReceiptImage(file);
+          rawBase64 = prepared.data;
+          fileMime = prepared.mimeType;
+        } else {
+          // PDF or text/csv
+          rawBase64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const res = String(reader.result || '');
+              const base64 = res.includes(',') ? res.split(',')[1] : res;
+              resolve(base64);
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          });
+        }
+
+        const dataUrl = `data:${fileMime || 'application/octet-stream'};base64,${rawBase64}`;
+
+        // 1. Store document in Supabase
         const docRef = {
           id: crypto.randomUUID(),
           user_id: user.id,
           file_name: file.name,
-          file_type: file.type || file.name.split('.').pop() || 'application/octet-stream',
-          file_data: base64Data,
+          file_type: fileMime || file.name.split('.').pop() || 'application/octet-stream',
+          file_data: dataUrl,
           uploaded_at: new Date().toISOString()
         };
 
-        await db.insertDocument(docRef);
+        db.insertDocument(docRef)
+          .then(saved => { if (saved) setUploadedDocuments(prev => [...prev, docRef.id]); })
+          .catch(err => console.error('Error storing document:', err));
         newDocIds.push(docRef.id);
+
+        // 2. Perform AI extraction / OCR on document
+        try {
+          let entries: any[] = [];
+          const ext = file.name.split('.').pop()?.toLowerCase() || '';
+
+          if (ext === 'csv' || ext === 'txt' || fileMime.includes('csv') || fileMime.includes('text/plain')) {
+            // Read CSV as text directly for fast prompt processing
+            const csvText = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(String(reader.result || ''));
+              reader.readAsText(file);
+            });
+            const textResponse = await aiGenerate(
+              `${translations[language].scanPrompt(categoryNames)}\n\nDOCUMENT CONTENTS (${file.name}):\n${csvText.slice(0, 15000)}`
+            );
+            entries = parseScanResult(textResponse);
+          } else {
+            // Multimodal OCR for PDF or Image bank statements
+            const responseText = await aiGenerateMultimodal(
+              translations[language].scanPrompt(categoryNames),
+              rawBase64,
+              fileMime || 'application/pdf'
+            );
+            entries = parseScanResult(responseText);
+
+            if (!entries || entries.length === 0) {
+              const fallbackResponse = await aiGenerateMultimodal(
+                translations[language].scanPromptFallback(categoryNames),
+                rawBase64,
+                fileMime || 'application/pdf'
+              );
+              entries = parseScanResult(fallbackResponse);
+            }
+          }
+
+          if (entries && entries.length > 0) {
+            for (const item of entries) {
+              // Ensure correct currency: if document mentions DOP or if active currency is DOP
+              const itemCurrency = (item.currency && (item.currency.toUpperCase() === 'DOP' || item.currency.toUpperCase() === 'RD$'))
+                ? 'DOP'
+                : (item.currency?.toUpperCase() === 'USD' ? 'USD' : activeCurrency);
+
+              extractedTransactions.push({
+                id: crypto.randomUUID(),
+                amount: Math.abs(parseFloat(item.amount)) || 0,
+                description: item.description || file.name,
+                category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
+                date: item.date || new Date().toISOString().split('T')[0],
+                currency: itemCurrency,
+              });
+            }
+          }
+        } catch (ocrErr) {
+          console.warn(`Extraction failed for ${file.name}:`, ocrErr);
+        }
       }
 
       setUploadedDocuments(prev => [...prev, ...newDocIds]);
       setLimitWarning(null);
-      if (files.length > 1) {
-        setLimitWarning(t.batchUploadSuccess(files.length));
-        setTimeout(() => setLimitWarning(null), 4000);
+
+      if (extractedTransactions.length > 0) {
+        setOcrProgress(100);
+        setPendingOcrTransactions(extractedTransactions);
+        setIsVerifyModalOpen(true);
+        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + files.length }));
+      } else {
+        if (files.length > 1) {
+          setLimitWarning(t.batchUploadSuccess(files.length));
+          setTimeout(() => setLimitWarning(null), 4000);
+        } else {
+          setLimitWarning(
+            language === 'en'
+              ? 'Document uploaded, but no transactions could be read. Please enter manually.'
+              : 'Documento subido, pero no se reconocieron transacciones legibles. Ingresa manualmente.'
+          );
+        }
       }
     } catch (error) {
       console.error('Error uploading documents:', error);
@@ -1522,6 +1713,7 @@ function AppContent() {
       setLimitWarning('Failed to upload document(s). Please try again.');
     } finally {
       setIsUploading(false);
+      setOcrProgress(0);
       e.target.value = '';
     }
   };
@@ -1610,11 +1802,14 @@ function AppContent() {
     }
 
     try {
-      const newCat = {
+      const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+      const parsedBudget = parseFloat(newCategoryBudget) || 0;
+      const newCat: Category = {
         id: crypto.randomUUID(),
         name: newCategoryName,
         color: newCategoryColor,
-        budget: parseFloat(newCategoryBudget) || 0,
+        budget: isSecondary ? 0 : parsedBudget,
+        budget_secondary: isSecondary ? parsedBudget : undefined,
       };
 
       // Optimistic update
@@ -1640,7 +1835,20 @@ function AppContent() {
 
   const handleUpdateCategoryBudget = async (id: string, budget: number) => {
     try {
-      await db.updateCategoryBudget(id, budget);
+      const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+      setCategories(prev => {
+        const updated = prev.map(c => {
+          if (c.id !== id) return c;
+          return isSecondary ? { ...c, budget_secondary: budget } : { ...c, budget };
+        });
+        if (user) {
+          localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated));
+        }
+        return updated;
+      });
+      if (!isSecondary) {
+        await db.updateCategoryBudget(id, budget);
+      }
     } catch (error) {
       console.error('Error updating category budget:', error);
     }
@@ -1771,10 +1979,19 @@ function AppContent() {
   }, []);
 
   // Memoize filtered & sorted transactions to avoid recomputing on every render
+  // Filters strictly by the selected active currency to keep US$ and DOP completely separate
   const filteredTransactions = useMemo(() => {
     const query = searchQuery.toLowerCase();
+    const simQuery = similarFilter?.query.toLowerCase() || '';
+
     return transactions
       .filter(tx => {
+        // Strict separation: If user has dual-currency tier or selected DOP/USD,
+        // transactions are partitioned strictly by their currency.
+        // If tx.currency is not set, default to USD.
+        const txCurrency = tx.currency || 'USD';
+        if (txCurrency !== activeCurrency) return false;
+
         const date = new Date(tx.date);
         const start = startDate ? new Date(startDate) : null;
         const end = endDate ? new Date(endDate) : null;
@@ -1783,7 +2000,20 @@ function AppContent() {
                              tx.category.toLowerCase().includes(query) ||
                              tx.amount.toString().includes(query);
         const matchesCategory = selectedCategory === 'All' || tx.category === selectedCategory;
-        return matchesDate && matchesSearch && matchesCategory;
+
+        // "Find Similar" filter logic
+        let matchesSimilar = true;
+        if (similarFilter) {
+          const isIncome = tx.category === 'Income' || tx.category === 'Ingresos';
+          if (similarFilter.type === 'expenditure' && isIncome) matchesSimilar = false;
+          if (similarFilter.type === 'saving' && !isIncome) matchesSimilar = false;
+          if (matchesSimilar && simQuery) {
+            matchesSimilar = tx.description.toLowerCase().includes(simQuery) ||
+                             tx.category.toLowerCase().includes(simQuery);
+          }
+        }
+
+        return matchesDate && matchesSearch && matchesCategory && matchesSimilar;
       })
       .sort((a, b) => {
         const aValue = a[sortConfig.key];
@@ -1800,7 +2030,7 @@ function AppContent() {
         }
         return 0;
       });
-  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig]);
+  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig, similarFilter, activeCurrency]);
 
   const totalPages = useMemo(() => Math.ceil(filteredTransactions.length / itemsPerPage), [filteredTransactions.length, itemsPerPage]);
   const paginatedTransactions = useMemo(() => filteredTransactions.slice(
@@ -1816,32 +2046,65 @@ function AppContent() {
   }, [country, numberFormat]);
 
   const formatCurrency = useCallback(
-    (amount: number | string) => formatCurrencyValue(amount, currency, displayLocale || undefined),
-    [currency, displayLocale]
+    (amount: number | string) => formatCurrencyValue(amount, activeCurrency, displayLocale || undefined),
+    [activeCurrency, displayLocale]
   );
 
-  // Memoize all financial metrics in a single pass
+  // Memoize all financial metrics in a single pass (supports Monthly and Yearly views)
   const financialMetrics = useMemo(() => {
     let balance = 0, income = 0, expenses = 0;
-    const byCategory: Record<string, number> = {};
     const now = new Date();
     const currentMonthStr = now.toISOString().substring(0, 7);
-    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const currentYearStr = String(now.getFullYear());
     const monthSpending: Record<string, number> = {};
+
+    let monthlyInc = 0, monthlyExp = 0;
+    let yearlyInc = 0, yearlyExp = 0;
+
     for (const tx of filteredTransactions) {
       const amt = typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0;
       const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
       if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
-      // Monthly spending by category
+      
       const txMonth = tx.date.substring(0, 7);
-      if (txMonth === currentMonthStr && !isInc) {
-        monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+      const txYear = tx.date.substring(0, 4);
+
+      if (txMonth === currentMonthStr) {
+        if (isInc) monthlyInc += amt;
+        else {
+          monthlyExp += amt;
+          monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+        }
+      }
+
+      if (txYear === currentYearStr) {
+        if (isInc) yearlyInc += amt;
+        else yearlyExp += amt;
       }
     }
-    return { totalBalance: balance, totalIncome: income, totalExpenses: expenses, currentMonthSpendingByCategory: monthSpending };
+
+    return { 
+      totalBalance: balance, 
+      totalIncome: income, 
+      totalExpenses: expenses, 
+      monthlyIncome: monthlyInc,
+      monthlyExpenses: monthlyExp,
+      yearlyIncome: yearlyInc,
+      yearlyExpenses: yearlyExp,
+      currentMonthSpendingByCategory: monthSpending 
+    };
   }, [filteredTransactions]);
 
-  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory } = financialMetrics;
+  const { 
+    totalBalance, 
+    totalIncome, 
+    totalExpenses, 
+    monthlyIncome,
+    monthlyExpenses,
+    yearlyIncome,
+    yearlyExpenses,
+    currentMonthSpendingByCategory 
+  } = financialMetrics;
 
   const currentMonth = new Date().toISOString().substring(0, 7);
 
@@ -2104,9 +2367,9 @@ function AppContent() {
                   {t.fixMyBudget}
                 </button>
               </div>
-              {/* Hypnotic Gradient Blobs */}
-              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/10 blur-[80px] animate-pulse" />
-              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-violet-500/10 blur-[80px] animate-pulse" />
+              {/* Clean Subtle Accents */}
+              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/5 blur-[50px] pointer-events-none" />
+              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-amber-500/5 blur-[50px] pointer-events-none" />
             </motion.div>
             )}
             </AnimatePresence>
@@ -2124,76 +2387,126 @@ function AppContent() {
               <ChevronRight size={20} className="text-gray-400 shrink-0" />
             </button>
 
-            {/* 📊 KEY METRICS (Compact) */}
-            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
-              <AnimatePresence mode="popLayout">
-                {isFetching ? (
-                  [...Array(3)].map((_, i) => (
-                    <motion.div 
-                      key={`skeleton-metric-${i}`}
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-4xl border border-white/20 dark:border-slate-800/50 animate-pulse" 
-                    />
-                  ))
-              ) : (
-                <React.Fragment key="metrics-content">
-                <motion.div 
-                  key="metric-balance"
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-                  className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
-                >
-                <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
-              <div>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{t.totalBalance}</p>
-                <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter", totalBalance >= 0 ? theme.text : "text-rose-600")}>
-                  {formatCurrency(totalBalance)}
-                </h2>
+            {/* 📊 KEY METRICS (Supports Monthly & Yearly at a Glance) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Financial Snapshot</span>
+                  {hasDualAccess && (
+                    <span className={cn(
+                      "text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider",
+                      activeCurrency === 'DOP'
+                        ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                        : "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                    )}>
+                      {activeCurrency === 'DOP' ? '🇩🇴 DOP (RD$)' : '🇺🇸 USD ($)'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-0.5 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMetricsTimeframe('monthly')}
+                    className={cn(
+                      "px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
+                      metricsTimeframe === 'monthly'
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs"
+                        : "text-gray-500 hover:text-gray-800 dark:text-slate-400"
+                    )}
+                  >
+                    {t.monthlyView}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMetricsTimeframe('yearly')}
+                    className={cn(
+                      "px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
+                      metricsTimeframe === 'yearly'
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs"
+                        : "text-gray-500 hover:text-gray-800 dark:text-slate-400"
+                    )}
+                  >
+                    {t.yearlyView}
+                  </button>
+                </div>
               </div>
-              <Wallet size={32} className="text-slate-200 dark:text-slate-700 opacity-50 transition-transform group-hover:scale-110" />
-          </motion.div>
 
-          <motion.div 
-            key="metric-income"
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
-            className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyIncome}</p>
-              <ArrowUpRight size={16} className="text-emerald-500" />
-            </div>
-            <h2 className={cn("text-3xl font-black tracking-tighter", theme.text)}>
-              {formatCurrency(totalIncome)}
-            </h2>
-          </motion.div>
+              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
+                <AnimatePresence mode="popLayout">
+                  {isFetching ? (
+                    [...Array(3)].map((_, i) => (
+                      <motion.div 
+                        key={`skeleton-metric-${i}`}
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.9 }}
+                        className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-4xl border border-white/20 dark:border-slate-800/50 animate-pulse" 
+                      />
+                    ))
+                ) : (
+                  <React.Fragment key="metrics-content">
+                  <motion.div 
+                    key="metric-balance"
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                    transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+                    className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
+                  >
+                  <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">
+                    {metricsTimeframe === 'monthly' ? t.totalBalance : t.yearlyNet}
+                  </p>
+                  <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter", (metricsTimeframe === 'monthly' ? totalBalance : (yearlyIncome - yearlyExpenses)) >= 0 ? theme.text : "text-rose-600")}>
+                    {formatCurrency(metricsTimeframe === 'monthly' ? totalBalance : (yearlyIncome - yearlyExpenses))}
+                  </h2>
+                </div>
+                <Wallet size={32} className="text-slate-200 dark:text-slate-700 opacity-50 transition-transform group-hover:scale-110" />
+            </motion.div>
 
             <motion.div 
-              key="metric-expenses"
+              key="metric-income"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.1 }}
+              transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
               className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
             >
               <div className="flex items-center justify-between mb-2">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyExpenses}</p>
-                <ArrowDownLeft size={16} className="text-rose-500" />
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                  {metricsTimeframe === 'monthly' ? t.monthlyIncome : t.yearlyIncome}
+                </p>
+                <ArrowUpRight size={16} className="text-emerald-500" />
               </div>
-              <h2 className="text-3xl font-black tracking-tighter text-rose-600">
-                {formatCurrency(totalExpenses)}
+              <h2 className={cn("text-3xl font-black tracking-tighter", theme.text)}>
+                {formatCurrency(metricsTimeframe === 'monthly' ? monthlyIncome : yearlyIncome)}
               </h2>
             </motion.div>
-                  </React.Fragment>
-                )}
-              </AnimatePresence>
-        </div>
+
+              <motion.div 
+                key="metric-expenses"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.1 }}
+                className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                    {metricsTimeframe === 'monthly' ? t.monthlyExpenses : t.yearlyExpenses}
+                  </p>
+                  <ArrowDownLeft size={16} className="text-rose-500" />
+                </div>
+                <h2 className="text-3xl font-black tracking-tighter text-rose-600">
+                  {formatCurrency(metricsTimeframe === 'monthly' ? monthlyExpenses : yearlyExpenses)}
+                </h2>
+              </motion.div>
+                    </React.Fragment>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
 
         {/* Budget Progress Section */}
         <div id="tutorial-budget" className="space-y-4 sm:space-y-6">
@@ -2204,92 +2517,94 @@ function AppContent() {
                 <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
               </div>
 
-              {/* Dual Currency Budget Toggle (USD & DOP) for Startup & Enterprise */}
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
-                <button
-                  type="button"
-                  onClick={() => setBudgetCurrency('USD')}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
-                    budgetCurrency === 'USD'
-                      ? "bg-emerald-600 text-white shadow-xs"
-                      : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
-                  )}
-                  title="View budget in US Dollars"
-                >
-                  <span>🇺🇸</span>
-                  <span>USD ($)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const hasAccess = canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed;
-                    if (!hasAccess) {
-                      setLimitWarning(t.dualBudgetLocked);
-                      setIsPricingModalOpen(true);
-                      return;
-                    }
-                    setBudgetCurrency('DOP');
-                  }}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
-                    budgetCurrency === 'DOP'
-                      ? "bg-blue-600 text-white shadow-xs"
-                      : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
-                  )}
-                  title="View budget in Dominican Pesos (Startup & Enterprise)"
-                >
-                  <span>🇩🇴</span>
-                  <span>DOP (RD$)</span>
-                  {!canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed && (
-                    <span className="text-[10px] px-1 py-0.2 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 rounded font-bold">PRO</span>
-                  )}
-                </button>
-              </div>
-            </div>
-            
-            <div className="flex flex-col items-start sm:items-end gap-1.5">
-              <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-100 dark:border-slate-800 shadow-sm">
-                {Object.keys(THEMES).map((prof) => {
-                  const Icon = THEMES[prof].icon;
-                  return (
-                    <motion.button
-                      key={prof}
-                      whileTap={{ scale: 0.9 }}
-                      whileHover={{ scale: 1.05 }}
-                      onClick={() => updateProfile({ profession: prof })}
+              {/* User-Selected Dual Currency Budget Toggles for Startup & Enterprise */}
+              {hasDualAccess ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
+                    {/* Primary Currency Button */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCurrencySlot('primary')}
                       className={cn(
-                        "w-10 h-10 rounded-lg transition-all flex items-center justify-center",
-                        userProfile?.profession === prof 
-                          ? `${THEMES[prof].primary} text-white shadow-lg ${THEMES[prof].shadow}` 
-                          : `bg-white dark:bg-slate-800 ${THEMES[prof].text} hover:bg-gray-50 dark:hover:bg-slate-700 border border-gray-100 dark:border-slate-700`
+                        "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
+                        selectedCurrencySlot === 'primary'
+                          ? "bg-emerald-600 text-white shadow-xs"
+                          : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
                       )}
-                      title={t[prof as keyof typeof t] as string}
+                      title={`Active: Primary currency (${primaryCurrency})`}
                     >
-                      <Icon size={18} />
-                    </motion.button>
-                  );
-                })}
-              </div>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex items-center gap-2">
-                {t.selectProfession}: 
-                <span className={cn("transition-colors duration-500", theme.text)}>
-                  {t[userProfile?.profession as keyof typeof t] as string}
-                </span>
-                {themeUpdateSuccess && (
-                  <motion.span 
-                    initial={{ opacity: 0, x: -5 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    className="text-emerald-500 lowercase font-medium"
-                  >
-                    ✓ updated
-                  </motion.span>
-                )}
-              </p>
-              {userProfile?.profession && (
-                <p className="text-[9px] text-gray-400 italic mr-1 max-w-45 text-right leading-tight">
-                  {(t.themeDescriptions as any)[userProfile.profession]}
-                </p>
+                      <span>{TOP_CURRENCY_FLAGS[primaryCurrency] || '💵'}</span>
+                      <span>{primaryCurrency} ({getCurrencySymbol(primaryCurrency)})</span>
+                    </button>
+
+                    {/* Secondary Currency Button */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCurrencySlot('secondary')}
+                      className={cn(
+                        "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
+                        selectedCurrencySlot === 'secondary'
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
+                      )}
+                      title={`Active: Secondary currency (${secondaryCurrency})`}
+                    >
+                      <span>{TOP_CURRENCY_FLAGS[secondaryCurrency] || '💶'}</span>
+                      <span>{secondaryCurrency} ({getCurrencySymbol(secondaryCurrency)})</span>
+                    </button>
+                  </div>
+
+                  {/* Pickers to allow user to freely choose their 2 currencies */}
+                  <div className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-slate-400">
+                    <span className="text-[11px] font-medium hidden md:inline">Currencies:</span>
+                    <select
+                      value={primaryCurrency}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPrimaryCurrency(val);
+                        try { localStorage.setItem('mango_primary_currency', val); } catch {}
+                      }}
+                      className="px-2 py-1 text-xs font-semibold rounded-lg bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 outline-none cursor-pointer"
+                      title="Select your primary currency"
+                    >
+                      {TOP_CURRENCIES.map(code => (
+                        <option key={`p-${code}`} value={code}>
+                          {TOP_CURRENCY_FLAGS[code] || ''} {code}
+                        </option>
+                      ))}
+                    </select>
+
+                    <span className="text-gray-400">&</span>
+
+                    <select
+                      value={secondaryCurrency}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSecondaryCurrency(val);
+                        try { localStorage.setItem('mango_secondary_currency', val); } catch {}
+                      }}
+                      className="px-2 py-1 text-xs font-semibold rounded-lg bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 outline-none cursor-pointer"
+                      title="Select your secondary currency"
+                    >
+                      {TOP_CURRENCIES.map(code => (
+                        <option key={`s-${code}`} value={code}>
+                          {TOP_CURRENCY_FLAGS[code] || ''} {code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsPricingModalOpen(true)}
+                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-400 hover:bg-gray-200 transition-all cursor-pointer"
+                  title="Upgrade to unlock dual simultaneous currencies"
+                >
+                  <span>{TOP_CURRENCY_FLAGS[currency] || '💵'}</span>
+                  <span>{currency} ({getCurrencySymbol(currency)})</span>
+                  <span className="text-[10px] px-1 py-0.2 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 rounded font-bold">2 CURRENCIES</span>
+                </button>
               )}
             </div>
           </div>
@@ -2307,16 +2622,18 @@ function AppContent() {
                 ))
               ) : (
               categories
-              .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos' && cat.budget > 0)
+              .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos')
+              .filter(cat => {
+                const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+                const b = isSecondary ? (cat.budget_secondary ?? cat.budget) : cat.budget;
+                return b > 0;
+              })
               .map(cat => {
-                const spentRaw = currentMonthSpendingByCategory[cat.name] || 0;
-                // If DOP budget is active, convert from base USD to DOP for display
-                const rateMultiplier = budgetCurrency === 'DOP' ? DOP_EXCHANGE_RATE : 1;
-                const displayBudget = cat.budget * rateMultiplier;
-                const displaySpent = spentRaw * rateMultiplier;
-                const displayCurrency = budgetCurrency === 'DOP' ? 'DOP' : currency;
+                const displaySpent = currentMonthSpendingByCategory[cat.name] || 0;
+                const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+                const displayBudget = isSecondary ? (cat.budget_secondary ?? cat.budget) : cat.budget;
 
-                const progress = Math.min((displaySpent / displayBudget) * 100, 100);
+                const progress = displayBudget > 0 ? Math.min((displaySpent / displayBudget) * 100, 100) : 0;
                 const isOver = displaySpent > displayBudget;
                 
                 return (
@@ -2332,9 +2649,9 @@ function AppContent() {
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
                         <span className="font-bold text-gray-900 dark:text-slate-100">{(t.categories_list as any)[cat.name] || cat.name}</span>
-                        {budgetCurrency === 'DOP' && (
-                          <span className="text-[10px] font-bold text-blue-600 bg-blue-50 dark:bg-blue-900/30 dark:text-blue-300 px-1.5 py-0.5 rounded">RD$</span>
-                        )}
+                        <span className="text-[10px] font-bold text-slate-500 bg-gray-100 dark:bg-slate-800 dark:text-slate-300 px-1.5 py-0.5 rounded">
+                          {currencySymbol}
+                        </span>
                       </div>
                       <span className={cn(
                         "text-xs font-bold px-2 py-1 rounded-lg",
@@ -2357,15 +2674,15 @@ function AppContent() {
                       </div>
                       <div className="flex justify-between text-[10px] sm:text-xs">
                         <span className="text-gray-500 dark:text-slate-400">
-                          {t.spent}: {formatCurrencyValue(displaySpent, displayCurrency, displayLocale || undefined)}
+                          {t.spent}: {formatCurrency(displaySpent)}
                         </span>
                         <span className="text-gray-900 dark:text-slate-200 font-bold">
-                          {t.monthlyBudget}: {formatCurrencyValue(displayBudget, displayCurrency, displayLocale || undefined)}
+                          {t.monthlyBudget}: {formatCurrency(displayBudget)}
                         </span>
                       </div>
                       {isOver && (
                         <p className="text-[10px] font-bold text-rose-500 uppercase tracking-wider">
-                          {t.overspent} by {formatCurrencyValue(displaySpent - displayBudget, displayCurrency, displayLocale || undefined)}
+                          {t.overspent} by {formatCurrency(displaySpent - displayBudget)}
                         </p>
                       )}
                     </div>
@@ -2433,7 +2750,7 @@ function AppContent() {
                 </div>
 
                 <button 
-                  onClick={() => generateAIInsights(transactions, insightStartDate, insightEndDate)}
+                  onClick={() => generateAIInsights(filteredTransactions, insightStartDate, insightEndDate)}
                   disabled={isGeneratingInsight || !insightStartDate || !insightEndDate}
                   className="w-full mb-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -2614,15 +2931,67 @@ function AppContent() {
                 <div className="flex-1 min-w-50 relative">
                   <Filter size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
+                    id="transaction-search-input"
                     type="text"
-                    placeholder={t.search}
+                    aria-label="Search expenditures, savings or vendors"
+                    placeholder="Search expenditures, savings or vendors... (Press '/' to search)"
                     value={searchQuery}
                     onChange={(e) => {
                       setSearchQuery(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="w-full pl-10 pr-4 py-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:text-slate-100 outline-none transition-all"
+                    className="w-full pl-10 pr-12 py-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:text-slate-100 outline-none transition-all"
                   />
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+                    {!searchQuery && (
+                      <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-bold text-gray-400 bg-gray-100 dark:bg-slate-700 rounded border border-gray-200 dark:border-slate-600">
+                        /
+                      </kbd>
+                    )}
+                  </div>
+                  {searchQuery && (
+                    <button
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                {/* Quick Expenditure vs Savings Filter Pills */}
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-gray-100 dark:border-slate-700 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimilarFilter(prev => prev?.type === 'expenditure' ? null : { query: searchQuery, type: 'expenditure' });
+                      setCurrentPage(1);
+                    }}
+                    className={cn(
+                      "px-2.5 py-1.5 rounded-lg transition-all cursor-pointer",
+                      similarFilter?.type === 'expenditure'
+                        ? "bg-rose-500 text-white shadow-xs"
+                        : "text-gray-500 dark:text-slate-400 hover:text-rose-600"
+                    )}
+                  >
+                    Expenses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimilarFilter(prev => prev?.type === 'saving' ? null : { query: searchQuery, type: 'saving' });
+                      setCurrentPage(1);
+                    }}
+                    className={cn(
+                      "px-2.5 py-1.5 rounded-lg transition-all cursor-pointer",
+                      similarFilter?.type === 'saving'
+                        ? "bg-emerald-500 text-white shadow-xs"
+                        : "text-gray-500 dark:text-slate-400 hover:text-emerald-600"
+                    )}
+                  >
+                    Income/Savings
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -2741,6 +3110,23 @@ function AppContent() {
             </AnimatePresence>
 
             <div className="space-y-3">
+              {/* Active Similar Search Alert Banner */}
+              {similarFilter && (
+                <div className="flex items-center justify-between bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-4 py-2.5 rounded-xl text-xs">
+                  <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                    <Sparkles size={14} className="text-amber-600" />
+                    <span>
+                      {t.findSimilarActive}: <strong>{similarFilter.query || (similarFilter.type === 'saving' ? 'Income / Savings' : 'Expenditures')}</strong>
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setSimilarFilter(null)}
+                    className="font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               <AnimatePresence mode="popLayout">
                 {isScanning && (
                   <motion.div
@@ -2845,6 +3231,22 @@ function AppContent() {
                       </div>
                       <div className="flex flex-col items-end sm:flex-row sm:items-center gap-1 sm:gap-4 shrink-0 ml-2 sm:ml-4">
                         <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          {/* 🔍 Find Similar Button */}
+                          <button
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => {
+                              const isIncome = tx.category === 'Income' || tx.category === 'Ingresos';
+                              setSimilarFilter({
+                                query: tx.description,
+                                type: isIncome ? 'saving' : 'expenditure'
+                              });
+                              setCurrentPage(1);
+                            }}
+                            className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-lg text-gray-400 hover:text-amber-500 transition-colors"
+                            title={t.findSimilar || "Find Similar"}
+                          >
+                            <Sparkles size={16} />
+                          </button>
                           <button 
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={() => setEditingTransaction(tx)}
@@ -2948,7 +3350,7 @@ function AppContent() {
               {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
                 <div id="tutorial-tax-report" className="min-w-0 col-span-1 sm:col-span-2 xl:col-span-2">
                   <TaxReportCenter
-                    transactions={transactions}
+                    transactions={filteredTransactions}
                     totalIncome={totalIncome}
                     totalExpenses={totalExpenses}
                     currencySymbol={currencySymbol}
@@ -4279,6 +4681,65 @@ function AppContent() {
         onStartTutorial={() => setIsTutorialOpen(true)}
         onBrowseFeatures={() => setIsHelpOpen(true)}
       />
+
+      {/* Keyboard Shortcuts Cheatsheet Modal */}
+      <AnimatePresence>
+        {isShortcutsHelpOpen && (
+          <div 
+            className="fixed inset-0 z-110 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={() => setIsShortcutsHelpOpen(false)}
+          >
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              onClick={e => e.stopPropagation()}
+              className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 w-full max-w-md overflow-hidden"
+            >
+              <div className="p-5 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+                    <Sparkles size={18} />
+                  </div>
+                  <h3 className="font-bold text-lg text-gray-900 dark:text-white">Keyboard Shortcuts</h3>
+                </div>
+                <button 
+                  onClick={() => setIsShortcutsHelpOpen(false)}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-slate-200"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-5 space-y-3">
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Quick New Transaction</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">N</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Focus Transaction Search</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">/</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Open Money Tools Hub</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">M</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Toggle AI Financial Assistant</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">C</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Close Open Modal / Sheet</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">Esc</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Show Shortcuts Cheatsheet</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">?</kbd>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

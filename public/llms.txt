@@ -1,0 +1,24 @@
+# Mango
+
+> Mango is a personal budgeting app. Track spending, scan receipts and bank statements, and manage your monthly budget on the web. Every plan includes a 7-day free trial.
+
+## Pages
+
+- [Mango app](https://mango.isaac-trinidad.work/): Sign in and use the app.
+- [About Mango](https://mango.isaac-trinidad.work/landing): What Mango does, features, and pricing.
+
+## Features
+
+- Track spending and monthly budgets
+- Scan receipts with your camera
+- Upload bank and credit-card statements
+- AI financial assistant and insights
+- Available in English and Spanish
+
+## Pricing
+
+- Solo: $9.97/month
+- Family: $16.97/month
+- Startup: $29.97/month
+- Enterprise: $79.97/month
+- Every plan includes a 7-day free trial. Add a card at checkout and get 30% off your first bill. A free plan is also available: 9 transactions a month, added by hand.

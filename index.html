@@ -32,9 +32,29 @@
     <meta name="twitter:description" content="Scan receipts, chat with AI, and master your finances." />
     <meta name="twitter:image" content="https://mango.isaac-trinidad.work/icon-512.png" />
 
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <!-- Structured data: helps search engines and AI assistants understand Mango -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "Mango",
+      "applicationCategory": "FinanceApplication",
+      "operatingSystem": "Web",
+      "url": "https://mango.isaac-trinidad.work/",
+      "description": "Mango is a personal budgeting app. Track spending, scan receipts and bank statements, and manage your monthly budget.",
+      "inLanguage": ["en", "es"],
+      "offers": [
+        { "@type": "Offer", "name": "Solo", "price": "9.97", "priceCurrency": "USD" },
+        { "@type": "Offer", "name": "Family", "price": "16.97", "priceCurrency": "USD" },
+        { "@type": "Offer", "name": "Startup", "price": "29.97", "priceCurrency": "USD" },
+        { "@type": "Offer", "name": "Enterprise", "price": "79.97", "priceCurrency": "USD" }
+      ]
+    }
+    </script>
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <!-- VitePWA auto-injects the manifest link, no need to add it manually -->
     <title>Mango - Smart Financial Tracking</title>
     

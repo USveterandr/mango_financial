@@ -1,2 +1,32 @@
+# Mango — https://mango.isaac-trinidad.work
+# Search engines and AI crawlers are welcome.
+
 User-agent: *
 Allow: /
+
+# AI assistants and search crawlers
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
+Sitemap: https://mango.isaac-trinidad.work/sitemap.xml

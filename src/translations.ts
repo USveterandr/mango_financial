@@ -7,6 +7,13 @@ export const translations = {
     totalBalance: "Total Balance",
     monthlyIncome: "Monthly Income",
     monthlyExpenses: "Monthly Expenses",
+    yearlyIncome: "Yearly Income",
+    yearlyExpenses: "Yearly Expenses",
+    yearlyNet: "Yearly Net Savings",
+    monthlyView: "Monthly",
+    yearlyView: "Yearly",
+    findSimilar: "Find Similar",
+    findSimilarActive: "Showing similar items for",
     aiInsights: "AI Insights",
     addTransaction: "Add Transaction",
     description: "Description",
@@ -115,20 +122,22 @@ export const translations = {
     },
     categorizePrompt: (description: string, amount: string, categories: string, symbol: string = '$') =>
       `Categorize this transaction: "${description}" for ${symbol}${amount}. Respond ONLY with one of these exact words: ${categories}.`,
-    aiInsightPrompt: (summary: string, dateRangeStr: string) =>
-      `Analyze these transactions ${dateRangeStr} and provide a detailed financial insight. Identify spending trends, suggest potential budget adjustments, and offer actionable advice (max 3-4 sentences) in English: ${summary}`,
+    aiInsightPrompt: (summary: string, dateRangeStr: string, currencyName: string = 'USD') =>
+      `Analyze these transactions in ${currencyName} ${dateRangeStr} and provide a detailed financial insight. IMPORTANT: All amounts are in ${currencyName}. Do NOT use any other currency symbol. Identify spending trends, suggest potential budget adjustments, and offer actionable advice (max 3-4 sentences) in English: ${summary}`,
     scanReceipt: "Scan Document",
     scanning: "Scanning...",
     scanPrompt: (categories: string) =>
-      `You are an expert financial OCR agent. Analyze this document (receipt, invoice, bank statement, or bill).
-      Find the merchant, the date, and the subtotal, tax, tip and TOTAL lines.
-      The category must be exactly one of these: ${categories}.
+      `You are an expert financial OCR agent. Analyze this document (receipt, invoice, bank statement, or credit card bill).
+      If this is a bank statement or credit card statement (such as Dominican Republic banks Banreservas, Banco Popular, BHD León, Scotiabank, or US banks):
+      Extract ALL transaction entries into the "entries" array with their merchant/description, amount (in standard positive numbers), category (${categories}), and date (YYYY-MM-DD). If an entry is a deposit or payroll, categorize as "Income".
+      If this is a single receipt or bill, find the merchant, date, and TOTAL line.
+      The category must be one of: ${categories}.
 
       ${SCAN_JSON_SPEC}`,
     scanPromptFallback: (categories: string) =>
-      `The previous scan failed to find clear data. Look again carefully at every part of this image.
-      Search for the vendor name, the date, and the lines "Subtotal", "Tax", "Tip", "Total", "Balance Due", "Amount Paid".
-      If unsure of the category, use "Other". Valid categories: ${categories}.
+      `The previous scan failed to find clear data. Look again carefully at every line, table row, date, and amount in this document.
+      Search for transaction rows, vendor names, dates, amounts, and deposits.
+      For bank statements, extract every row into "entries". If unsure of category, use "Other" or "Income" for credits. Valid categories: ${categories}.
       Even partial information is useful.
 
       ${SCAN_JSON_SPEC}`,
@@ -279,6 +288,13 @@ export const translations = {
     totalBalance: "Saldo Total",
     monthlyIncome: "Ingresos Mensuales",
     monthlyExpenses: "Gastos Mensuales",
+    yearlyIncome: "Ingresos Anuales",
+    yearlyExpenses: "Gastos Anuales",
+    yearlyNet: "Ahorro Neto Anual",
+    monthlyView: "Mensual",
+    yearlyView: "Anual",
+    findSimilar: "Buscar Similares",
+    findSimilarActive: "Mostrando similares a",
     aiInsights: "Perspectivas de IA",
     addTransaction: "Agregar Transacción",
     description: "Descripción",
@@ -382,21 +398,22 @@ export const translations = {
     },
     categorizePrompt: (description: string, amount: string, categories: string, symbol: string = '$') =>
       `Categoriza esta transacción: "${description}" por ${symbol}${amount}. Responde ÚNICAMENTE con una de estas palabras exactas: ${categories}.`,
-    aiInsightPrompt: (summary: string, dateRangeStr: string) =>
-      `Analiza estas transacciones ${dateRangeStr} y proporciona una perspectiva financiera detallada. Identifica tendencias de gasto, sugiere posibles ajustes de presupuesto y ofrece consejos prácticos (máximo 3-4 oraciones) en español: ${summary}`,
+    aiInsightPrompt: (summary: string, dateRangeStr: string, currencyName: string = 'DOP') =>
+      `Analiza estas transacciones expresadas en ${currencyName} ${dateRangeStr} y proporciona una perspectiva financiera detallada. IMPORTANTE: Todos los montos están expresados exclusivamente en ${currencyName}. No mezcles ni menciones otras monedas. Identifica tendencias de gasto, sugiere posibles ajustes de presupuesto y ofrece consejos prácticos (máximo 3-4 oraciones) en español: ${summary}`,
     scanReceipt: "Escanear Documento",
     scanning: "Escaneando...",
     scanPrompt: (categories: string) =>
-      `Analiza este documento (recibo, factura o estado de cuenta).
-      Busca el comercio, la fecha y las líneas de subtotal, impuesto, propina y TOTAL.
+      `Eres un agente experto de OCR financiero. Analiza este documento (recibo, factura o estado de cuenta bancario).
+      Si es un estado de cuenta bancario o de tarjeta (incluyendo bancos de República Dominicana como Banreservas, Banco Popular, BHD León, Scotiabank, etc.):
+      Extrae TODAS las transacciones en la lista "entries" con su descripción/comercio, monto positivo en números, categoría (${categories}) y fecha (YYYY-MM-DD). Si es depósito o crédito, clasifica como "Income" o "Ingresos".
+      Si es un recibo o factura única, extrae el comercio, fecha y TOTAL.
       La categoría debe ser exactamente una de: ${categories}.
-      Escribe los textos (merchant, description) tal como aparecen en el documento.
 
       ${SCAN_JSON_SPEC}`,
     scanPromptFallback: (categories: string) =>
-      `El escaneo anterior no encontró datos claros. Mira con cuidado toda la imagen.
-      Busca el comercio, la fecha y las líneas "Subtotal", "Impuesto", "Tax", "Propina", "Total".
-      Si no estás seguro de la categoría, usa "Other". Categorías válidas: ${categories}.
+      `El escaneo anterior no encontró datos claros. Mira con cuidado cada fila y tabla del documento.
+      Busca transacciones bancarias, nombres de comercio, fechas y montos.
+      Para estados de cuenta, extrae cada transacción en "entries". Si no estás seguro de la categoría, usa "Other". Categorías válidas: ${categories}.
 
       ${SCAN_JSON_SPEC}`,
     clearFilter: "Limpiar Filtro",

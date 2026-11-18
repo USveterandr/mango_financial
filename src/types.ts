@@ -4,6 +4,7 @@ export interface Transaction {
   description: string;
   category: string;
   date: string;
+  currency?: string;
 }
 
 export interface Category {
@@ -11,6 +12,8 @@ export interface Category {
   name: string;
   color: string;
   budget: number;
+  budget_dop?: number;
+  budget_secondary?: number;
 }
 
 export interface MonthlySummary {

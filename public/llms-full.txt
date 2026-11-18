@@ -1,0 +1,41 @@
+# Mango
+
+> Mango is a personal budgeting app for people who want to see where their money goes and keep it under control. Track spending, scan receipts and bank statements, and manage your monthly budget on the web. Sign up at https://mango.isaac-trinidad.work/ — every plan includes a 7-day free trial.
+
+## Pages
+
+- [Mango app](https://mango.isaac-trinidad.work/): Sign in and use the app.
+- [About Mango](https://mango.isaac-trinidad.work/landing): What Mango does, features, and pricing.
+
+## What Mango does
+
+Mango helps you track your money in one place:
+
+- Monthly budgets: set a budget for each category and see how much is left.
+- Track spending: add transactions by hand or from your statements.
+- Scan receipts: take a photo of a receipt and Mango reads the items and amounts.
+- Bank and credit-card statements: upload a statement and Mango pulls the transactions out.
+- AI financial assistant: ask questions about your spending and get insights about where your money goes.
+- Available in English and Spanish.
+
+## Pricing
+
+All prices are per month, in US dollars. Every plan includes a 7-day free trial.
+
+- Solo: $9.97/month — for one person.
+- Family: $16.97/month — for a household.
+- Startup: $29.97/month — for a small business.
+- Enterprise: $79.97/month — for a larger team.
+
+Add a card at checkout and get 30% off your first bill. You can also try Mango free without a credit card. A free plan is available: 9 transactions a month, added by hand, read-only.
+
+Promo codes: MANGO12 gives 100% off any plan for 12 months, MANGO5 for 5 months, and MANGO3 for 3 months. Each code works once per new subscriber.
+
+Referrals: every user gets a referral code. When a referred person pays for 3 months, the referrer gets a $6 credit.
+
+## Frequently asked questions
+
+- Do I need a credit card to try Mango? No. You can try free without a card. Adding a card at checkout gets you 30% off your first bill.
+- What happens when the free trial ends? Pick a plan to keep everything working, or stay on the free plan: read-only, 9 transactions a month, added by hand.
+- What platforms does Mango run on? The web app at https://mango.isaac-trinidad.work/. An Android app is in development.
+- Is Mango in Spanish? Yes. The app is available in English and Spanish.
