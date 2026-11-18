@@ -231,6 +231,33 @@ const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
 
 // ---------- helpers ----------
 
+const ALLOWED_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'https://mango.isaac-trinidad.work',
+  'https://mango-financial.isaactrinidadllc.workers.dev',
+]);
+
+function corsHeadersFor(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin') || '';
+  if (!ALLOWED_ORIGINS.has(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Vary': 'Origin',
+  };
+}
+
+function withCors(response: Response, request: Request): Response {
+  const headers = corsHeadersFor(request);
+  if (Object.keys(headers).length === 0) return response;
+  const next = new Response(response.body, response);
+  for (const [k, v] of Object.entries(headers)) next.headers.set(k, v);
+  return next;
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -1348,7 +1375,11 @@ export default {
 
     if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
 
-    try {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeadersFor(request) });
+    }
+
+    const handleApi = async (): Promise<Response> => {
       if (path === '/api/health' && request.method === 'GET') {
         return json({
           ok: true,
@@ -1425,9 +1456,13 @@ export default {
         default:
           return json({ error: 'Not found' }, 404);
       }
+    };
+
+    try {
+      return withCors(await handleApi(), request);
     } catch (err: any) {
       console.error('Unhandled API error', path, err?.message);
-      return json({ error: 'Something went wrong. Please try again.' }, 500);
+      return withCors(json({ error: 'Something went wrong. Please try again.' }, 500), request);
     }
   },
 

@@ -11,6 +11,21 @@ export class ApiError extends Error {
   }
 }
 
+const DEFAULT_NATIVE_API_BASE = 'https://mango.isaac-trinidad.work';
+
+// Resolve relative /api/... paths to the live production origin when running
+// inside a Capacitor native shell (where window.location.origin is https://localhost).
+export function resolveApiUrl(path: string): string {
+  if (!path.startsWith('/')) return path;
+  const isNative =
+    typeof window !== 'undefined' &&
+    (Boolean((window as any).Capacitor?.isNativePlatform?.()) ||
+      window.location.protocol === 'capacitor:');
+  if (!isNative) return path;
+  const base = (import.meta.env.VITE_API_BASE_URL || DEFAULT_NATIVE_API_BASE).replace(/\/+$/, '');
+  return `${base}${path}`;
+}
+
 // Calls Mango's own server (/api/...) with the signed-in user's Supabase token,
 // so the server knows who is asking. AI and Stripe keys never reach the browser.
 export async function apiPost<T = any>(path: string, body: unknown): Promise<T> {
@@ -18,7 +33,7 @@ export async function apiPost<T = any>(path: string, body: unknown): Promise<T> 
   const token = data.session?.access_token;
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(resolveApiUrl(path), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -53,7 +68,7 @@ export async function apiGet<T = any>(path: string): Promise<T> {
   const token = data.session?.access_token;
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(resolveApiUrl(path), {
       method: 'GET',
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
