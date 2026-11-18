@@ -8,7 +8,7 @@ import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from 
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
 import { supabase } from './lib/supabase-auth';
-import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from './lib/api';
+import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, aiScanText, apiGet, apiPost, ApiError } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { parseScanResult } from './lib/receipt-parse';
 import { referralCodeFor, referralLinkFor, type ReferralStats } from './lib/referral';
@@ -1557,6 +1557,9 @@ function AppContent() {
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     ];
     const maxSize = 25 * 1024 * 1024; // 25MB per document (bank statements, spreadsheets)
+    // PDFs and photos are read by the AI as a whole file; the server takes up
+    // to about 13 MB of them (Gemini's inline limit is 20 MB after encoding).
+    const maxReadSize = 13 * 1024 * 1024;
 
     for (const f of files) {
       const ext = f.name.split('.').pop()?.toLowerCase() || '';
@@ -1569,6 +1572,12 @@ function AppContent() {
         setLimitWarning(`"${f.name}" exceeds the maximum allowed size (25MB).`);
         return;
       }
+      if (ext === 'pdf' && f.size > maxReadSize) {
+        setLimitWarning(language === 'es'
+          ? `"${f.name}" pesa más de 13 MB. Sube menos páginas o un estado de cuenta más corto.`
+          : `"${f.name}" is over 13 MB. Upload fewer pages or a shorter statement.`);
+        return;
+      }
     }
 
     setIsUploading(true);
@@ -1576,6 +1585,7 @@ function AppContent() {
     try {
       const newDocIds: string[] = [];
       const extractedTransactions: Transaction[] = [];
+      let readError: string | null = null;
       const categoryNames = categories.map(c => c.name).join(", ");
 
       for (let i = 0; i < files.length; i++) {
@@ -1583,10 +1593,19 @@ function AppContent() {
         setOcrProgress(Math.round(((i + 0.2) / files.length) * 80));
 
         let rawBase64 = '';
-        let fileMime = file.type;
+        // Some phones and email apps hand over PDFs and spreadsheets with an
+        // empty or generic type (application/octet-stream, application/x-pdf).
+        // The server only reads known types, so go by the file name instead.
+        const nameExt = file.name.split('.').pop()?.toLowerCase() || '';
+        const extMime: Record<string, string> = {
+          pdf: 'application/pdf', csv: 'text/csv', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+        };
+        let fileMime = nameExt === 'pdf' || (extMime[nameExt] && !validMimes.includes(file.type))
+          ? extMime[nameExt]
+          : file.type;
 
         // If it's an image, optimize/compress it
-        if (file.type.startsWith('image/')) {
+        if (fileMime.startsWith('image/')) {
           const prepared = await prepareReceiptImage(file);
           rawBase64 = prepared.data;
           fileMime = prepared.mimeType;
@@ -1633,7 +1652,7 @@ function AppContent() {
               reader.onloadend = () => resolve(String(reader.result || ''));
               reader.readAsText(file);
             });
-            const textResponse = await aiGenerate(
+            const textResponse = await aiScanText(
               `${translations[language].scanPrompt(categoryNames)}\n\nDOCUMENT CONTENTS (${file.name}):\n${csvText.slice(0, 15000)}`
             );
             entries = parseScanResult(textResponse);
@@ -1675,6 +1694,13 @@ function AppContent() {
           }
         } catch (ocrErr) {
           console.warn(`Extraction failed for ${file.name}:`, ocrErr);
+          if (!readError && ocrErr instanceof ApiError) {
+            readError = ocrErr.status === 413
+              ? (language === 'es'
+                  ? `"${file.name}" es demasiado grande para leerlo. Sube menos páginas.`
+                  : `"${file.name}" is too large to read. Upload fewer pages.`)
+              : (receiptScanErrorMessage(ocrErr, language) || ocrErr.message);
+          }
         }
       }
 
@@ -1691,11 +1717,11 @@ function AppContent() {
           setLimitWarning(t.batchUploadSuccess(files.length));
           setTimeout(() => setLimitWarning(null), 4000);
         } else {
-          setLimitWarning(
+          setLimitWarning(readError || (
             language === 'en'
-              ? 'Document uploaded, but no transactions could be read. Please enter manually.'
-              : 'Documento subido, pero no se reconocieron transacciones legibles. Ingresa manualmente.'
-          );
+              ? 'Document uploaded, but no transactions could be read. If the PDF has a password, remove it and try again, or enter them manually.'
+              : 'Documento subido, pero no se reconocieron transacciones. Si el PDF tiene contraseña, quítala e inténtalo de nuevo, o ingrésalas manualmente.'
+          ));
         }
       }
     } catch (error) {

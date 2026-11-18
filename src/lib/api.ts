@@ -64,6 +64,14 @@ export async function aiGenerate(prompt: string, systemPrompt?: string): Promise
   return data.text ? data.text + (data.truncated ? CUT_OFF_NOTE : '') : '';
 }
 
+// Reads a text document (a CSV statement) into JSON. Asks the server for the
+// larger output budget used for scans, and returns the raw text with no note
+// appended, so the JSON stays parseable.
+export async function aiScanText(prompt: string): Promise<string> {
+  const data = await apiPost<{ text: string }>('/api/ai/generate', { prompt, scan: true });
+  return data.text || '';
+}
+
 export async function aiGenerateMultimodal(prompt: string, base64Data: string, mimeType: string): Promise<string> {
   const data = await apiPost<{ text: string }>('/api/ai/generate', {
     prompt,
