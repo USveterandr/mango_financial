@@ -76,8 +76,8 @@ export function receiptScanErrorMessage(err: unknown, language: 'en' | 'es' | st
   const es = language === 'es';
   switch (err.status) {
     case 0:
-      return es ? 'Mango no pudo conectarse con su servidor. Revisa tu conexión e inténtalo de nuevo.'
-                : 'Mango could not reach its server. Check your connection and try again.';
+      return es ? 'Se perdió la conexión con Mango mientras leía el documento. Revisa tu conexión (o apaga la VPN) e inténtalo de nuevo.'
+                : 'The connection to Mango dropped while it was reading. Check your connection (or turn off a VPN) and try again.';
     case 401:
       return es ? 'Tu sesión expiró. Inicia sesión de nuevo para escanear recibos.'
                 : 'Your session expired. Sign in again to scan receipts.';
