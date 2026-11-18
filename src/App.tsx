@@ -12,6 +12,9 @@ import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from 
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { parseScanResult } from './lib/receipt-parse';
 import { referralCodeFor, referralLinkFor, type ReferralStats } from './lib/referral';
+// In-app promo codes and their free months. The server checks each one
+// (new subscribers only, first 99 people) before checkout.
+const PROMO_MONTHS: Record<string, number> = { MANGO12: 12, MANGO5: 5, MANGO3: 3 };
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
 import { RoundUpWidget } from './features/universal/components/RoundUpWidget';
@@ -4305,12 +4308,13 @@ function AppContent() {
                       className="flex-1 px-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-gray-400 uppercase"
                     />
                     {appliedPromo ? (
-                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied}</span>
+                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied(appliedPromo, PROMO_MONTHS[appliedPromo] || 0)}</span>
                     ) : (
                       <button
                         onClick={() => {
-                          if (promoCodeInput.trim().toUpperCase() === 'MANGO12') {
-                            setAppliedPromo('MANGO12');
+                          const code = promoCodeInput.trim().toUpperCase();
+                          if (PROMO_MONTHS[code]) {
+                            setAppliedPromo(code);
                             setPromoError(null);
                           } else {
                             setPromoError(t.promoInvalid);

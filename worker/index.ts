@@ -51,6 +51,13 @@ export interface Env {
   // Cloudflare dashboard; RESEND_FROM is the sender shown on the emails.
   RESEND_API_KEY?: string;
   RESEND_FROM?: string;
+  // Or Mailgun, used first when both are set: MAILGUN_API_KEY is a secret;
+  // MAILGUN_DOMAIN is the verified sending domain (e.g. mg.example.com);
+  // MAILGUN_FROM is the sender; MAILGUN_REGION is 'eu' for an EU account.
+  MAILGUN_API_KEY?: string;
+  MAILGUN_DOMAIN?: string;
+  MAILGUN_FROM?: string;
+  MAILGUN_REGION?: string;
 
   // App
   BASE_URL?: string;
@@ -109,6 +116,11 @@ async function ensureCompedPlan(db: SupabaseClient, userId: string, email: strin
     .eq('id', userId);
   return true;
 }
+
+// Promo codes are capped at the first PROMO_LIMIT people each. Stripe's
+// max_redemptions on the coupon is the hard stop; checking times_redeemed
+// first gives people a clear message instead of a failed checkout.
+const PROMO_LIMIT = 99;
 
 // ---------- referrals ----------
 // Every user gets a referral code, derived from their Supabase user id so no
@@ -353,6 +365,10 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   if (promoCode) {
     const prior = await stripe.subscriptions.list({ customer: customerId, limit: 1 });
     if (prior.data.length > 0) return json({ error: `${promoCode} is for new subscribers only.` }, 400);
+    const coupon = await stripe.coupons.retrieve(promoCoupons[promoCode]!).catch(() => null);
+    if (!coupon || !coupon.valid || (coupon.times_redeemed || 0) >= PROMO_LIMIT) {
+      return json({ error: `${promoCode} has been claimed by its first ${PROMO_LIMIT} people and is no longer available.` }, 400);
+    }
   }
 
   // Referral attribution: the code decodes to the referrer's user id. A code
@@ -500,8 +516,8 @@ async function downgradeTrialEndedUnpaid(stripe: Stripe, db: SupabaseClient, inv
 // day 15 (reminders). Sent flags live on the subscription metadata, so a
 // retried cron run never sends the same email twice. The emails are bilingual
 // (English, then Spanish) and link back to the app, where the day-8 paywall
-// opens on its own. Needs RESEND_API_KEY (a secret, set in the Cloudflare
-// dashboard) and a verified sending domain for RESEND_FROM; without the key
+// opens on its own. Sends through Mailgun (MAILGUN_API_KEY + MAILGUN_DOMAIN)
+// or Resend (RESEND_API_KEY + a verified RESEND_FROM domain); with neither,
 // nothing sends and the cron just logs it.
 
 function trialEmailContent(step: string, appUrl: string): { subject: string; html: string } {
@@ -531,7 +547,27 @@ function trialEmailContent(step: string, appUrl: string): { subject: string; htm
   }
 }
 
+function hasEmailProvider(env: Env): boolean {
+  return Boolean((env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN) || env.RESEND_API_KEY);
+}
+
 async function sendEmail(env: Env, to: string, subject: string, html: string): Promise<boolean> {
+  if (env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN) {
+    const host = env.MAILGUN_REGION === 'eu' ? 'api.eu.mailgun.net' : 'api.mailgun.net';
+    const form = new URLSearchParams({
+      from: env.MAILGUN_FROM || `Mango <hello@${env.MAILGUN_DOMAIN}>`,
+      to,
+      subject,
+      html,
+    });
+    const res = await fetch(`https://${host}/v3/${encodeURIComponent(env.MAILGUN_DOMAIN)}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${btoa(`api:${env.MAILGUN_API_KEY}`)}` },
+      body: form,
+    });
+    if (!res.ok) console.error('Mailgun send failed', res.status, await res.text());
+    return res.ok;
+  }
   if (!env.RESEND_API_KEY) return false;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -550,8 +586,8 @@ async function sendEmail(env: Env, to: string, subject: string, html: string): P
 async function runTrialEmailSeries(env: Env, db: SupabaseClient): Promise<void> {
   const stripe = stripeFor(env);
   if (!stripe) return;
-  if (!env.RESEND_API_KEY) {
-    console.warn('Trial email series skipped: RESEND_API_KEY is not set');
+  if (!hasEmailProvider(env)) {
+    console.warn('Trial email series skipped: no email provider (Mailgun or Resend) is set');
     return;
   }
   const appUrl = env.BASE_URL || 'https://mango.isaac-trinidad.work';
@@ -611,8 +647,9 @@ function subscriptionOfInvoice(invoice: any): string | undefined {
 // for 3 months (3 monthly invoices with an amount actually paid). Each paid
 // invoice bumps referral_months_paid on the subscription — Stripe is the
 // record — and at 3 the $6 lands as Stripe customer credit on the referrer's
-// next bill. One $6 per referral, no cap. $0 invoices (trials, MANGO12's free
-// year) don't count, and a subscription canceled before month 3 earns nothing.
+// next bill. One $6 per referred subscriber, one time only, no cap on how many
+// people someone refers. $0 invoices (trials, a promo code's free months)
+// don't count, and a subscription canceled before month 3 earns nothing.
 // referral_last_invoice keeps a retried webhook delivery from counting twice.
 async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invoice: Stripe.Invoice): Promise<void> {
   if ((invoice.amount_paid || 0) <= 0) return;
@@ -633,11 +670,18 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
     const { data } = await db.from('user_profiles').select('stripe_customer_id').eq('id', referredByUserId);
     const referrerCustomerId = data?.[0]?.stripe_customer_id;
     if (referrerCustomerId) {
-      await stripe.customers.createBalanceTransaction(referrerCustomerId, {
-        amount: -600,
-        currency: 'usd',
-        description: 'Referral reward — $6 credit',
-      });
+      // The idempotency key makes the $6 land once per referred subscription,
+      // even if the metadata update below fails and Stripe retries the event.
+      await stripe.customers.createBalanceTransaction(
+        referrerCustomerId,
+        {
+          amount: -600,
+          currency: 'usd',
+          description: 'Referral reward — $6 credit',
+          metadata: { referred_subscription: subscriptionId },
+        },
+        { idempotencyKey: `referral-reward-${subscriptionId}` },
+      );
       update.referral_reward_granted = 'true';
       console.log('Referral reward granted: $6 credit to', referrerCustomerId);
     } else {
@@ -888,6 +932,8 @@ export default {
         if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
         const authed = await userFrom(request, db);
         if (!authed) return json({ error: 'Please sign in again.' }, 401);
+        // The app loads this on every sign-in, so the comped plan is set here
+        // right away instead of waiting for the first POST.
         await ensureCompedPlan(db, authed.id, authed.email);
         return await handleSubscription(request, env, db, authed.id, authed.email);
       }
