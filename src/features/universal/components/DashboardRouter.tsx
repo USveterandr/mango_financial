@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Users, Building2, Rocket, Crown, Lock, TrendingUp, Wallet, BarChart3, Star } from 'lucide-react';
 import { FreedomNumberCard } from './FreedomNumberCard';
+import { GamificationPanel } from './GamificationPanel';
 import { CashflowProphet } from './CashflowProphet';
 import { RoundUpWidget } from './RoundUpWidget';
 import { RunwayDashboard } from './RunwayDashboard';
@@ -25,6 +26,7 @@ interface DashboardRouterProps {
   onToggleAutoInvest?: (value: boolean) => void;
   totalLifetimeSavings?: number;
   onOpenFeature?: (feature: string) => void;
+  userId?: string | null;
 }
 
 export function DashboardRouter({
@@ -41,6 +43,7 @@ export function DashboardRouter({
   onToggleAutoInvest = () => {},
   totalLifetimeSavings = 0,
   onOpenFeature,
+  userId = null,
 }: DashboardRouterProps) {
   const isFree = subscription === 'free';
   const isSolo = subscription === 'solo';
@@ -82,6 +85,11 @@ export function DashboardRouter({
       daysOut: 14,
     };
   }, [transactions, totalBalance]);
+
+  const freedomNumber = React.useMemo(
+    () => (monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0),
+    [monthlyBurnRate, totalBalance],
+  );
 
   const roundUpBalance = React.useMemo(() => {
     return transactions.reduce((sum: number, t: any) => {
@@ -171,12 +179,29 @@ export function DashboardRouter({
         plan={subscription}
       />
 
+      {/* Gamification — private, habit-based progress from real data */}
+      <GamificationPanel
+        transactions={transactions}
+        categories={categories}
+        taxVaultData={taxVaultData}
+        freedomNumber={freedomNumber}
+        monthlyBurnRate={monthlyBurnRate}
+        totalBalance={totalBalance}
+        totalIncome={totalIncome}
+        totalExpenses={totalExpenses}
+        currencySymbol={currencySymbol}
+        userId={userId}
+        t={t}
+      />
+
       {/* FREE PLAN: Basic Dashboard */}
       {isFree && (
         <FreeDashboard 
           totalBalance={totalBalance}
           monthlyBurnRate={monthlyBurnRate}
           currencySymbol={currencySymbol}
+          userId={userId}
+          t={t}
           transactions={transactions}
           theme={theme}
           subscription={subscription}
@@ -199,6 +224,8 @@ export function DashboardRouter({
           theme={theme}
           isEarlyBird={isEarlyBird}
           subscription={subscription}
+          userId={userId}
+          t={t}
         />
       )}
 
@@ -208,6 +235,8 @@ export function DashboardRouter({
           totalBalance={totalBalance}
           monthlyBurnRate={monthlyBurnRate}
           currencySymbol={currencySymbol}
+          userId={userId}
+          t={t}
           transactions={transactions}
           theme={theme}
           subscription={subscription}
@@ -228,6 +257,8 @@ export function DashboardRouter({
           currencySymbol={currencySymbol}
           transactions={transactions}
           theme={theme}
+          userId={userId}
+          t={t}
         />
       )}
 
@@ -246,6 +277,8 @@ export function DashboardRouter({
           onOpenFeature={onOpenFeature}
           theme={theme}
           subscription={subscription}
+          userId={userId}
+          t={t}
         />
       )}
     </div>
@@ -319,7 +352,7 @@ function QuickStatsRow({ totalBalance, totalIncome, totalExpenses, currencySymbo
 }
 
 // Free Dashboard - Simple, focused on basics
-function FreeDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transactions, theme }: any) {
+function FreeDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transactions, theme, userId, t }: any) {
   const recentCount = transactions.filter((t: any) => {
     const txDate = new Date(t.date);
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -338,6 +371,8 @@ function FreeDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transact
           freedomNumber={monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0}
           monthlyBurnRate={monthlyBurnRate}
           currencySymbol={currencySymbol}
+          userId={userId}
+          t={t}
         />
       </div>
 
@@ -376,7 +411,7 @@ function FreeDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transact
 }
 
 // Solo Dashboard - Individual power user
-function SoloDashboard({ t, totalBalance, totalIncome, totalExpenses, monthlyBurnRate, taxVaultData, cashflowProphetData, roundUpBalance, currencySymbol, transactions, theme, isEarlyBird, subscription, isAutoInvest, onToggleAutoInvest, totalLifetimeSavings }: any) {
+function SoloDashboard({ t, totalBalance, totalIncome, totalExpenses, monthlyBurnRate, taxVaultData, cashflowProphetData, roundUpBalance, currencySymbol, transactions, theme, isEarlyBird, subscription, isAutoInvest, onToggleAutoInvest, totalLifetimeSavings, userId }: any) {
   const showTaxVault = canUseFeature(subscription, 'taxVault').allowed;
 
   return (
@@ -395,6 +430,8 @@ function SoloDashboard({ t, totalBalance, totalIncome, totalExpenses, monthlyBur
             freedomNumber={monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0}
             monthlyBurnRate={monthlyBurnRate}
             currencySymbol={currencySymbol}
+            userId={userId}
+            t={t}
           />
           {showTaxVault && (
             <TaxVaultCard
@@ -450,7 +487,7 @@ function SoloDashboard({ t, totalBalance, totalIncome, totalExpenses, monthlyBur
 }
 
 // Family Dashboard - Shared finances focus
-function FamilyDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transactions, theme, subscription }: any) {
+function FamilyDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transactions, theme, subscription, userId, t }: any) {
   const showFamilyHub = canUseFeature(subscription, 'familyHub').allowed;
   const showTaxVault = canUseFeature(subscription, 'taxVault').allowed;
 
@@ -499,6 +536,8 @@ function FamilyDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transa
           freedomNumber={monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0}
           monthlyBurnRate={monthlyBurnRate}
           currencySymbol={currencySymbol}
+          userId={userId}
+          t={t}
         />
       </div>
     </div>
@@ -506,7 +545,7 @@ function FamilyDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transa
 }
 
 // Startup Dashboard - Business focused
-function StartupDashboard({ totalBalance, totalIncome, totalExpenses, monthlyBurnRate, taxVaultData, cashflowProphetData, roundUpBalance, currencySymbol, transactions, theme, onOpenFeature, subscription }: any) {
+function StartupDashboard({ totalBalance, totalIncome, totalExpenses, monthlyBurnRate, taxVaultData, cashflowProphetData, roundUpBalance, currencySymbol, transactions, theme, onOpenFeature, subscription, userId, t }: any) {
   const showTaxVault = canUseFeature(subscription, 'taxVault').allowed;
   const showFamilyHub = canUseFeature(subscription, 'familyHub').allowed;
   const showTaxReports = canUseFeature(subscription, 'taxReports').allowed;
@@ -555,6 +594,8 @@ function StartupDashboard({ totalBalance, totalIncome, totalExpenses, monthlyBur
             freedomNumber={monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0}
             monthlyBurnRate={monthlyBurnRate}
             currencySymbol={currencySymbol}
+            userId={userId}
+            t={t}
           />
         </div>
       </div>
@@ -597,7 +638,7 @@ function StartupDashboard({ totalBalance, totalIncome, totalExpenses, monthlyBur
 }
 
 // Enterprise Dashboard - Full featured
-function EnterpriseDashboard({ totalBalance, totalIncome, totalExpenses, monthlyBurnRate, taxVaultData, cashflowProphetData, roundUpBalance, currencySymbol, transactions, theme, onOpenFeature, subscription }: any) {
+function EnterpriseDashboard({ totalBalance, totalIncome, totalExpenses, monthlyBurnRate, taxVaultData, cashflowProphetData, roundUpBalance, currencySymbol, transactions, theme, onOpenFeature, subscription, userId, t }: any) {
   const showTaxVault = canUseFeature(subscription, 'taxVault').allowed;
   const showFamilyHub = canUseFeature(subscription, 'familyHub').allowed;
   const showTaxReports = canUseFeature(subscription, 'taxReports').allowed;
@@ -658,6 +699,8 @@ function EnterpriseDashboard({ totalBalance, totalIncome, totalExpenses, monthly
             freedomNumber={monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0}
             monthlyBurnRate={monthlyBurnRate}
             currencySymbol={currencySymbol}
+            userId={userId}
+            t={t}
           />
         </div>
       </div>
