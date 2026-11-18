@@ -1530,6 +1530,19 @@ function AppContent() {
       console.warn('Saved the scan but could not update XP:', error);
     }
 
+    // Show the currency the statement was in, or its rows would seem to vanish.
+    const savedCurrency = saved[0]?.currency;
+    if (hasDualAccess && savedCurrency && savedCurrency !== activeCurrency && saved.every(tx => tx.currency === savedCurrency)) {
+      if (savedCurrency === primaryCurrency) setSelectedCurrencySlot('primary');
+      else {
+        if (savedCurrency !== secondaryCurrency) {
+          setSecondaryCurrency(savedCurrency);
+          try { localStorage.setItem('mango_secondary_currency', savedCurrency); } catch {}
+        }
+        setSelectedCurrencySlot('secondary');
+      }
+    }
+
     if (!saveError) {
       window.navigator.vibrate?.(10);
       (successAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
@@ -2443,7 +2456,7 @@ function AppContent() {
                         ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
                         : "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
                     )}>
-                      {activeCurrency === 'DOP' ? '🇩🇴 DOP (RD$)' : '🇺🇸 USD ($)'}
+                      {`${TOP_CURRENCY_FLAGS[activeCurrency] || ''} ${activeCurrency} (${currencySymbol})`.trim()}
                     </span>
                   )}
                 </div>

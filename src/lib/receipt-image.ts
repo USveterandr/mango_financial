@@ -91,8 +91,8 @@ export function receiptScanErrorMessage(err: unknown, language: 'en' | 'es' | st
       return es ? 'El escaneo de recibos aún no está activado en el servidor de Mango.'
                 : "Receipt scanning isn't switched on yet. Mango's server is still missing its setup keys.";
     case 502:
-      return es ? `El servicio de IA no pudo escanear el recibo. (${err.message})`
-                : `The AI service couldn't scan the receipt. ${err.message}`;
+      return es ? `El servicio de IA no pudo leer el documento. (${err.message})`
+                : `The AI service couldn't read the document. ${err.message}`;
     default:
       return es ? 'El servidor de Mango no pudo escanear el recibo ahora. Inténtalo más tarde.'
                 : "Mango's server couldn't scan the receipt right now. Try again later.";
