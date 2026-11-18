@@ -236,6 +236,168 @@ export async function getInvoicePDFBase64(
   });
 }
 
+export interface CpaReportData {
+  periodStart: string;
+  periodEnd: string;
+  generatedOn: string;
+  currencySymbol: string;
+  totalIncome: number;
+  totalExpenses: number;
+  net: number;
+  taxReserve: number;
+  categoryTotals: { category: string; total: number }[];
+  payees1099: { payee: string; total: number }[];
+  transactionCount: number;
+  labels: {
+    title: string;
+    period: string;
+    generatedOn: string;
+    income: string;
+    expenses: string;
+    net: string;
+    taxReserve: string;
+    categoryTotals: string;
+    payees1099: string;
+    thresholdNote: string;
+    notTaxAdvice: string;
+  };
+}
+
+// Printable CPA summary: a one- or two-page overview for the user's
+// accountant. The full detail lives in the CSV export (see CpaReport.tsx).
+export async function generateCpaReportPDF(data: CpaReportData): Promise<Blob> {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 20;
+  const contentWidth = pageWidth - margin * 2;
+  let y = margin;
+
+  const money = (n: number) => `${data.currencySymbol}${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const addPageIfNeeded = (needed: number) => {
+    if (y + needed > pageHeight - 20) {
+      doc.addPage();
+      y = margin;
+    }
+  };
+
+  doc.setFillColor(16, 185, 129);
+  doc.rect(0, 0, pageWidth, 32, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(18);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Mango', margin, 20);
+  doc.setFontSize(11);
+  doc.setFont('helvetica', 'normal');
+  doc.text(data.labels.title, pageWidth - margin, 20, { align: 'right' });
+
+  y = 44;
+  doc.setTextColor(50, 50, 50);
+  doc.setFontSize(10);
+  doc.text(`${data.labels.period}: ${data.periodStart} — ${data.periodEnd}`, margin, y);
+  y += 6;
+  doc.text(`${data.labels.generatedOn}: ${data.generatedOn}`, margin, y);
+  y += 6;
+  doc.text(`Transactions: ${data.transactionCount}`, margin, y);
+  y += 12;
+
+  // Summary
+  doc.setFontSize(12);
+  doc.setFont('helvetica', 'bold');
+  doc.text(data.labels.title, margin, y);
+  y += 8;
+  const summaryRows: [string, number][] = [
+    [data.labels.income, data.totalIncome],
+    [data.labels.expenses, -data.totalExpenses],
+    [data.labels.net, data.net],
+    [data.labels.taxReserve, data.taxReserve],
+  ];
+  doc.setFontSize(10);
+  for (const [label, value] of summaryRows) {
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(80, 80, 80);
+    doc.text(label, margin, y);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(30, 30, 30);
+    doc.text(money(value), pageWidth - margin, y, { align: 'right' });
+    y += 7;
+  }
+  y += 6;
+
+  // Category totals
+  if (data.categoryTotals.length > 0) {
+    addPageIfNeeded(20);
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(50, 50, 50);
+    doc.text(data.labels.categoryTotals, margin, y);
+    y += 8;
+    doc.setFontSize(10);
+    for (const row of data.categoryTotals.slice(0, 30)) {
+      addPageIfNeeded(8);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(80, 80, 80);
+      doc.text(row.category, margin, y);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(30, 30, 30);
+      doc.text(money(row.total), pageWidth - margin, y, { align: 'right' });
+      y += 7;
+    }
+    y += 6;
+  }
+
+  // 1099 candidates
+  if (data.payees1099.length > 0) {
+    addPageIfNeeded(20);
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(50, 50, 50);
+    doc.text(data.labels.payees1099, margin, y);
+    y += 8;
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 100, 100);
+    const noteLines = doc.splitTextToSize(data.labels.thresholdNote, contentWidth);
+    doc.text(noteLines, margin, y);
+    y += noteLines.length * 5 + 4;
+    doc.setFontSize(10);
+    for (const row of data.payees1099.slice(0, 30)) {
+      addPageIfNeeded(8);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(80, 80, 80);
+      doc.text(row.payee, margin, y);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(30, 30, 30);
+      doc.text(money(row.total), pageWidth - margin, y, { align: 'right' });
+      y += 7;
+    }
+    y += 6;
+  }
+
+  // Footer note
+  addPageIfNeeded(16);
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(150, 150, 150);
+  const footerLines = doc.splitTextToSize(data.labels.notTaxAdvice, contentWidth);
+  doc.text(footerLines, margin, pageHeight - 15 - (footerLines.length - 1) * 4);
+
+  return doc.output('blob');
+}
+
+export async function downloadCpaReportPDF(data: CpaReportData, fileName: string): Promise<void> {
+  const blob = await generateCpaReportPDF(data);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function formatDate(dateStr: string): string {
   if (!dateStr) return '';
   const date = new Date(dateStr);
