@@ -128,6 +128,11 @@ export const translations = {
     manageFamily: "Manage Family Finances",
     growBusiness: "Grow Your Business",
     currentPlan: "Current Plan",
+    yourPlanBadge: "Your plan",
+    includedInYourPlan: "Included in your plan",
+    freePlanName: "Free",
+    complimentaryTag: "Complimentary",
+    topPlanNote: "You're on our top plan. Everything is included.",
     categories_list: {
       "Income": "Income",
       "Food": "Food",
@@ -777,6 +782,11 @@ export const translations = {
     manageFamily: "Gestiona Finanzas Familiares",
     growBusiness: "Haz Crecer tu Negocio",
     currentPlan: "Plan Actual",
+    yourPlanBadge: "Tu plan",
+    includedInYourPlan: "Incluido en tu plan",
+    freePlanName: "Gratis",
+    complimentaryTag: "Cortesía",
+    topPlanNote: "Tienes nuestro plan más alto. Todo está incluido.",
     categories_list: {
       "Income": "Ingresos",
       "Food": "Comida",
