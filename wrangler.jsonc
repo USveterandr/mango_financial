@@ -25,9 +25,12 @@
   // Cloudflare dashboard as secrets, never here. keep_vars stops a deploy from
   // wiping any that were added as plain text. See docs/BACKEND_SETUP.md.
   "keep_vars": true,
-  // Trial-end emails: once a day, about 9 AM Eastern.
+  // Email series: hourly, so the founding-offer emails can land near the
+  // +12h and +20h marks inside the 24-hour founding offer. The trial-end
+  // series is idempotent via its metadata flags, so running it hourly
+  // instead of daily never re-sends an email.
   "triggers": {
-    "crons": ["0 14 * * *"]
+    "crons": ["0 * * * *"]
   },
   "vars": {
     "BASE_URL": "https://mango.isaac-trinidad.work"
