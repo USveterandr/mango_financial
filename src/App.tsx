@@ -1216,20 +1216,12 @@ function AppContent() {
     }
   };
 
-  const claimPromo = async () => {
-    if (!user || userProfile?.isEarlyBird) return;
-    try {
-      const success = await db.claimEarlyBird(user.id);
-      if (success) {
-        await updateProfile({ isEarlyBird: true, subscription: 'early-bird' });
-        setPromoAvailable(false);
-      } else {
-        setLimitWarning('Sorry, all 30 spots for the Family Finance promotion have been claimed.');
-        setPromoAvailable(false);
-      }
-    } catch (error) {
-      console.error('Error claiming promo:', error);
-    }
+  // The founding-offer card fills in MANGO12; the code itself is enforced in
+  // Stripe and capped at the first 99 subscribers by the checkout.
+  const claimPromo = () => {
+    setPromoCodeInput('MANGO12');
+    setAppliedPromo('MANGO12');
+    setPromoError(null);
   };
 
   const handleAddTransaction = async (
@@ -4163,7 +4155,7 @@ function AppContent() {
                 </div>
 
                 <div className="p-2 sm:p-6 overflow-y-auto custom-scrollbar">
-                  {userProfile?.subscription === 'free' && promoAvailable && (
+                  {userProfile?.subscription === 'free' && promoAvailable && !appliedPromo && (
                     <motion.button
                       whileHover={{ scale: 1.01 }}
                       whileTap={{ scale: 0.99 }}
@@ -4176,11 +4168,11 @@ function AppContent() {
                         </div>
                         <div className="text-left">
                           <h3 className="font-bold text-lg">{t.first15Promo}</h3>
-                          <p className="text-sm text-white/80">Claim your 1-year free access now!</p>
+                          <p className="text-sm text-white/80">{t.first15PromoSub}</p>
                         </div>
                       </div>
                       <div className="bg-white text-orange-600 px-4 py-2 rounded-xl font-bold text-sm group-hover:bg-orange-50 transition-colors">
-                        Claim Now
+                        {t.first15PromoCta}
                       </div>
                     </motion.button>
                   )}
