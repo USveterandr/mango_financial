@@ -408,7 +408,7 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
 
 // Landing-page promo counter (GET, public). The numbers come straight from the
 // MANGO12 coupon in Stripe, so the page can only show a limit Stripe enforces:
-// a coupon with no max_redemptions, or one that is used up or invalid, reports
+// a coupon that is used up or invalid reports
 // available: false and the page shows no counter. Cached for a minute per
 // isolate so page views do not each call Stripe.
 const PROMO_STATUS_TTL_MS = 60_000;
@@ -424,9 +424,11 @@ async function handlePromoStatus(env: Env): Promise<Response> {
   if (stripe && env.STRIPE_COUPON_MANGO12) {
     try {
       const coupon = await stripe.coupons.retrieve(env.STRIPE_COUPON_MANGO12);
-      const total = coupon.max_redemptions;
-      const remaining = typeof total === 'number' ? Math.max(0, total - coupon.times_redeemed) : 0;
-      if (coupon.valid && coupon.percent_off === 100 && typeof total === 'number' && remaining > 0) {
+      // The checkout enforces PROMO_LIMIT even when the coupon itself has no
+      // max_redemptions, so the counter uses the smaller of the two.
+      const total = Math.min(coupon.max_redemptions ?? PROMO_LIMIT, PROMO_LIMIT);
+      const remaining = Math.max(0, total - (coupon.times_redeemed || 0));
+      if (coupon.valid && coupon.percent_off === 100 && remaining > 0) {
         body = { available: true, code: 'MANGO12', total, remaining, months: coupon.duration_in_months ?? null };
       }
     } catch (err) {

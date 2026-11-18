@@ -66,8 +66,8 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
       <div className="bg-slate-900 border-b border-white/10 text-slate-200 text-xs sm:text-sm font-semibold py-2.5 px-4 text-center">
         {promo && promo.months ? (
           <span>
-            First {promo.total} subscribers get {promo.months} months free with code{' '}
-            <strong className="text-amber-300">{promo.code}</strong>. {promo.remaining} of {promo.total} left.
+            Founding offer: {promo.months} months free on any plan for the first {promo.total} members. {promo.remaining} spots left. Code{' '}
+            <strong className="text-amber-300">{promo.code}</strong>.
           </span>
         ) : (
           <span>Try any plan free for 7 days. No card needed to start.</span>
@@ -151,6 +151,10 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
             </span>
           </div>
 
+          <p className="pt-2 text-xs sm:text-sm text-slate-400">
+            Built by a U.S. veteran who runs his own businesses. English y Español.
+          </p>
+
         </div>
 
         {/* Hero Interactive App Mockup Preview */}
@@ -173,7 +177,7 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
               <div className="bg-gradient-to-br from-emerald-950/40 to-slate-900 border border-emerald-500/30 rounded-2xl p-5 space-y-3">
                 <p className="text-xs font-black text-emerald-400 uppercase tracking-wider">Freedom Number</p>
                 <div>
-                  <p className="text-4xl font-black text-white">3 <span className="text-base font-normal text-slate-400">months</span></p>
+                  <p className="text-4xl font-black text-white">7.5 <span className="text-base font-normal text-slate-400">months</span></p>
                   <p className="text-xs text-slate-400 mt-1">Household and business costs covered with no new income</p>
                 </div>
                 <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
