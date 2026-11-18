@@ -406,6 +406,37 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   return json({ url: session.url, sessionId: session.id });
 }
 
+// Landing-page promo counter (GET, public). The numbers come straight from the
+// MANGO12 coupon in Stripe, so the page can only show a limit Stripe enforces:
+// a coupon with no max_redemptions, or one that is used up or invalid, reports
+// available: false and the page shows no counter. Cached for a minute per
+// isolate so page views do not each call Stripe.
+const PROMO_STATUS_TTL_MS = 60_000;
+let promoStatusCache: { at: number; body: Record<string, unknown> } | null = null;
+
+async function handlePromoStatus(env: Env): Promise<Response> {
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60', 'X-Content-Type-Options': 'nosniff' };
+  if (promoStatusCache && Date.now() - promoStatusCache.at < PROMO_STATUS_TTL_MS) {
+    return new Response(JSON.stringify(promoStatusCache.body), { headers });
+  }
+  let body: Record<string, unknown> = { available: false };
+  const stripe = stripeFor(env);
+  if (stripe && env.STRIPE_COUPON_MANGO12) {
+    try {
+      const coupon = await stripe.coupons.retrieve(env.STRIPE_COUPON_MANGO12);
+      const total = coupon.max_redemptions;
+      const remaining = typeof total === 'number' ? Math.max(0, total - coupon.times_redeemed) : 0;
+      if (coupon.valid && coupon.percent_off === 100 && typeof total === 'number' && remaining > 0) {
+        body = { available: true, code: 'MANGO12', total, remaining, months: coupon.duration_in_months ?? null };
+      }
+    } catch (err) {
+      console.error('Promo status lookup failed', err instanceof Error ? err.message : err);
+    }
+  }
+  promoStatusCache = { at: Date.now(), body };
+  return new Response(JSON.stringify(body), { headers });
+}
+
 async function handlePortal(request: Request, env: Env, db: SupabaseClient, userId: string, isComped = false): Promise<Response> {
   const stripe = stripeFor(env);
   if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
@@ -910,6 +941,10 @@ export default {
             .filter(([, id]) => Boolean(id))
             .map(([plan]) => plan),
         });
+      }
+
+      if (path === '/api/promo/mango12' && request.method === 'GET') {
+        return await handlePromoStatus(env);
       }
 
       const db = supabaseFor(env);
