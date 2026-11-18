@@ -1010,6 +1010,7 @@ function AppContent() {
               category: tx.category,
               date: tx.date || new Date().toISOString(),
               user_id: user.id,
+              ...(tx.currency ? { currency: tx.currency } : {}),
             });
             uploaded++;
           } catch (uploadError) {
@@ -1028,7 +1029,7 @@ function AppContent() {
 
       const txs = txData
         .filter((doc: any) => !deletingIdsRef.current.has(doc.id))
-        .map((doc: any) => ({ id: doc.id, amount: doc.amount, description: doc.description, category: doc.category, date: doc.date }));
+        .map((doc: any) => ({ id: doc.id, amount: doc.amount, description: doc.description, category: doc.category, date: doc.date, ...(doc.currency ? { currency: doc.currency } : {}) }));
       setTransactions(txs);
       localStorage.setItem(`transactions_${user.id}`, JSON.stringify(txs));
       
@@ -1316,7 +1317,8 @@ function AppContent() {
           description: newTx.description,
           category: newTx.category,
           date: newTx.date,
-          user_id: user.id
+          user_id: user.id,
+          ...(newTx.currency ? { currency: newTx.currency } : {}),
         });
       } catch (saveError) {
         console.error('Error saving transaction:', saveError);
@@ -1491,35 +1493,58 @@ function AppContent() {
     }
     
     setIsLoading(true);
-    try {
-      for (const tx of toSave) {
+    const saved: Transaction[] = [];
+    let saveError: unknown = null;
+    for (const tx of toSave) {
+      try {
+        // Send only the columns the database has, never extra fields from the scan.
         await db.insertTransaction({
-          ...tx,
-          user_id: user.id
+          id: tx.id,
+          amount: Math.round((Number(tx.amount) || 0) * 100) / 100,
+          description: String(tx.description || '').trim() || 'Scanned item',
+          category: tx.category,
+          date: tx.date,
+          user_id: user.id,
+          ...(tx.currency ? { currency: tx.currency } : {}),
         });
+        saved.push(tx);
+      } catch (error) {
+        console.error('Error saving OCR transaction:', error);
+        saveError = error;
       }
-      
-      setTransactions(prev => {
-        const updated = [...toSave, ...prev];
-        localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
-        return updated;
-      });
-      
-      // Award XP for verifying/saving scanned data
-      if (userProfile) {
-        await updateProfile({ xp: (userProfile.xp || 0) + (toSave.length * 10) });
-      }
+    }
 
+    try {
+      if (saved.length > 0) {
+        setTransactions(prev => {
+          const updated = [...saved, ...prev];
+          localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
+          return updated;
+        });
+        // Award XP for verifying/saving scanned data
+        if (userProfile) {
+          await updateProfile({ xp: (userProfile.xp || 0) + (saved.length * 10) });
+        }
+      }
+    } catch (error) {
+      console.warn('Saved the scan but could not update XP:', error);
+    }
+
+    if (!saveError) {
       window.navigator.vibrate?.(10);
       (successAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
       setIsVerifyModalOpen(false);
       setPendingOcrTransactions([]);
-    } catch (error) {
-      console.error('Error saving OCR transactions:', error);
-      setLimitWarning('Failed to save transactions.');
-    } finally {
-      setIsLoading(false);
+    } else {
+      // Keep only the rows that didn't save, so trying again can't double them.
+      const savedIds = new Set(saved.map(tx => tx.id));
+      setPendingOcrTransactions(prev => prev.filter(tx => !savedIds.has(tx.id)));
+      const left = toSave.length - saved.length;
+      setLimitWarning(language === 'es'
+        ? (saved.length > 0 ? `Se guardaron ${saved.length} de ${toSave.length}. ${left} no se pudieron guardar; revísalos e inténtalo de nuevo.` : 'No se pudieron guardar las transacciones. Inténtalo de nuevo.')
+        : (saved.length > 0 ? `Saved ${saved.length} of ${toSave.length}. ${left} couldn't be saved; check them and try again.` : "Couldn't save the transactions. Try again."));
     }
+    setIsLoading(false);
   };
 
   const [uploadedDocuments, setUploadedDocuments] = useState<string[]>([]);
@@ -3964,7 +3989,7 @@ function AppContent() {
                     <div className="sm:col-span-2 min-w-0">
                       <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">Amount</label>
                       <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">$</span>
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">{getCurrencySymbol(tx.currency || activeCurrency)}</span>
                         <input 
                           type="number" 
                           value={tx.amount}
@@ -3973,7 +3998,7 @@ function AppContent() {
                             updated[idx] = { ...tx, amount: parseFloat(e.target.value) || 0 };
                             setPendingOcrTransactions(updated);
                           }}
-                          className="w-full pl-6 pr-2 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
+                          className={`w-full ${getCurrencySymbol(tx.currency || activeCurrency).length > 1 ? 'pl-10' : 'pl-6'} pr-2 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0`}
                         />
                       </div>
                     </div>

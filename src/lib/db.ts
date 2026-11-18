@@ -106,13 +106,19 @@ export async function insertTransaction(tx: {
   category: string;
   date: string;
   user_id: string;
+  currency?: string;
 }) {
   if (!supabase) throw new Error('Database not connected');
-  const { data, error } = await supabase
+  const { currency, ...base } = tx;
+  let { data, error } = await supabase
     .from('transactions')
-    .insert(tx)
+    .insert(currency ? { ...base, currency } : base)
     .select()
     .single();
+  // Until the currency column exists, save the row without it rather than fail.
+  if (error && currency && error.code === 'PGRST204' && /currency/i.test(error.message || '')) {
+    ({ data, error } = await supabase.from('transactions').insert(base).select().single());
+  }
   // Surface the failure so the app can tell the person it wasn't saved
   if (error) throw error;
   return data || null;
