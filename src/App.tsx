@@ -1530,6 +1530,13 @@ function AppContent() {
       console.warn('Saved the scan but could not update XP:', error);
     }
 
+    // A statement from an earlier month adds nothing to this month's totals,
+    // so show the yearly view, where its rows count.
+    const thisMonth = new Date().toISOString().substring(0, 7);
+    if (saved.length > 0 && !saved.some(tx => String(tx.date).substring(0, 7) === thisMonth)) {
+      setMetricsTimeframe('yearly');
+    }
+
     // Show the currency the statement was in, or its rows would seem to vanish.
     const savedCurrency = saved[0]?.currency;
     if (hasDualAccess && savedCurrency && savedCurrency !== activeCurrency && saved.every(tx => tx.currency === savedCurrency)) {
@@ -1624,6 +1631,9 @@ function AppContent() {
       const newDocIds: string[] = [];
       const extractedTransactions: Transaction[] = [];
       let readError: string | null = null;
+      // Files that gave no rows, with why, so a batch never reports success
+      // for a document it couldn't read.
+      const unreadFiles: { name: string; reason: string }[] = [];
       const categoryNames = categories.map(c => c.name).join(", ");
 
       for (let i = 0; i < files.length; i++) {
@@ -1713,6 +1723,12 @@ function AppContent() {
             }
           }
 
+          if (!entries || entries.length === 0) {
+            unreadFiles.push({
+              name: file.name,
+              reason: language === 'es' ? 'no se encontraron transacciones' : 'no transactions found',
+            });
+          }
           if (entries && entries.length > 0) {
             for (const item of entries) {
               // Ensure correct currency: if document mentions DOP or if active currency is DOP
@@ -1732,6 +1748,12 @@ function AppContent() {
           }
         } catch (ocrErr) {
           console.warn(`Extraction failed for ${file.name}:`, ocrErr);
+          const reason = ocrErr instanceof ApiError
+            ? (ocrErr.status === 413
+                ? (language === 'es' ? 'demasiado grande; sube menos páginas' : 'too large; upload fewer pages')
+                : (receiptScanErrorMessage(ocrErr, language) || ocrErr.message))
+            : (language === 'es' ? 'no se pudo leer' : "couldn't be read");
+          unreadFiles.push({ name: file.name, reason });
           if (!readError && ocrErr instanceof ApiError) {
             readError = ocrErr.status === 413
               ? (language === 'es'
@@ -1745,15 +1767,23 @@ function AppContent() {
       setUploadedDocuments(prev => [...prev, ...newDocIds]);
       setLimitWarning(null);
 
+      const unreadList = unreadFiles.map(f => `"${f.name}" (${f.reason})`).join('; ');
       if (extractedTransactions.length > 0) {
         setOcrProgress(100);
         setPendingOcrTransactions(extractedTransactions);
         setIsVerifyModalOpen(true);
         setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + files.length }));
+        if (unreadFiles.length > 0) {
+          const readCount = files.length - unreadFiles.length;
+          setLimitWarning(language === 'es'
+            ? `Se leyeron ${readCount} de ${files.length} documentos. Sin leer: ${unreadList}. Súbelos de nuevo por separado.`
+            : `Read ${readCount} of ${files.length} documents. Not read: ${unreadList}. Upload those again on their own.`);
+        }
       } else {
         if (files.length > 1) {
-          setLimitWarning(t.batchUploadSuccess(files.length));
-          setTimeout(() => setLimitWarning(null), 4000);
+          setLimitWarning(language === 'es'
+            ? `No se pudo leer ningún documento: ${unreadList}. Súbelos de nuevo, uno a la vez.`
+            : `None of the ${files.length} documents could be read: ${unreadList}. Upload them again, one at a time.`);
         } else {
           setLimitWarning(readError || (
             language === 'en'
@@ -2106,6 +2136,14 @@ function AppContent() {
     [activeCurrency, displayLocale]
   );
 
+  // The dashboard totals count every transaction in the active currency. The
+  // search box, date range and category filter only narrow the list below,
+  // never the balance, income, expenses or budgets.
+  const currencyTransactions = useMemo(
+    () => transactions.filter(tx => (tx.currency || 'USD') === activeCurrency),
+    [transactions, activeCurrency]
+  );
+
   // Memoize all financial metrics in a single pass (supports Monthly and Yearly views)
   const financialMetrics = useMemo(() => {
     let balance = 0, income = 0, expenses = 0;
@@ -2117,7 +2155,7 @@ function AppContent() {
     let monthlyInc = 0, monthlyExp = 0;
     let yearlyInc = 0, yearlyExp = 0;
 
-    for (const tx of filteredTransactions) {
+    for (const tx of currencyTransactions) {
       const amt = typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0;
       const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
       if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
@@ -2149,7 +2187,7 @@ function AppContent() {
       yearlyExpenses: yearlyExp,
       currentMonthSpendingByCategory: monthSpending 
     };
-  }, [filteredTransactions]);
+  }, [currencyTransactions]);
 
   const { 
     totalBalance, 
@@ -3407,7 +3445,7 @@ function AppContent() {
               {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
                 <div id="tutorial-tax-report" className="min-w-0 col-span-1 sm:col-span-2 xl:col-span-2">
                   <TaxReportCenter
-                    transactions={filteredTransactions}
+                    transactions={currencyTransactions}
                     totalIncome={totalIncome}
                     totalExpenses={totalExpenses}
                     currencySymbol={currencySymbol}
