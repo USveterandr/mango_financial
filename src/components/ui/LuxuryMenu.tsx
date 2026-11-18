@@ -54,6 +54,7 @@ interface LuxuryMenuProps {
   onAvatarClick?: () => void;
   onAvatarUpdated?: (url: string | null) => void;
   onOpenPreferences?: () => void;
+  onSignOut?: () => void;
 }
 
 interface MenuItemProps {
@@ -165,7 +166,8 @@ export function LuxuryMenu({
   avatarUrl,
   onAvatarClick,
   onAvatarUpdated,
-  onOpenPreferences
+  onOpenPreferences,
+  onSignOut
 }: LuxuryMenuProps) {
   const [activeSection, setActiveSection] = useState<'main' | 'features' | 'settings'>('main');
   const plan = getPlanConfig(userProfile?.subscription || 'free');
@@ -573,6 +575,7 @@ export function LuxuryMenu({
                 <button
                   onClick={() => {
                     onClose();
+                    onSignOut?.();
                   }}
                   className="flex-1 flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-red-500 to-rose-500 hover:from-red-600 hover:to-rose-600 rounded-xl text-white font-semibold text-sm transition-all shadow-lg"
                 >

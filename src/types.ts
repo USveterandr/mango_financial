@@ -13,6 +13,7 @@ export interface Category {
   color: string;
   budget: number;
   budget_dop?: number;
+  budget_secondary?: number;
 }
 
 export interface MonthlySummary {

@@ -93,15 +93,20 @@ Only the Worker, after Stripe confirms payment, can change plans.
    recurring price each: Solo Saver $9.97, Family Finance $16.97,
    Startup Sage $29.97, Enterprise Edge $79.97. Copy each price ID (`price_...`).
    Free trials (7 days on every plan) are added by Mango at checkout, so don't add them in Stripe.
-3. Promotions and referrals (Nov 14): a 100% off coupon (`mango12_100pct_12mo`,
-   repeating 12 months) backs the in-app promo code **MANGO12** — 100% off any
-   plan for 12 months, once per new subscriber, no limit on how many people
-   use it. The app applies it at checkout (Stripe refuses a session with both
+3. Promotions and referrals (Nov 14, limits Nov 15): three in-app promo codes,
+   each 100% off any plan, once per new subscriber, and only for the first 99
+   people: **MANGO12** (12 months, coupon `mango12_100pct_12mo`, secret
+   `STRIPE_COUPON_MANGO12`), **MANGO5** (5 months, `STRIPE_COUPON_MANGO5`) and
+   **MANGO3** (3 months, `STRIPE_COUPON_MANGO3`). Make each coupon 100% off,
+   duration repeating for its months, with max redemptions 99; the Worker also
+   refuses a code once its coupon has been redeemed 99 times. The app applies
+   the coupon at checkout (Stripe refuses a session with both
    a coupon and promo-code entry). The 30% off first bill stays the default for
    card signups (`STRIPE_COUPON_CARD30`). Referral codes are derived from the
    user's id (`MANGO-` + base64url of the UUID); when a referred subscriber
    has paid for 3 months (3 monthly invoices over $0), the referrer gets a
-   one-time $6 Stripe customer credit on their next bill, no cap. Isaac's own
+   one-time $6 Stripe customer credit on their next bill (once per referred
+   subscriber, no cap on how many people someone refers). Isaac's own
    accounts (isaactrinidadllc@gmail.com, isaactrinidad1@gmail.com) get
    Enterprise Edge free forever, set by the Worker from the account email —
    never charged.
@@ -112,11 +117,14 @@ Only the Worker, after Stripe confirms payment, can change plans.
    scans, no document uploads, no AI insights. On day 8 the pricing modal
    opens on its own so the user picks a plan; closing it keeps the free plan.
    A daily cron (14:00 UTC, `triggers` in wrangler.jsonc) sends the trial-end
-   email series through Resend — day 6, day 8, day 11 and day 15, bilingual,
-   tracked on the subscription metadata so nothing sends twice. Set
-   `RESEND_API_KEY` as a secret in the Cloudflare dashboard and verify a
-   sending domain for `RESEND_FROM`; without the key the cron logs a skip and
-   no email sends.
+   email series through Mailgun or Resend — day 6, day 8, day 11 and day 15,
+   bilingual, tracked on the subscription metadata so nothing sends twice.
+   Mailgun (used first when set): add a sending domain in Mailgun (for example
+   `mg.isaac-trinidad.work`), add its DNS records in Cloudflare and wait for it
+   to verify, then set `MAILGUN_API_KEY` as a secret and `MAILGUN_DOMAIN`
+   (plus optional `MAILGUN_FROM`, and `MAILGUN_REGION=eu` for an EU account).
+   Or Resend: set `RESEND_API_KEY` as a secret and verify a sending domain for
+   `RESEND_FROM`. With neither, the cron logs a skip and no email sends.
 2. Open **Developers > Webhooks**, add an endpoint at
    `https://mango.isaac-trinidad.work/api/stripe/webhook`, and choose these events:
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
