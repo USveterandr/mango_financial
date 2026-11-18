@@ -66,6 +66,9 @@ export interface Env {
 
 // gemini-2.0-flash was shut down by Google on June 1, 2026. Override with GEMINI_MODEL.
 const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
+// Tried in order when the main model is busy or gone (Google's model list, Nov 2026).
+// GEMINI_FALLBACK_MODEL (comma-separated) replaces this list.
+const DEFAULT_GEMINI_FALLBACKS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 // Taken from OpenRouter's public model list on Nov 12, 2026. Override with OPENROUTER_MODEL.
 const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 
@@ -214,9 +217,9 @@ function geminiErrorMessage(status: number, data: any): string {
 const GEMINI_RETRY_STATUSES = new Set([500, 502, 503, 504]);
 const GEMINI_RETRY_DELAYS_MS = [1500, 4000];
 
-async function callGemini(env: Env, model: string, payload: string): Promise<{ status: number; data: any }> {
+async function callGemini(env: Env, model: string, payload: string, retries = GEMINI_RETRY_DELAYS_MS.length): Promise<{ status: number; data: any }> {
   let last = { status: 502, data: {} as any };
-  for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS_MS.length; attempt++) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
     if (attempt > 0) await new Promise(r => setTimeout(r, GEMINI_RETRY_DELAYS_MS[attempt - 1]));
     try {
       const res = await fetch(
@@ -261,19 +264,30 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
   parts.push({ text: prompt });
 
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const payload = JSON.stringify({
+  const scan = !!multimodal || body?.scan === true;
+  // Newer models (3.8 and later) dropped sampling settings such as temperature,
+  // so fallbacks get only the output limit.
+  const payloadFor = (withSampling: boolean) => JSON.stringify({
     contents: [{ role: 'user', parts }],
     ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-    generationConfig: multimodal || body?.scan === true
-      ? { temperature: 0.1, maxOutputTokens: MAX_SCAN_OUTPUT_TOKENS }
-      : { temperature: 0.7, maxOutputTokens: MAX_TEXT_OUTPUT_TOKENS },
+    generationConfig: {
+      maxOutputTokens: scan ? MAX_SCAN_OUTPUT_TOKENS : MAX_TEXT_OUTPUT_TOKENS,
+      ...(withSampling ? { temperature: scan ? 0.1 : 0.7 } : {}),
+    },
   });
 
-  let { status, data } = await callGemini(env, model, payload);
-  // Optional second model (GEMINI_FALLBACK_MODEL) for when the main one stays down.
-  const fallback = env.GEMINI_FALLBACK_MODEL;
-  if (status >= 500 && fallback && fallback !== model) {
-    ({ status, data } = await callGemini(env, fallback, payload));
+  let { status, data } = await callGemini(env, model, payloadFor(true));
+  // When the main model stays busy, down or retired, try the next one. A 400
+  // from a fallback may be a setting it doesn't take, so it moves on too.
+  const fallbacks = (env.GEMINI_FALLBACK_MODEL
+    ? env.GEMINI_FALLBACK_MODEL.split(',').map(m => m.trim()).filter(Boolean)
+    : DEFAULT_GEMINI_FALLBACKS).filter(m => m !== model);
+  for (const next of fallbacks) {
+    if (status >= 200 && status < 300) break;
+    if (status < 500 && status !== 404 && status !== 400) break;
+    if (status === 400 && next === fallbacks[0]) break; // the main model couldn't read the request itself
+    console.warn('Gemini falling back', model, status, '->', next);
+    ({ status, data } = await callGemini(env, next, payloadFor(false), 1));
   }
   if (status < 200 || status >= 300) {
     console.error('Gemini error', status, data?.error?.status, data?.error?.message);
