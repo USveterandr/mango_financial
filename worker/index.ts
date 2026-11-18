@@ -28,6 +28,7 @@ export interface Env {
   // AI
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  GEMINI_FALLBACK_MODEL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
 
@@ -203,7 +204,35 @@ function geminiErrorMessage(status: number, data: any): string {
   if (status === 429) return "The AI key's free quota is used up for now. Try again later.";
   if (status === 404) return 'The AI model was not found.';
   if (status === 400) return 'Google could not read this request.';
+  if (status === 503) return 'The AI service is busy right now. Please try again in a minute.';
+  if (status === 504) return 'The AI took too long to read this. Try again, or upload fewer pages.';
   return 'The AI service did not answer. Please try again.';
+}
+
+// Google's AI often answers 500, 503 (overloaded) or 504 (took too long) for a
+// moment and then works again, so a failed call is retried before giving up.
+const GEMINI_RETRY_STATUSES = new Set([500, 502, 503, 504]);
+const GEMINI_RETRY_DELAYS_MS = [1500, 4000];
+
+async function callGemini(env: Env, model: string, payload: string): Promise<{ status: number; data: any }> {
+  let last = { status: 502, data: {} as any };
+  for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS_MS.length; attempt++) {
+    if (attempt > 0) await new Promise(r => setTimeout(r, GEMINI_RETRY_DELAYS_MS[attempt - 1]));
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! }, body: payload },
+      );
+      const data: any = await res.json().catch(() => ({}));
+      last = { status: res.status, data };
+      if (res.ok || !GEMINI_RETRY_STATUSES.has(res.status)) return last;
+      console.warn('Gemini retryable error', model, res.status, data?.error?.status, 'attempt', attempt + 1);
+    } catch (err) {
+      console.warn('Gemini request failed', model, String(err), 'attempt', attempt + 1);
+      last = { status: 502, data: {} };
+    }
+  }
+  return last;
 }
 
 async function handleGemini(request: Request, env: Env, userId: string): Promise<Response> {
@@ -232,25 +261,23 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
   parts.push({ text: prompt });
 
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const upstream = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-        generationConfig: multimodal || body?.scan === true
-          ? { temperature: 0.1, maxOutputTokens: MAX_SCAN_OUTPUT_TOKENS }
-          : { temperature: 0.7, maxOutputTokens: MAX_TEXT_OUTPUT_TOKENS },
-      }),
-    },
-  );
+  const payload = JSON.stringify({
+    contents: [{ role: 'user', parts }],
+    ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+    generationConfig: multimodal || body?.scan === true
+      ? { temperature: 0.1, maxOutputTokens: MAX_SCAN_OUTPUT_TOKENS }
+      : { temperature: 0.7, maxOutputTokens: MAX_TEXT_OUTPUT_TOKENS },
+  });
 
-  const data: any = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) {
-    console.error('Gemini error', upstream.status, data?.error?.status, data?.error?.message);
-    return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
+  let { status, data } = await callGemini(env, model, payload);
+  // Optional second model (GEMINI_FALLBACK_MODEL) for when the main one stays down.
+  const fallback = env.GEMINI_FALLBACK_MODEL;
+  if (status >= 500 && fallback && fallback !== model) {
+    ({ status, data } = await callGemini(env, fallback, payload));
+  }
+  if (status < 200 || status >= 300) {
+    console.error('Gemini error', status, data?.error?.status, data?.error?.message);
+    return json({ error: geminiErrorMessage(status, data), aiStatus: status }, 502);
   }
   const candidate = data?.candidates?.[0];
   const text = (candidate?.content?.parts || [])
