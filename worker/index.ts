@@ -231,33 +231,6 @@ const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
 
 // ---------- helpers ----------
 
-const ALLOWED_ORIGINS = new Set([
-  'https://localhost',
-  'http://localhost',
-  'capacitor://localhost',
-  'https://mango.isaac-trinidad.work',
-  'https://mango-financial.isaactrinidadllc.workers.dev',
-]);
-
-function corsHeadersFor(request: Request): Record<string, string> {
-  const origin = request.headers.get('Origin') || '';
-  if (!ALLOWED_ORIGINS.has(origin)) return {};
-  return {
-    'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Vary': 'Origin',
-  };
-}
-
-function withCors(response: Response, request: Request): Response {
-  const headers = corsHeadersFor(request);
-  if (Object.keys(headers).length === 0) return response;
-  const next = new Response(response.body, response);
-  for (const [k, v] of Object.entries(headers)) next.headers.set(k, v);
-  return next;
-}
-
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -1366,6 +1339,274 @@ async function handleWebhook(request: Request, env: Env, db: SupabaseClient | nu
   return json({ received: true });
 }
 
+// ---------- admin (Isaac only) ----------
+// The admin panel is for Isaac alone: he can see how many users signed up,
+// who is on which plan, and add a user. The check is the same email list
+// that comps his accounts to Enterprise free (COMPED_EMAILS above:
+// isaactrinidadllc@gmail.com and isaactrinidad1@gmail.com). It is enforced
+// HERE, in the Worker, on every admin endpoint — hiding the tile in the app
+// is only cosmetic, and a non-admin who calls these endpoints directly gets
+// a 403. To give someone else admin access, add their email to
+// COMPED_EMAILS (and to ADMIN_EMAILS in src/lib/admin.ts, which only
+// decides whether the tile shows).
+function isAdminEmail(email: string | undefined): boolean {
+  return !!email && COMPED_EMAILS.has(email.toLowerCase());
+}
+
+// Returns the signed-in admin user, or a Response to return (503/401/403).
+async function adminUser(
+  request: Request,
+  db: SupabaseClient | null,
+): Promise<{ id: string; email?: string } | Response> {
+  if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
+  const authed = await userFrom(request, db);
+  if (!authed) return json({ error: 'Please sign in again.' }, 401);
+  if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
+  return authed;
+}
+
+// All auth users (the source of truth for signups) plus all profile rows.
+// Paginated on both sides; fine at Mango's scale (a few thousand users at
+// most) and capped so a runaway list can never hang the request.
+interface AdminProfileRow {
+  id: string;
+  subscription: string;
+  subscription_status: string | null;
+  created_at: string;
+}
+
+async function fetchAdminData(db: SupabaseClient): Promise<{
+  authUsers: Array<{ id: string; email?: string; created_at: string; last_sign_in_at?: string | null }>;
+  profiles: AdminProfileRow[];
+}> {
+  const authUsers: Array<{ id: string; email?: string; created_at: string; last_sign_in_at?: string | null }> = [];
+  let page = 1;
+  for (;;) {
+    const { data, error } = await db.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw new Error(`Could not list users: ${error.message}`);
+    const users = data?.users ?? [];
+    authUsers.push(...users.map((u: any) => ({
+      id: u.id,
+      email: u.email,
+      created_at: u.created_at,
+      last_sign_in_at: u.last_sign_in_at ?? null,
+    })));
+    if (users.length < 1000 || page >= 10) break;
+    page++;
+  }
+  const profiles: AdminProfileRow[] = [];
+  let from = 0;
+  const PAGE = 1000;
+  for (;;) {
+    const { data, error } = await db
+      .from('user_profiles')
+      .select('id, subscription, subscription_status, created_at')
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(`Could not list profiles: ${error.message}`);
+    profiles.push(...((data ?? []) as Array<{ id: string; subscription: string; subscription_status: string | null; created_at: string }>));
+    if (!data || data.length < PAGE || from >= 9000) break;
+    from += PAGE;
+  }
+  return { authUsers, profiles };
+}
+
+// Counts, all from real data. "Deleted users" are profile rows whose
+// sign-in was removed: Mango has no soft-delete and no account-deletion
+// screen, so when an auth user is deleted (here or in the Supabase
+// dashboard) their profile row stays behind as the record. That orphaned
+// row is what this counts — it is never invented. Plan/status breakdowns
+// cover live users only, so they add up to totalUsers.
+async function handleAdminOverview(_request: Request, _env: Env, db: SupabaseClient): Promise<Response> {
+  let data;
+  try {
+    data = await fetchAdminData(db);
+  } catch (err: any) {
+    console.error('Admin overview failed', err?.message);
+    return json({ error: 'Could not load user counts. Please try again.' }, 500);
+  }
+  const { authUsers, profiles } = data;
+  const profileById = new Map<string, AdminProfileRow>(profiles.map((p) => [p.id, p]));
+  const authIds = new Set(authUsers.map((u) => u.id));
+  const now = Date.now();
+  const thirtyDaysMs = 30 * 24 * 3600 * 1000;
+  let activeUsers30d = 0;
+  let neverSignedIn = 0;
+  for (const u of authUsers) {
+    if (!u.last_sign_in_at) {
+      neverSignedIn++;
+    } else if (Date.parse(u.last_sign_in_at) > now - thirtyDaysMs) {
+      activeUsers30d++;
+    }
+  }
+  const deletedUsers = profiles.filter((p) => !authIds.has(p.id)).length;
+  const byPlan: Record<string, number> = {
+    free: 0, 'early-bird': 0, solo: 0, family: 0, startup: 0, enterprise: 0, noProfile: 0,
+  };
+  const byStatus: Record<string, number> = {};
+  for (const u of authUsers) {
+    const p = profileById.get(u.id);
+    const plan = p?.subscription || 'noProfile';
+    byPlan[plan] = (byPlan[plan] ?? 0) + 1;
+    const status = p?.subscription_status || 'none';
+    byStatus[status] = (byStatus[status] ?? 0) + 1;
+  }
+  return json({ totalUsers: authUsers.length, activeUsers30d, neverSignedIn, deletedUsers, byPlan, byStatus });
+}
+
+export interface AdminUserRow {
+  id: string;
+  email: string | null;
+  plan: string;
+  status: string;
+  signupDate: string | null;
+  lastSignIn: string | null;
+  deleted: boolean;
+}
+
+// The user list: live users plus deleted ones (profile rows with no auth
+// user — email is gone with the sign-in, so it shows as null). Search
+// matches email or user id; plan/status filter the rows; deleted=include
+// shows deleted rows too, deleted=only shows just them.
+async function handleAdminUsers(request: Request, _env: Env, db: SupabaseClient): Promise<Response> {
+  const url = new URL(request.url);
+  const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+  const planFilter = url.searchParams.get('plan') || '';
+  const statusFilter = url.searchParams.get('status') || '';
+  const deletedParam = url.searchParams.get('deleted') || 'exclude';
+  const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
+  const pageSize = Math.min(100, Math.max(1, parseInt(url.searchParams.get('pageSize') || '25', 10) || 25));
+  let data;
+  try {
+    data = await fetchAdminData(db);
+  } catch (err: any) {
+    console.error('Admin users failed', err?.message);
+    return json({ error: 'Could not load users. Please try again.' }, 500);
+  }
+  const { authUsers, profiles } = data;
+  const profileById = new Map<string, AdminProfileRow>(profiles.map((p) => [p.id, p]));
+  const authIds = new Set(authUsers.map((u) => u.id));
+  const rows: AdminUserRow[] = [];
+  for (const u of authUsers) {
+    const p = profileById.get(u.id);
+    rows.push({
+      id: u.id,
+      email: u.email ?? null,
+      plan: p?.subscription || 'noProfile',
+      status: p?.subscription_status || 'none',
+      signupDate: u.created_at || null,
+      lastSignIn: u.last_sign_in_at ?? null,
+      deleted: false,
+    });
+  }
+  for (const p of profiles) {
+    if (authIds.has(p.id)) continue;
+    rows.push({
+      id: p.id,
+      email: null,
+      plan: p.subscription || 'free',
+      status: p.subscription_status || 'none',
+      signupDate: p.created_at || null,
+      lastSignIn: null,
+      deleted: true,
+    });
+  }
+  let filtered = rows;
+  if (deletedParam === 'exclude') filtered = filtered.filter((r) => !r.deleted);
+  if (deletedParam === 'only') filtered = filtered.filter((r) => r.deleted);
+  if (search) {
+    filtered = filtered.filter(
+      (r) => (r.email || '').toLowerCase().includes(search) || r.id.toLowerCase().includes(search),
+    );
+  }
+  if (planFilter) filtered = filtered.filter((r) => r.plan === planFilter);
+  if (statusFilter) {
+    filtered = filtered.filter((r) => (statusFilter === 'deleted' ? r.deleted : r.status === statusFilter));
+  }
+  filtered.sort((a, b) => (b.signupDate || '').localeCompare(a.signupDate || ''));
+  const total = filtered.length;
+  const users = filtered.slice((page - 1) * pageSize, page * pageSize);
+  return json({ users, total, page, pageSize });
+}
+
+const ADMIN_PLANS = new Set(['free', 'early-bird', 'solo', 'family', 'startup', 'enterprise']);
+
+// Create an account for someone: an auth user (email confirmed, so they can
+// sign in right away with the password) plus a profile on the chosen plan.
+// The plan is granted directly — no charge and no Stripe subscription — the
+// same way Isaac's own accounts are comped to Enterprise. If the profile
+// cannot be saved, the auth user is removed again so a retry starts clean.
+// Runs on the service-role key, which the billing-guard trigger leaves
+// alone, so a paid plan can be set here even though the app itself cannot.
+async function handleAdminCreateUser(request: Request, _env: Env, db: SupabaseClient): Promise<Response> {
+  const body = await readJson(request);
+  const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const password = typeof body?.password === 'string' ? body.password : '';
+  const plan = typeof body?.plan === 'string' ? body.plan : '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: 'Enter a valid email address.' }, 400);
+  if (password.length < 8) return json({ error: 'The password needs at least 8 characters.' }, 400);
+  if (!ADMIN_PLANS.has(plan)) return json({ error: 'Pick a plan for the new account.' }, 400);
+  const { data, error } = await db.auth.admin.createUser({ email, password, email_confirm: true });
+  if (error || !data?.user) {
+    const already = /already/i.test(error?.message || '');
+    return json(
+      { error: already ? 'A user with this email already exists.' : 'Could not create that account. Please try again.' },
+      already ? 409 : 500,
+    );
+  }
+  const userId = data.user.id;
+  const { error: profileError } = await db.from('user_profiles').insert({
+    id: userId,
+    profession: 'eco',
+    subscription: plan,
+    subscription_status: plan === 'free' ? null : 'active',
+    is_early_bird: plan === 'early-bird',
+    currency: 'USD',
+  });
+  if (profileError) {
+    await db.auth.admin.deleteUser(userId);
+    console.error('Admin create-user profile insert failed', profileError.message);
+    return json({ error: 'The account was created but its profile could not be saved. Please try again.' }, 500);
+  }
+  return json({ ok: true, userId, email, plan });
+}
+
+// Delete an account: cancel any live Stripe subscription first, so a
+// deleted account is never charged again — if the cancel fails, the user
+// is NOT deleted. Then remove the auth user. The profile row stays on
+// purpose: it is the record that this account existed, so the "deleted
+// users" count stays real. Isaac's own accounts can never be deleted here.
+async function handleAdminDeleteUser(request: Request, env: Env, db: SupabaseClient): Promise<Response> {
+  const body = await readJson(request);
+  const userId = typeof body?.userId === 'string' ? body.userId.trim() : '';
+  if (!userId) return json({ error: 'Pick a user to delete.' }, 400);
+  const { data: target } = await db.auth.admin.getUserById(userId);
+  if (target?.user?.email && isAdminEmail(target.user.email)) {
+    return json({ error: 'Admin accounts cannot be deleted.' }, 400);
+  }
+  const { data: rows } = await db.from('user_profiles').select('stripe_subscription_id').eq('id', userId);
+  const subscriptionId = rows?.[0]?.stripe_subscription_id;
+  if (subscriptionId) {
+    const stripe = stripeFor(env);
+    if (stripe) {
+      try {
+        const sub = await stripe.subscriptions.retrieve(subscriptionId);
+        if (LIVE_STATUSES.has(sub.status)) {
+          await stripe.subscriptions.cancel(subscriptionId);
+        }
+      } catch (err: any) {
+        console.error('Admin delete-user Stripe cancel failed', err?.message);
+        return json({ error: 'Could not cancel the subscription. The user was not deleted.' }, 500);
+      }
+    }
+  }
+  const { error } = await db.auth.admin.deleteUser(userId);
+  if (error) {
+    console.error('Admin delete-user failed', error.message);
+    return json({ error: 'Could not delete that user. Please try again.' }, 500);
+  }
+  return json({ ok: true, deleted: userId });
+}
+
 // ---------- router ----------
 
 export default {
@@ -1375,11 +1616,7 @@ export default {
 
     if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
 
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeadersFor(request) });
-    }
-
-    const handleApi = async (): Promise<Response> => {
+    try {
       if (path === '/api/health' && request.method === 'GET') {
         return json({
           ok: true,
@@ -1413,6 +1650,21 @@ export default {
       // Founding-offer status (GET, public): per-user countdown + real claim counts.
       if (path === '/api/founding-offer-status' && request.method === 'GET') {
         return await handleFoundingOfferStatus(request, env, db);
+      }
+
+      // Admin (GET, Isaac only): user counts and the user list. The gate is
+      // in adminUser — a non-admin gets a 403 here, never the data.
+      if (path === '/api/admin/overview' && request.method === 'GET') {
+        if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
+        const admin = await adminUser(request, db);
+        if (admin instanceof Response) return admin;
+        return await handleAdminOverview(request, env, db);
+      }
+      if (path === '/api/admin/users' && request.method === 'GET') {
+        if (!db) return json({ error: 'The server is not connected to the database yet.' }, 503);
+        const admin = await adminUser(request, db);
+        if (admin instanceof Response) return admin;
+        return await handleAdminUsers(request, env, db);
       }
 
       // Trial countdown (GET) and cancel/resume (POST), signed in.
@@ -1453,16 +1705,18 @@ export default {
           return await handlePortal(request, env, db, userId, isComped);
         case '/api/claim-founding-offer':
           return await handleClaimFoundingOffer(request, env, db, userId);
+        case '/api/admin/create-user':
+          if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
+          return await handleAdminCreateUser(request, env, db);
+        case '/api/admin/delete-user':
+          if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
+          return await handleAdminDeleteUser(request, env, db);
         default:
           return json({ error: 'Not found' }, 404);
       }
-    };
-
-    try {
-      return withCors(await handleApi(), request);
     } catch (err: any) {
       console.error('Unhandled API error', path, err?.message);
-      return withCors(json({ error: 'Something went wrong. Please try again.' }, 500), request);
+      return json({ error: 'Something went wrong. Please try again.' }, 500);
     }
   },
 
