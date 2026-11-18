@@ -47,7 +47,21 @@ function findJson(text: string): any {
   for (const t of tries) {
     try { return JSON.parse(t); } catch { /* try the next shape */ }
   }
-  return null;
+  return salvageEntries(clean);
+}
+
+// A long statement can still come back cut off mid-answer. Keep every
+// transaction row that arrived whole instead of throwing them all away.
+function salvageEntries(text: string): any {
+  const start = text.search(/"entries"\s*:\s*\[/);
+  if (start < 0) return null;
+  const rows: any[] = [];
+  for (const m of text.slice(start).matchAll(/\{[^{}]*\}/g)) {
+    try { rows.push(JSON.parse(m[0])); } catch { /* a cut-off row */ }
+  }
+  if (rows.length === 0) return null;
+  const currency = text.match(/"currency"\s*:\s*"([^"]*)"/);
+  return { documentType: 'statement', entries: rows, ...(currency ? { currency: currency[1] } : {}) };
 }
 
 function toEntry(e: any, fallbackDate: string, fallbackCategory: string, defaultCurrency?: string): ScannedEntry | null {

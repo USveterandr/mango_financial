@@ -73,7 +73,13 @@ const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 const TRIAL_DAYS: Record<string, number> = { solo: 7, family: 7, startup: 7, enterprise: 7 };
 
 const MAX_PROMPT_CHARS = 20_000;
-const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
+const MAX_IMAGE_BASE64_CHARS = 18_000_000; // about 13 MB of image or PDF, under Gemini's 20 MB inline limit
+// A bank statement can have hundreds of rows, and each row is about 30 tokens
+// of JSON. 2048 tokens cut most statements off mid-answer, so the JSON never
+// parsed and the app said no transactions could be read. Document scans get a
+// much larger budget and a low temperature, since they copy numbers.
+const MAX_TEXT_OUTPUT_TOKENS = 2048;
+const MAX_SCAN_OUTPUT_TOKENS = 32768;
 
 // ---------- helpers ----------
 
@@ -220,7 +226,7 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
     if (!data || !/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(mimeType)) {
       return json({ error: 'Only JPEG, PNG, WebP, HEIC images or PDF files are supported.' }, 400);
     }
-    if (data.length > MAX_IMAGE_BASE64_CHARS) return json({ error: 'The image is too large.' }, 413);
+    if (data.length > MAX_IMAGE_BASE64_CHARS) return json({ error: 'The file is too large.' }, 413);
     parts.push({ inlineData: { mimeType, data } });
   }
   parts.push({ text: prompt });
@@ -234,7 +240,9 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-        generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+        generationConfig: multimodal || body?.scan === true
+          ? { temperature: 0.1, maxOutputTokens: MAX_SCAN_OUTPUT_TOKENS }
+          : { temperature: 0.7, maxOutputTokens: MAX_TEXT_OUTPUT_TOKENS },
       }),
     },
   );
@@ -244,10 +252,11 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
     console.error('Gemini error', upstream.status, data?.error?.status, data?.error?.message);
     return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
   }
-  const text = (data?.candidates?.[0]?.content?.parts || [])
+  const candidate = data?.candidates?.[0];
+  const text = (candidate?.content?.parts || [])
     .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
     .join('');
-  return json({ text });
+  return json({ text, ...(candidate?.finishReason === 'MAX_TOKENS' ? { truncated: true } : {}) });
 }
 
 async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
