@@ -2,13 +2,13 @@ import React, { Component, useEffect, useState, useRef, useMemo, useCallback } f
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
-import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
-import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
+import { getPlanConfig, canUseFeature, isCompedEnterpriseUser, PLAN_PRICES } from './config/plans';
+import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue, TOP_CURRENCIES, TOP_CURRENCY_FLAGS } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
 import { supabase } from './lib/supabase-auth';
-import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from './lib/api';
+import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, aiScanText, apiGet, apiPost, ApiError } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { parseScanResult } from './lib/receipt-parse';
 import { referralCodeFor, referralLinkFor, type ReferralStats } from './lib/referral';
@@ -37,6 +37,7 @@ import { DepartmentalBuckets } from './features/enterprise/components/Department
 import { ReceiptScanner } from './features/enterprise/components/ReceiptScanner';
 import { FridayFinanceMeeting } from './features/family/components/FridayFinanceMeeting';
 import { WelcomeOnboarding, type OnboardingData } from './components/onboarding/WelcomeOnboarding';
+import { LandingPage } from './components/LandingPage';
 import { TaxCalculator } from './features/universal/components/TaxCalculator';
 import { Generator1099 } from './features/universal/components/Generator1099';
 import { AuditPrep } from './features/universal/components/AuditPrep';
@@ -614,7 +615,24 @@ function AppContent() {
   // Multi-currency support - auto-detect from device locale
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
   const [currency, setCurrency] = useState<string>(() => detectDeviceCurrency());
-  const currencySymbol = getCurrencySymbol(currency);
+  
+  // Dual currency budget support for top 2 tiers (Startup & Enterprise)
+  // Allows user to pick primary and secondary currency independently (persisted in localStorage)
+  const [primaryCurrency, setPrimaryCurrency] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mango_primary_currency') || 'USD';
+    } catch {
+      return 'USD';
+    }
+  });
+  const [secondaryCurrency, setSecondaryCurrency] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mango_secondary_currency') || 'EUR';
+    } catch {
+      return 'EUR';
+    }
+  });
+  const [selectedCurrencySlot, setSelectedCurrencySlot] = useState<'primary' | 'secondary'>('primary');
 
   const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
   const [amount, setAmount] = useState('');
@@ -702,7 +720,18 @@ function AppContent() {
   const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
+  const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
+  const [showAuthModalDirectly, setShowAuthModalDirectly] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
+  const [metricsTimeframe, setMetricsTimeframe] = useState<'monthly' | 'yearly'>('monthly');
+
+  // Multi-currency unification & clean isolation:
+  // For dual-currency tier users (Startup & Enterprise), user can toggle between their two chosen currencies.
+  // For standard tier users, activeCurrency follows userProfile/preferences currency.
+  const hasDualAccess = canUseFeature(userProfile?.subscription || 'free', 'dualCurrencyBudget').allowed;
+  const activeCurrency = hasDualAccess ? (selectedCurrencySlot === 'primary' ? primaryCurrency : secondaryCurrency) : currency;
+  const currencySymbol = getCurrencySymbol(activeCurrency);
+  const [similarFilter, setSimilarFilter] = useState<{ query: string; type: 'expenditure' | 'saving' | 'all' } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [sortConfig, setSortConfig] = useState<{ key: keyof Transaction; direction: 'asc' | 'desc' }>({ key: 'date', direction: 'desc' });
@@ -789,6 +818,77 @@ function AppContent() {
       setUserProfile(null);
     }
   }, [isAuthReady, user, language]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't trigger shortcuts if user is typing in an input, textarea or select
+      const activeElement = document.activeElement;
+      const isInput = activeElement && (
+        activeElement.tagName === 'INPUT' ||
+        activeElement.tagName === 'TEXTAREA' ||
+        activeElement.tagName === 'SELECT' ||
+        (activeElement as HTMLElement).isContentEditable
+      );
+
+      // Escape always closes topmost open modal regardless of focus
+      if (e.key === 'Escape') {
+        setIsAddTransactionModalOpen(false);
+        setIsShortcutsHelpOpen(false);
+        setIsCategoryModalOpen(false);
+        setIsHelpOpen(false);
+        setIsPricingModalOpen(false);
+        setIsPreferencesOpen(false);
+        setIsChatOpen(false);
+        setIsMoneyToolsOpen(false);
+        setIsTaxCalculatorOpen(false);
+        setIs1099GeneratorOpen(false);
+        setIsAuditPrepOpen(false);
+        setIsDepartmentalBucketsOpen(false);
+        setIsReceiptScannerOpen(false);
+        setIsFridayMeetingOpen(false);
+        setEditingTransaction(null);
+        return;
+      }
+
+      if (isInput) return;
+
+      // 'n' or 'N': Quick New Transaction modal
+      if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsAddTransactionModalOpen(prev => !prev);
+      }
+
+      // '/' : Focus transaction search bar
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        const searchInput = document.getElementById('transaction-search-input');
+        if (searchInput) {
+          searchInput.focus();
+        }
+      }
+
+      // 'm' or 'M': Open Money Tools Hub
+      if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsMoneyToolsOpen(prev => !prev);
+      }
+
+      // 'c' or 'C': Toggle Gemini AI Chatbot
+      if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setIsChatOpen(prev => !prev);
+      }
+
+      // '?' or 'Shift + /': Toggle Keyboard Shortcuts Help
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setIsShortcutsHelpOpen(prev => !prev);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   useEffect(() => {
     if (chatEndRef.current) {
@@ -965,6 +1065,9 @@ function AppContent() {
       if (localSubs) setSubscriptions(JSON.parse(localSubs));
       if (localProfile) {
         const parsedProfile = JSON.parse(localProfile);
+        if (isCompedEnterpriseUser(user.email)) {
+          parsedProfile.subscription = 'enterprise';
+        }
         setUserProfile(parsedProfile);
         if (parsedProfile.currency) setCurrency(parsedProfile.currency);
       }
@@ -978,9 +1081,14 @@ function AppContent() {
       // 1. User Profile
       const profileDoc = await db.getUserProfile(user.id);
       if (profileDoc) {
+        const isEnterpriseAdmin = isCompedEnterpriseUser(user.email);
+        const resolvedSubscription = isEnterpriseAdmin ? 'enterprise' : profileDoc.subscription;
+        if (isEnterpriseAdmin && profileDoc.subscription !== 'enterprise') {
+          db.updateUserProfile(user.id, { subscription: 'enterprise', subscription_status: 'active' }).catch(() => {});
+        }
         const profile = {
           profession: profileDoc.profession,
-          subscription: profileDoc.subscription,
+          subscription: resolvedSubscription,
           isEarlyBird: profileDoc.is_early_bird,
           currency: profileDoc.currency || detectDeviceCurrency(),
           uid: profileDoc.id,
@@ -1077,6 +1185,7 @@ function AppContent() {
               category: tx.category,
               date: tx.date || new Date().toISOString(),
               user_id: user.id,
+              ...(tx.currency ? { currency: tx.currency } : {}),
             });
             uploaded++;
           } catch (uploadError) {
@@ -1095,7 +1204,7 @@ function AppContent() {
 
       const txs = txData
         .filter((doc: any) => !deletingIdsRef.current.has(doc.id))
-        .map((doc: any) => ({ id: doc.id, amount: doc.amount, description: doc.description, category: doc.category, date: doc.date }));
+        .map((doc: any) => ({ id: doc.id, amount: doc.amount, description: doc.description, category: doc.category, date: doc.date, ...(doc.currency ? { currency: doc.currency } : {}) }));
       setTransactions(txs);
       localStorage.setItem(`transactions_${user.id}`, JSON.stringify(txs));
       
@@ -1143,7 +1252,7 @@ function AppContent() {
     setIsGeneratingInsight(true);
     try {
       const txSummary = filteredTx.slice(0, 30).map(t => `${t.description?.substring(0, 30)}:${formatCurrency(t.amount)}:${t.category?.substring(0, 15)}`).join("|");
-      const prompt = translations[language].aiInsightPrompt(txSummary, dateRangeStr);
+      const prompt = translations[language].aiInsightPrompt(txSummary, dateRangeStr, activeCurrency === 'DOP' ? 'Dominican Pesos (RD$ / DOP)' : activeCurrency);
       
       let insightText = '';
       try {
@@ -1283,6 +1392,14 @@ function AppContent() {
     }
   };
 
+  // The founding-offer card fills in MANGO12; the code itself is enforced in
+  // Stripe and capped at the first 99 subscribers by the checkout.
+  const claimPromo = () => {
+    setPromoCodeInput('MANGO12');
+    setAppliedPromo('MANGO12');
+    setPromoError(null);
+  };
+
   const handleAddTransaction = async (
     e?: React.FormEvent,
     options: { allowDuplicate?: boolean } = {}
@@ -1352,12 +1469,13 @@ function AppContent() {
       const finalCategory = transactionCategory || category;
       const finalDate = transactionDate ? new Date(transactionDate).toISOString() : new Date().toISOString();
 
-      const newTx = {
+      const newTx: Transaction = {
         id: crypto.randomUUID(),
         amount: parseFloat(amount),
         description,
         category: finalCategory,
         date: finalDate,
+        currency: activeCurrency,
       };
 
       // Optimistic update
@@ -1374,7 +1492,8 @@ function AppContent() {
           description: newTx.description,
           category: newTx.category,
           date: newTx.date,
-          user_id: user.id
+          user_id: user.id,
+          ...(newTx.currency ? { currency: newTx.currency } : {}),
         });
       } catch (saveError) {
         console.error('Error saving transaction:', saveError);
@@ -1480,7 +1599,8 @@ function AppContent() {
           amount: Math.abs(parseFloat(item.amount)) || 0,
           description: item.description || 'Scanned Item',
           category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
-          date: item.date || new Date().toISOString()
+          date: item.date || new Date().toISOString(),
+          currency: item.currency || activeCurrency,
         }));
 
         setPendingOcrTransactions(mappedScannedTxs);
@@ -1548,93 +1668,313 @@ function AppContent() {
     }
     
     setIsLoading(true);
-    try {
-      for (const tx of toSave) {
+    const saved: Transaction[] = [];
+    let saveError: unknown = null;
+    for (const tx of toSave) {
+      try {
+        // Send only the columns the database has, never extra fields from the scan.
         await db.insertTransaction({
-          ...tx,
-          user_id: user.id
+          id: tx.id,
+          amount: Math.round((Number(tx.amount) || 0) * 100) / 100,
+          description: String(tx.description || '').trim() || 'Scanned item',
+          category: tx.category,
+          date: tx.date,
+          user_id: user.id,
+          ...(tx.currency ? { currency: tx.currency } : {}),
         });
+        saved.push(tx);
+      } catch (error) {
+        console.error('Error saving OCR transaction:', error);
+        saveError = error;
       }
-      
-      setTransactions(prev => {
-        const updated = [...toSave, ...prev];
-        localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
-        return updated;
-      });
-      
-      // Award XP for verifying/saving scanned data
-      if (userProfile) {
-        await updateProfile({ xp: (userProfile.xp || 0) + (toSave.length * 10) });
-      }
+    }
 
+    try {
+      if (saved.length > 0) {
+        setTransactions(prev => {
+          const updated = [...saved, ...prev];
+          localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
+          return updated;
+        });
+        // Award XP for verifying/saving scanned data
+        if (userProfile) {
+          await updateProfile({ xp: (userProfile.xp || 0) + (saved.length * 10) });
+        }
+      }
+    } catch (error) {
+      console.warn('Saved the scan but could not update XP:', error);
+    }
+
+    // A statement from an earlier month adds nothing to this month's totals,
+    // so show the yearly view, where its rows count.
+    const thisMonth = new Date().toISOString().substring(0, 7);
+    if (saved.length > 0 && !saved.some(tx => String(tx.date).substring(0, 7) === thisMonth)) {
+      setMetricsTimeframe('yearly');
+    }
+
+    // Show the currency the statement was in, or its rows would seem to vanish.
+    const savedCurrency = saved[0]?.currency;
+    if (hasDualAccess && savedCurrency && savedCurrency !== activeCurrency && saved.every(tx => tx.currency === savedCurrency)) {
+      if (savedCurrency === primaryCurrency) setSelectedCurrencySlot('primary');
+      else {
+        if (savedCurrency !== secondaryCurrency) {
+          setSecondaryCurrency(savedCurrency);
+          try { localStorage.setItem('mango_secondary_currency', savedCurrency); } catch {}
+        }
+        setSelectedCurrencySlot('secondary');
+      }
+    }
+
+    if (!saveError) {
       window.navigator.vibrate?.(10);
       (successAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
       setIsVerifyModalOpen(false);
       setPendingOcrTransactions([]);
-    } catch (error) {
-      console.error('Error saving OCR transactions:', error);
-      setLimitWarning('Failed to save transactions.');
-    } finally {
-      setIsLoading(false);
+    } else {
+      // Keep only the rows that didn't save, so trying again can't double them.
+      const savedIds = new Set(saved.map(tx => tx.id));
+      setPendingOcrTransactions(prev => prev.filter(tx => !savedIds.has(tx.id)));
+      const left = toSave.length - saved.length;
+      setLimitWarning(language === 'es'
+        ? (saved.length > 0 ? `Se guardaron ${saved.length} de ${toSave.length}. ${left} no se pudieron guardar; revísalos e inténtalo de nuevo.` : 'No se pudieron guardar las transacciones. Inténtalo de nuevo.')
+        : (saved.length > 0 ? `Saved ${saved.length} of ${toSave.length}. ${left} couldn't be saved; check them and try again.` : "Couldn't save the transactions. Try again."));
     }
+    setIsLoading(false);
   };
 
   const [uploadedDocuments, setUploadedDocuments] = useState<string[]>([]);
   const [isUploading, setIsUploading] = useState(false);
 
   const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0 || !user) return;
 
     // Free plan: no document uploads — manual entry only.
-    if ((userProfile?.subscription || 'free') === 'free') {
+    const plan = getPlanConfig(userProfile?.subscription || 'free');
+    if (plan.id === 'free') {
       setLimitWarning(t.freeUploadBlocked);
       setIsPricingModalOpen(true);
       return;
     }
 
-    const validTypes = ['image/jpeg', 'image/png', 'image/jpg', 'application/pdf'];
-    const maxSize = 10 * 1024 * 1024; // 10MB
+    const files: File[] = Array.from(fileList);
+    const maxAllowed = plan.maxDocumentsPerUpload ?? (plan.id === 'enterprise' ? 12 : 2);
 
-    if (!validTypes.includes(file.type)) {
-      setLimitWarning('Please upload a PDF, JPG, or PNG file.');
+    if (files.length > maxAllowed) {
+      setLimitWarning(t.maxBatchUploadExceeded(maxAllowed));
+      if (plan.id !== 'enterprise') {
+        setIsPricingModalOpen(true);
+      }
       return;
     }
 
-    if (file.size > maxSize) {
-      setLimitWarning('File size must be less than 10MB.');
-      return;
+    const validExtensions = ['pdf', 'csv', 'xlsx', 'xls', 'jpg', 'jpeg', 'png', 'webp'];
+    const validMimes = [
+      'image/jpeg', 'image/png', 'image/jpg', 'image/webp',
+      'application/pdf',
+      'text/csv', 'application/csv', 'text/plain',
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ];
+    const maxSize = 25 * 1024 * 1024; // 25MB per document (bank statements, spreadsheets)
+    // PDFs and photos are read by the AI as a whole file; the server takes up
+    // to about 13 MB of them (Gemini's inline limit is 20 MB after encoding).
+    const maxReadSize = 13 * 1024 * 1024;
+
+    for (const f of files) {
+      const ext = f.name.split('.').pop()?.toLowerCase() || '';
+      const isTypeValid = validMimes.includes(f.type) || validExtensions.includes(ext);
+      if (!isTypeValid) {
+        setLimitWarning(`Unsupported file format for "${f.name}". Supported formats: PDF, CSV, Excel (.xlsx, .xls), JPG, PNG.`);
+        return;
+      }
+      if (f.size > maxSize) {
+        setLimitWarning(`"${f.name}" exceeds the maximum allowed size (25MB).`);
+        return;
+      }
+      if (ext === 'pdf' && f.size > maxReadSize) {
+        setLimitWarning(language === 'es'
+          ? `"${f.name}" pesa más de 13 MB. Sube menos páginas o un estado de cuenta más corto.`
+          : `"${f.name}" is over 13 MB. Upload fewer pages or a shorter statement.`);
+        return;
+      }
     }
 
     setIsUploading(true);
+    setOcrProgress(5);
     try {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64Data = (reader.result as string);
-        
-        // Store document reference in Supabase
+      const newDocIds: string[] = [];
+      const extractedTransactions: Transaction[] = [];
+      let readError: string | null = null;
+      // Files that gave no rows, with why, so a batch never reports success
+      // for a document it couldn't read.
+      const unreadFiles: { name: string; reason: string }[] = [];
+      const categoryNames = categories.map(c => c.name).join(", ");
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setOcrProgress(Math.round(((i + 0.2) / files.length) * 80));
+
+        let rawBase64 = '';
+        // Some phones and email apps hand over PDFs and spreadsheets with an
+        // empty or generic type (application/octet-stream, application/x-pdf).
+        // The server only reads known types, so go by the file name instead.
+        const nameExt = file.name.split('.').pop()?.toLowerCase() || '';
+        const extMime: Record<string, string> = {
+          pdf: 'application/pdf', csv: 'text/csv', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+        };
+        let fileMime = nameExt === 'pdf' || (extMime[nameExt] && !validMimes.includes(file.type))
+          ? extMime[nameExt]
+          : file.type;
+
+        // If it's an image, optimize/compress it
+        if (fileMime.startsWith('image/')) {
+          const prepared = await prepareReceiptImage(file);
+          rawBase64 = prepared.data;
+          fileMime = prepared.mimeType;
+        } else {
+          // PDF or text/csv
+          rawBase64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const res = String(reader.result || '');
+              const base64 = res.includes(',') ? res.split(',')[1] : res;
+              resolve(base64);
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(file);
+          });
+        }
+
+        const dataUrl = `data:${fileMime || 'application/octet-stream'};base64,${rawBase64}`;
+
+        // 1. Store document in Supabase
         const docRef = {
           id: crypto.randomUUID(),
           user_id: user.id,
           file_name: file.name,
-          file_type: file.type,
-          file_data: base64Data,
+          file_type: fileMime || file.name.split('.').pop() || 'application/octet-stream',
+          file_data: dataUrl,
           uploaded_at: new Date().toISOString()
         };
 
-        await db.insertDocument(docRef);
-        
-        setUploadedDocuments(prev => [...prev, docRef.id]);
-        setLimitWarning(null);
-      };
-      reader.readAsDataURL(file);
+        db.insertDocument(docRef)
+          .then(saved => { if (saved) setUploadedDocuments(prev => [...prev, docRef.id]); })
+          .catch(err => console.error('Error storing document:', err));
+        newDocIds.push(docRef.id);
+
+        // 2. Perform AI extraction / OCR on document
+        try {
+          let entries: any[] = [];
+          const ext = file.name.split('.').pop()?.toLowerCase() || '';
+
+          if (ext === 'csv' || ext === 'txt' || fileMime.includes('csv') || fileMime.includes('text/plain')) {
+            // Read CSV as text directly for fast prompt processing
+            const csvText = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(String(reader.result || ''));
+              reader.readAsText(file);
+            });
+            const textResponse = await aiScanText(
+              `${translations[language].scanPrompt(categoryNames)}\n\nDOCUMENT CONTENTS (${file.name}):\n${csvText.slice(0, 15000)}`
+            );
+            entries = parseScanResult(textResponse);
+          } else {
+            // Multimodal OCR for PDF or Image bank statements
+            const responseText = await aiGenerateMultimodal(
+              translations[language].scanPrompt(categoryNames),
+              rawBase64,
+              fileMime || 'application/pdf'
+            );
+            entries = parseScanResult(responseText);
+
+            if (!entries || entries.length === 0) {
+              const fallbackResponse = await aiGenerateMultimodal(
+                translations[language].scanPromptFallback(categoryNames),
+                rawBase64,
+                fileMime || 'application/pdf'
+              );
+              entries = parseScanResult(fallbackResponse);
+            }
+          }
+
+          if (!entries || entries.length === 0) {
+            unreadFiles.push({
+              name: file.name,
+              reason: language === 'es' ? 'no se encontraron transacciones' : 'no transactions found',
+            });
+          }
+          if (entries && entries.length > 0) {
+            for (const item of entries) {
+              // Ensure correct currency: if document mentions DOP or if active currency is DOP
+              const itemCurrency = (item.currency && (item.currency.toUpperCase() === 'DOP' || item.currency.toUpperCase() === 'RD$'))
+                ? 'DOP'
+                : (item.currency?.toUpperCase() === 'USD' ? 'USD' : activeCurrency);
+
+              extractedTransactions.push({
+                id: crypto.randomUUID(),
+                amount: Math.abs(parseFloat(item.amount)) || 0,
+                description: item.description || file.name,
+                category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
+                date: item.date || new Date().toISOString().split('T')[0],
+                currency: itemCurrency,
+              });
+            }
+          }
+        } catch (ocrErr) {
+          console.warn(`Extraction failed for ${file.name}:`, ocrErr);
+          const reason = ocrErr instanceof ApiError
+            ? (ocrErr.status === 413
+                ? (language === 'es' ? 'demasiado grande; sube menos páginas' : 'too large; upload fewer pages')
+                : (receiptScanErrorMessage(ocrErr, language) || ocrErr.message))
+            : (language === 'es' ? 'no se pudo leer' : "couldn't be read");
+          unreadFiles.push({ name: file.name, reason });
+          if (!readError && ocrErr instanceof ApiError) {
+            readError = ocrErr.status === 413
+              ? (language === 'es'
+                  ? `"${file.name}" es demasiado grande para leerlo. Sube menos páginas.`
+                  : `"${file.name}" is too large to read. Upload fewer pages.`)
+              : (receiptScanErrorMessage(ocrErr, language) || ocrErr.message);
+          }
+        }
+      }
+
+      setUploadedDocuments(prev => [...prev, ...newDocIds]);
+      setLimitWarning(null);
+
+      const unreadList = unreadFiles.map(f => `"${f.name}" (${f.reason})`).join('; ');
+      if (extractedTransactions.length > 0) {
+        setOcrProgress(100);
+        setPendingOcrTransactions(extractedTransactions);
+        setIsVerifyModalOpen(true);
+        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + files.length }));
+        if (unreadFiles.length > 0) {
+          const readCount = files.length - unreadFiles.length;
+          setLimitWarning(language === 'es'
+            ? `Se leyeron ${readCount} de ${files.length} documentos. Sin leer: ${unreadList}. Súbelos de nuevo por separado.`
+            : `Read ${readCount} of ${files.length} documents. Not read: ${unreadList}. Upload those again on their own.`);
+        }
+      } else {
+        if (files.length > 1) {
+          setLimitWarning(language === 'es'
+            ? `No se pudo leer ningún documento: ${unreadList}. Súbelos de nuevo, uno a la vez.`
+            : `None of the ${files.length} documents could be read: ${unreadList}. Upload them again, one at a time.`);
+        } else {
+          setLimitWarning(readError || (
+            language === 'en'
+              ? 'Document uploaded, but no transactions could be read. If the PDF has a password, remove it and try again, or enter them manually.'
+              : 'Documento subido, pero no se reconocieron transacciones. Si el PDF tiene contraseña, quítala e inténtalo de nuevo, o ingrésalas manualmente.'
+          ));
+        }
+      }
     } catch (error) {
-      console.error('Error uploading document:', error);
+      console.error('Error uploading documents:', error);
       // Double-pulse vibration for error feedback on mobile
       window.navigator.vibrate?.([100, 50, 100]);
-      setLimitWarning('Failed to upload document. Please try again.');
+      setLimitWarning('Failed to upload document(s). Please try again.');
     } finally {
       setIsUploading(false);
+      setOcrProgress(0);
       e.target.value = '';
     }
   };
@@ -1723,11 +2063,14 @@ function AppContent() {
     }
 
     try {
-      const newCat = {
+      const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+      const parsedBudget = parseFloat(newCategoryBudget) || 0;
+      const newCat: Category = {
         id: crypto.randomUUID(),
         name: newCategoryName,
         color: newCategoryColor,
-        budget: parseFloat(newCategoryBudget) || 0,
+        budget: isSecondary ? 0 : parsedBudget,
+        budget_secondary: isSecondary ? parsedBudget : undefined,
       };
 
       // Optimistic update
@@ -1753,7 +2096,20 @@ function AppContent() {
 
   const handleUpdateCategoryBudget = async (id: string, budget: number) => {
     try {
-      await db.updateCategoryBudget(id, budget);
+      const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+      setCategories(prev => {
+        const updated = prev.map(c => {
+          if (c.id !== id) return c;
+          return isSecondary ? { ...c, budget_secondary: budget } : { ...c, budget };
+        });
+        if (user) {
+          localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated));
+        }
+        return updated;
+      });
+      if (!isSecondary) {
+        await db.updateCategoryBudget(id, budget);
+      }
     } catch (error) {
       console.error('Error updating category budget:', error);
     }
@@ -1887,10 +2243,19 @@ function AppContent() {
   }, []);
 
   // Memoize filtered & sorted transactions to avoid recomputing on every render
+  // Filters strictly by the selected active currency to keep US$ and DOP completely separate
   const filteredTransactions = useMemo(() => {
     const query = searchQuery.toLowerCase();
+    const simQuery = similarFilter?.query.toLowerCase() || '';
+
     return transactions
       .filter(tx => {
+        // Strict separation: If user has dual-currency tier or selected DOP/USD,
+        // transactions are partitioned strictly by their currency.
+        // If tx.currency is not set, default to USD.
+        const txCurrency = tx.currency || 'USD';
+        if (txCurrency !== activeCurrency) return false;
+
         const date = new Date(tx.date);
         const start = startDate ? new Date(startDate) : null;
         const end = endDate ? new Date(endDate) : null;
@@ -1899,7 +2264,20 @@ function AppContent() {
                              tx.category.toLowerCase().includes(query) ||
                              tx.amount.toString().includes(query);
         const matchesCategory = selectedCategory === 'All' || tx.category === selectedCategory;
-        return matchesDate && matchesSearch && matchesCategory;
+
+        // "Find Similar" filter logic
+        let matchesSimilar = true;
+        if (similarFilter) {
+          const isIncome = tx.category === 'Income' || tx.category === 'Ingresos';
+          if (similarFilter.type === 'expenditure' && isIncome) matchesSimilar = false;
+          if (similarFilter.type === 'saving' && !isIncome) matchesSimilar = false;
+          if (matchesSimilar && simQuery) {
+            matchesSimilar = tx.description.toLowerCase().includes(simQuery) ||
+                             tx.category.toLowerCase().includes(simQuery);
+          }
+        }
+
+        return matchesDate && matchesSearch && matchesCategory && matchesSimilar;
       })
       .sort((a, b) => {
         const aValue = a[sortConfig.key];
@@ -1916,7 +2294,7 @@ function AppContent() {
         }
         return 0;
       });
-  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig]);
+  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig, similarFilter, activeCurrency]);
 
   const totalPages = useMemo(() => Math.ceil(filteredTransactions.length / itemsPerPage), [filteredTransactions.length, itemsPerPage]);
   const paginatedTransactions = useMemo(() => filteredTransactions.slice(
@@ -1932,32 +2310,73 @@ function AppContent() {
   }, [country, numberFormat]);
 
   const formatCurrency = useCallback(
-    (amount: number | string) => formatCurrencyValue(amount, currency, displayLocale || undefined),
-    [currency, displayLocale]
+    (amount: number | string) => formatCurrencyValue(amount, activeCurrency, displayLocale || undefined),
+    [activeCurrency, displayLocale]
   );
 
-  // Memoize all financial metrics in a single pass
+  // The dashboard totals count every transaction in the active currency. The
+  // search box, date range and category filter only narrow the list below,
+  // never the balance, income, expenses or budgets.
+  const currencyTransactions = useMemo(
+    () => transactions.filter(tx => (tx.currency || 'USD') === activeCurrency),
+    [transactions, activeCurrency]
+  );
+
+  // Memoize all financial metrics in a single pass (supports Monthly and Yearly views)
   const financialMetrics = useMemo(() => {
     let balance = 0, income = 0, expenses = 0;
-    const byCategory: Record<string, number> = {};
     const now = new Date();
     const currentMonthStr = now.toISOString().substring(0, 7);
-    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const currentYearStr = String(now.getFullYear());
     const monthSpending: Record<string, number> = {};
-    for (const tx of filteredTransactions) {
+
+    let monthlyInc = 0, monthlyExp = 0;
+    let yearlyInc = 0, yearlyExp = 0;
+
+    for (const tx of currencyTransactions) {
       const amt = typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0;
       const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
       if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
-      // Monthly spending by category
+      
       const txMonth = tx.date.substring(0, 7);
-      if (txMonth === currentMonthStr && !isInc) {
-        monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+      const txYear = tx.date.substring(0, 4);
+
+      if (txMonth === currentMonthStr) {
+        if (isInc) monthlyInc += amt;
+        else {
+          monthlyExp += amt;
+          monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+        }
+      }
+
+      if (txYear === currentYearStr) {
+        if (isInc) yearlyInc += amt;
+        else yearlyExp += amt;
       }
     }
-    return { totalBalance: balance, totalIncome: income, totalExpenses: expenses, currentMonthSpendingByCategory: monthSpending };
-  }, [filteredTransactions]);
 
-  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory } = financialMetrics;
+    return { 
+      totalBalance: balance, 
+      totalIncome: income, 
+      totalExpenses: expenses, 
+      monthlyIncome: monthlyInc,
+      monthlyExpenses: monthlyExp,
+      yearlyIncome: yearlyInc,
+      yearlyExpenses: yearlyExp,
+      currentMonthSpendingByCategory: monthSpending 
+    };
+  }, [currencyTransactions]);
+
+  const { 
+    totalBalance, 
+    totalIncome, 
+    totalExpenses, 
+    monthlyIncome,
+    monthlyExpenses,
+    yearlyIncome,
+    yearlyExpenses,
+    currentMonthSpendingByCategory 
+  } = financialMetrics;
 
   const currentMonth = new Date().toISOString().substring(0, 7);
 
@@ -2065,20 +2484,32 @@ function AppContent() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
-        <div className="w-full max-w-md">
-          <div className="text-center mb-6">
-            <div className="w-16 h-16 bg-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-emerald-600/20">
-              <MangoLogo size={44} title="Mango" />
+      <div className="min-h-screen bg-[#070B14]">
+        <LandingPage 
+          onGetStarted={() => setShowAuthModalDirectly(true)}
+          onSignIn={() => setShowAuthModalDirectly(true)}
+        />
+
+        {/* Auth Modal Overlay */}
+        {showAuthModalDirectly && (
+          <div 
+            className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md"
+            onClick={() => setShowAuthModalDirectly(false)}
+          >
+            <div 
+              className="w-full max-w-md relative"
+              onClick={e => e.stopPropagation()}
+            >
+              <button 
+                onClick={() => setShowAuthModalDirectly(false)}
+                className="absolute top-4 right-4 z-10 p-2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+              <AuthModal />
             </div>
-            <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
-            <p className="text-sm text-gray-500 mt-1 font-medium">Your Money, AI-Powered.</p>
           </div>
-          <AuthModal />
-          <div className="mt-4">
-            <InstallAppButton strings={t.install} variant="wide" />
-          </div>
-        </div>
+        )}
       </div>
     );
   }
@@ -2092,7 +2523,7 @@ function AppContent() {
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-amber-500 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-200 bg-amber-500 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md"
           >
             <ShieldAlert size={20} />
             <span className="font-bold text-sm">{limitWarning}</span>
@@ -2110,7 +2541,7 @@ function AppContent() {
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-200 bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3"
           >
             <CheckCircle2 size={20} />
             <span className="font-bold">
@@ -2135,6 +2566,7 @@ function AppContent() {
         onAvatarClick={() => { setIsMobileMenuOpen(false); setIsPhotoModalOpen(true); }}
         onAvatarUpdated={handleAvatarUpdated}
         onOpenPreferences={() => { setIsMobileMenuOpen(false); setIsPreferencesOpen(true); }}
+        onSignOut={handleSignOut}
         onNavigate={handleNavigateTab}
         onLockedFeature={(feature, plan) => setUpgradePrompt({ feature, plan })}
         onOpenFeature={(feature) => {
@@ -2194,7 +2626,7 @@ function AppContent() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9 }}
               transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-              className="relative overflow-hidden rounded-[2.5rem] border border-white/20 bg-white/40 p-8 shadow-2xl backdrop-blur-[40px] dark:border-slate-800/50 dark:bg-slate-900/40"
+              className="relative overflow-hidden rounded-[2.5rem] border border-white/20 bg-white/40 p-8 shadow-2xl backdrop-blur-2xl dark:border-slate-800/50 dark:bg-slate-900/40"
             >
               <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
                 <div className="space-y-2">
@@ -2226,9 +2658,9 @@ function AppContent() {
                   {t.fixMyBudget}
                 </button>
               </div>
-              {/* Hypnotic Gradient Blobs */}
-              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/10 blur-[80px] animate-pulse" />
-              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-violet-500/10 blur-[80px] animate-pulse" />
+              {/* Clean Subtle Accents */}
+              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/5 blur-[50px] pointer-events-none" />
+              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-amber-500/5 blur-[50px] pointer-events-none" />
             </motion.div>
             )}
             </AnimatePresence>
@@ -2236,7 +2668,7 @@ function AppContent() {
             {/* 🥭 MONEY TOOLS */}
             <button
               onClick={() => setIsMoneyToolsOpen(true)}
-              className="w-full text-left rounded-3xl border border-emerald-100 dark:border-emerald-900/50 bg-gradient-to-r from-emerald-50 to-amber-50 dark:from-emerald-900/20 dark:to-amber-900/10 p-4 sm:p-5 flex items-center gap-4 hover:shadow-lg transition-all"
+              className="w-full text-left rounded-3xl border border-emerald-100 dark:border-emerald-900/50 bg-linear-to-r from-emerald-50 to-amber-50 dark:from-emerald-900/20 dark:to-amber-900/10 p-4 sm:p-5 flex items-center gap-4 hover:shadow-lg transition-all"
             >
               <span className="w-12 h-12 shrink-0 rounded-2xl bg-emerald-600 text-white flex items-center justify-center"><Wallet size={22} /></span>
               <span className="flex-1 min-w-0">
@@ -2246,127 +2678,224 @@ function AppContent() {
               <ChevronRight size={20} className="text-gray-400 shrink-0" />
             </button>
 
-            {/* 📊 KEY METRICS (Compact) */}
-            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
-              <AnimatePresence mode="popLayout">
-                {isFetching ? (
-                  [...Array(3)].map((_, i) => (
-                    <motion.div 
-                      key={`skeleton-metric-${i}`}
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-[2rem] border border-white/20 dark:border-slate-800/50 animate-pulse" 
-                    />
-                  ))
-              ) : (
-                <React.Fragment key="metrics-content">
-                <motion.div 
-                  key="metric-balance"
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-                  className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
-                >
-                <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
-              <div>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{t.totalBalance}</p>
-                <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter", totalBalance >= 0 ? theme.text : "text-rose-600")}>
-                  {formatCurrency(totalBalance)}
-                </h2>
+            {/* 📊 KEY METRICS (Supports Monthly & Yearly at a Glance) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Financial Snapshot</span>
+                  {hasDualAccess && (
+                    <span className={cn(
+                      "text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider",
+                      activeCurrency === 'DOP'
+                        ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                        : "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                    )}>
+                      {`${TOP_CURRENCY_FLAGS[activeCurrency] || ''} ${activeCurrency} (${currencySymbol})`.trim()}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-0.5 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMetricsTimeframe('monthly')}
+                    className={cn(
+                      "px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
+                      metricsTimeframe === 'monthly'
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs"
+                        : "text-gray-500 hover:text-gray-800 dark:text-slate-400"
+                    )}
+                  >
+                    {t.monthlyView}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMetricsTimeframe('yearly')}
+                    className={cn(
+                      "px-2.5 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
+                      metricsTimeframe === 'yearly'
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs"
+                        : "text-gray-500 hover:text-gray-800 dark:text-slate-400"
+                    )}
+                  >
+                    {t.yearlyView}
+                  </button>
+                </div>
               </div>
-              <Wallet size={32} className="text-slate-200 dark:text-slate-700 opacity-50 transition-transform group-hover:scale-110" />
-          </motion.div>
 
-          <motion.div 
-            key="metric-income"
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
-            className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyIncome}</p>
-              <ArrowUpRight size={16} className="text-emerald-500" />
-            </div>
-            <h2 className={cn("text-3xl font-black tracking-tighter", theme.text)}>
-              {formatCurrency(totalIncome)}
-            </h2>
-          </motion.div>
+              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
+                <AnimatePresence mode="popLayout">
+                  {isFetching ? (
+                    [...Array(3)].map((_, i) => (
+                      <motion.div 
+                        key={`skeleton-metric-${i}`}
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.9 }}
+                        className="h-32 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md rounded-4xl border border-white/20 dark:border-slate-800/50 animate-pulse" 
+                      />
+                    ))
+                ) : (
+                  <React.Fragment key="metrics-content">
+                  <motion.div 
+                    key="metric-balance"
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                    transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+                    className="group bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg hover:shadow-emerald-500/10 transition-all flex items-center justify-between overflow-hidden relative"
+                  >
+                  <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">
+                    {metricsTimeframe === 'monthly' ? t.totalBalance : t.yearlyNet}
+                  </p>
+                  <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter", (metricsTimeframe === 'monthly' ? totalBalance : (yearlyIncome - yearlyExpenses)) >= 0 ? theme.text : "text-rose-600")}>
+                    {formatCurrency(metricsTimeframe === 'monthly' ? totalBalance : (yearlyIncome - yearlyExpenses))}
+                  </h2>
+                </div>
+                <Wallet size={32} className="text-slate-200 dark:text-slate-700 opacity-50 transition-transform group-hover:scale-110" />
+            </motion.div>
 
             <motion.div 
-              key="metric-expenses"
+              key="metric-income"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.1 }}
-              className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg"
+              transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.05 }}
+              className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
             >
               <div className="flex items-center justify-between mb-2">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyExpenses}</p>
-                <ArrowDownLeft size={16} className="text-rose-500" />
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                  {metricsTimeframe === 'monthly' ? t.monthlyIncome : t.yearlyIncome}
+                </p>
+                <ArrowUpRight size={16} className="text-emerald-500" />
               </div>
-              <h2 className="text-3xl font-black tracking-tighter text-rose-600">
-                {formatCurrency(totalExpenses)}
+              <h2 className={cn("text-3xl font-black tracking-tighter", theme.text)}>
+                {formatCurrency(metricsTimeframe === 'monthly' ? monthlyIncome : yearlyIncome)}
               </h2>
             </motion.div>
-                  </React.Fragment>
-                )}
-              </AnimatePresence>
-        </div>
+
+              <motion.div 
+                key="metric-expenses"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ type: 'spring', stiffness: 300, damping: 25, delay: 0.1 }}
+                className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-4xl border border-white/20 dark:border-slate-800/50 shadow-lg"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                    {metricsTimeframe === 'monthly' ? t.monthlyExpenses : t.yearlyExpenses}
+                  </p>
+                  <ArrowDownLeft size={16} className="text-rose-500" />
+                </div>
+                <h2 className="text-3xl font-black tracking-tighter text-rose-600">
+                  {formatCurrency(metricsTimeframe === 'monthly' ? monthlyExpenses : yearlyExpenses)}
+                </h2>
+              </motion.div>
+                    </React.Fragment>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
 
         {/* Budget Progress Section */}
         <div id="tutorial-budget" className="space-y-4 sm:space-y-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <TrendingUp size={20} className={theme.text} />
-              <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
-            </div>
-            
-            <div className="flex flex-col items-start sm:items-end gap-1.5">
-              <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-100 dark:border-slate-800 shadow-sm">
-                {Object.keys(THEMES).map((prof) => {
-                  const Icon = THEMES[prof].icon;
-                  return (
-                    <motion.button
-                      key={prof}
-                      whileTap={{ scale: 0.9 }}
-                      whileHover={{ scale: 1.05 }}
-                      onClick={() => updateProfile({ profession: prof })}
-                      className={cn(
-                        "w-10 h-10 rounded-lg transition-all flex items-center justify-center",
-                        userProfile?.profession === prof 
-                          ? `${THEMES[prof].primary} text-white shadow-lg ${THEMES[prof].shadow}` 
-                          : `bg-white dark:bg-slate-800 ${THEMES[prof].text} hover:bg-gray-50 dark:hover:bg-slate-700 border border-gray-100 dark:border-slate-700`
-                      )}
-                      title={t[prof as keyof typeof t] as string}
-                    >
-                      <Icon size={18} />
-                    </motion.button>
-                  );
-                })}
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp size={20} className={theme.text} />
+                <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
               </div>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex items-center gap-2">
-                {t.selectProfession}: 
-                <span className={cn("transition-colors duration-500", theme.text)}>
-                  {t[userProfile?.profession as keyof typeof t] as string}
-                </span>
-                {themeUpdateSuccess && (
-                  <motion.span 
-                    initial={{ opacity: 0, x: -5 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    className="text-emerald-500 lowercase font-medium"
-                  >
-                    ✓ updated
-                  </motion.span>
-                )}
-              </p>
-              {userProfile?.profession && (
-                <p className="text-[9px] text-gray-400 italic mr-1 max-w-[180px] text-right leading-tight">
-                  {(t.themeDescriptions as any)[userProfile.profession]}
-                </p>
+
+              {/* User-Selected Dual Currency Budget Toggles for Startup & Enterprise */}
+              {hasDualAccess ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs">
+                    {/* Primary Currency Button */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCurrencySlot('primary')}
+                      className={cn(
+                        "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
+                        selectedCurrencySlot === 'primary'
+                          ? "bg-emerald-600 text-white shadow-xs"
+                          : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
+                      )}
+                      title={`Active: Primary currency (${primaryCurrency})`}
+                    >
+                      <span>{TOP_CURRENCY_FLAGS[primaryCurrency] || '💵'}</span>
+                      <span>{primaryCurrency} ({getCurrencySymbol(primaryCurrency)})</span>
+                    </button>
+
+                    {/* Secondary Currency Button */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCurrencySlot('secondary')}
+                      className={cn(
+                        "px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer",
+                        selectedCurrencySlot === 'secondary'
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-slate-200"
+                      )}
+                      title={`Active: Secondary currency (${secondaryCurrency})`}
+                    >
+                      <span>{TOP_CURRENCY_FLAGS[secondaryCurrency] || '💶'}</span>
+                      <span>{secondaryCurrency} ({getCurrencySymbol(secondaryCurrency)})</span>
+                    </button>
+                  </div>
+
+                  {/* Pickers to allow user to freely choose their 2 currencies */}
+                  <div className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-slate-400">
+                    <span className="text-[11px] font-medium hidden md:inline">Currencies:</span>
+                    <select
+                      value={primaryCurrency}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPrimaryCurrency(val);
+                        try { localStorage.setItem('mango_primary_currency', val); } catch {}
+                      }}
+                      className="px-2 py-1 text-xs font-semibold rounded-lg bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 outline-none cursor-pointer"
+                      title="Select your primary currency"
+                    >
+                      {TOP_CURRENCIES.map(code => (
+                        <option key={`p-${code}`} value={code}>
+                          {TOP_CURRENCY_FLAGS[code] || ''} {code}
+                        </option>
+                      ))}
+                    </select>
+
+                    <span className="text-gray-400">&</span>
+
+                    <select
+                      value={secondaryCurrency}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSecondaryCurrency(val);
+                        try { localStorage.setItem('mango_secondary_currency', val); } catch {}
+                      }}
+                      className="px-2 py-1 text-xs font-semibold rounded-lg bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-800 dark:text-slate-200 outline-none cursor-pointer"
+                      title="Select your secondary currency"
+                    >
+                      {TOP_CURRENCIES.map(code => (
+                        <option key={`s-${code}`} value={code}>
+                          {TOP_CURRENCY_FLAGS[code] || ''} {code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsPricingModalOpen(true)}
+                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-400 hover:bg-gray-200 transition-all cursor-pointer"
+                  title="Upgrade to unlock dual simultaneous currencies"
+                >
+                  <span>{TOP_CURRENCY_FLAGS[currency] || '💵'}</span>
+                  <span>{currency} ({getCurrencySymbol(currency)})</span>
+                  <span className="text-[10px] px-1 py-0.2 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 rounded font-bold">2 CURRENCIES</span>
+                </button>
               )}
             </div>
           </div>
@@ -2379,16 +2908,24 @@ function AppContent() {
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.9 }}
-                    className="h-28 bg-white dark:bg-slate-900 rounded-[2rem] border border-gray-100 dark:border-slate-800 animate-pulse" 
+                    className="h-28 bg-white dark:bg-slate-900 rounded-4xl border border-gray-100 dark:border-slate-800 animate-pulse" 
                   />
                 ))
               ) : (
               categories
-              .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos' && cat.budget > 0)
+              .filter(cat => cat.name !== 'Income' && cat.name !== 'Ingresos')
+              .filter(cat => {
+                const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+                const b = isSecondary ? (cat.budget_secondary ?? cat.budget) : cat.budget;
+                return b > 0;
+              })
               .map(cat => {
-                const spent = currentMonthSpendingByCategory[cat.name] || 0;
-                const progress = Math.min((spent / cat.budget) * 100, 100);
-                const isOver = spent > cat.budget;
+                const displaySpent = currentMonthSpendingByCategory[cat.name] || 0;
+                const isSecondary = hasDualAccess && selectedCurrencySlot === 'secondary';
+                const displayBudget = isSecondary ? (cat.budget_secondary ?? cat.budget) : cat.budget;
+
+                const progress = displayBudget > 0 ? Math.min((displaySpent / displayBudget) * 100, 100) : 0;
+                const isOver = displaySpent > displayBudget;
                 
                 return (
                   <motion.div 
@@ -2403,6 +2940,9 @@ function AppContent() {
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
                         <span className="font-bold text-gray-900 dark:text-slate-100">{(t.categories_list as any)[cat.name] || cat.name}</span>
+                        <span className="text-[10px] font-bold text-slate-500 bg-gray-100 dark:bg-slate-800 dark:text-slate-300 px-1.5 py-0.5 rounded">
+                          {currencySymbol}
+                        </span>
                       </div>
                       <span className={cn(
                         "text-xs font-bold px-2 py-1 rounded-lg",
@@ -2424,12 +2964,16 @@ function AppContent() {
                         />
                       </div>
                       <div className="flex justify-between text-[10px] sm:text-xs">
-                        <span className="text-gray-500 dark:text-slate-400">{t.spent}: {formatCurrency(spent)}</span>
-                        <span className="text-gray-900 dark:text-slate-200 font-bold">{t.monthlyBudget}: {formatCurrency(cat.budget)}</span>
+                        <span className="text-gray-500 dark:text-slate-400">
+                          {t.spent}: {formatCurrency(displaySpent)}
+                        </span>
+                        <span className="text-gray-900 dark:text-slate-200 font-bold">
+                          {t.monthlyBudget}: {formatCurrency(displayBudget)}
+                        </span>
                       </div>
                       {isOver && (
                         <p className="text-[10px] font-bold text-rose-500 uppercase tracking-wider">
-                          {t.overspent} by {formatCurrency(spent - cat.budget)}
+                          {t.overspent} by {formatCurrency(displaySpent - displayBudget)}
                         </p>
                       )}
                     </div>
@@ -2451,7 +2995,7 @@ function AppContent() {
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
-                  className="h-56 bg-emerald-50/50 dark:bg-emerald-950/10 rounded-[2rem] border border-emerald-100 dark:border-emerald-900/50 animate-pulse" 
+                  className="h-56 bg-emerald-50/50 dark:bg-emerald-950/10 rounded-4xl border border-emerald-100 dark:border-emerald-900/50 animate-pulse" 
                 />
               ) : (
                 <motion.div 
@@ -2497,7 +3041,7 @@ function AppContent() {
                 </div>
 
                 <button 
-                  onClick={() => generateAIInsights(transactions, insightStartDate, insightEndDate)}
+                  onClick={() => generateAIInsights(filteredTransactions, insightStartDate, insightEndDate)}
                   disabled={isGeneratingInsight || !insightStartDate || !insightEndDate}
                   className="w-full mb-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -2534,7 +3078,7 @@ function AppContent() {
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
-                  className="h-96 bg-white dark:bg-slate-900 rounded-[2rem] border border-gray-100 dark:border-slate-800 animate-pulse" 
+                  className="h-96 bg-white dark:bg-slate-900 rounded-4xl border border-gray-100 dark:border-slate-800 animate-pulse" 
                 />
               ) : (
             <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
@@ -2631,7 +3175,8 @@ function AppContent() {
                 <div className="relative">
                   <input 
                     type="file" 
-                    accept="image/*,.pdf"
+                    multiple
+                    accept="image/*,.pdf,.csv,.xlsx,.xls,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     onChange={handleDocumentUpload}
                     className="hidden" 
                     id="document-upload"
@@ -2650,9 +3195,11 @@ function AppContent() {
                     ) : (
                       <Upload size={18} />
                     )}
-                    {isUploading ? t.scanning : t.uploadDocument}
+                    {isUploading ? (t.scanning || 'Uploading & Scanning...') : (userProfile?.subscription === 'enterprise' ? 'Upload Bank Statements / Docs (Up to 12)' : (t.uploadDocument || 'Upload Documents (PDF, CSV, Excel)'))}
                   </label>
-                  <p className="text-xs text-gray-400 mt-1 text-center">{t.supportedFormats}</p>
+                  <p className="text-[11px] text-gray-500 mt-1 text-center font-medium">
+                    PDF, Bank Statements, CSV, Excel (.xlsx/.xls) • {userProfile?.subscription === 'enterprise' ? 'Up to 12 files at once (Enterprise)' : 'Batch upload available'}
+                  </p>
                 </div>
               </form>
             </div>
@@ -2672,18 +3219,70 @@ function AppContent() {
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                <div className="flex-1 min-w-[200px] relative">
+                <div className="flex-1 min-w-50 relative">
                   <Filter size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
+                    id="transaction-search-input"
                     type="text"
-                    placeholder={t.search}
+                    aria-label="Search expenditures, savings or vendors"
+                    placeholder="Search expenditures, savings or vendors... (Press '/' to search)"
                     value={searchQuery}
                     onChange={(e) => {
                       setSearchQuery(e.target.value);
                       setCurrentPage(1);
                     }}
-                    className="w-full pl-10 pr-4 py-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:text-slate-100 outline-none transition-all"
+                    className="w-full pl-10 pr-12 py-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:text-slate-100 outline-none transition-all"
                   />
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+                    {!searchQuery && (
+                      <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-bold text-gray-400 bg-gray-100 dark:bg-slate-700 rounded border border-gray-200 dark:border-slate-600">
+                        /
+                      </kbd>
+                    )}
+                  </div>
+                  {searchQuery && (
+                    <button
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                {/* Quick Expenditure vs Savings Filter Pills */}
+                <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-gray-100 dark:border-slate-700 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimilarFilter(prev => prev?.type === 'expenditure' ? null : { query: searchQuery, type: 'expenditure' });
+                      setCurrentPage(1);
+                    }}
+                    className={cn(
+                      "px-2.5 py-1.5 rounded-lg transition-all cursor-pointer",
+                      similarFilter?.type === 'expenditure'
+                        ? "bg-rose-500 text-white shadow-xs"
+                        : "text-gray-500 dark:text-slate-400 hover:text-rose-600"
+                    )}
+                  >
+                    Expenses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSimilarFilter(prev => prev?.type === 'saving' ? null : { query: searchQuery, type: 'saving' });
+                      setCurrentPage(1);
+                    }}
+                    className={cn(
+                      "px-2.5 py-1.5 rounded-lg transition-all cursor-pointer",
+                      similarFilter?.type === 'saving'
+                        ? "bg-emerald-500 text-white shadow-xs"
+                        : "text-gray-500 dark:text-slate-400 hover:text-emerald-600"
+                    )}
+                  >
+                    Income/Savings
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -2734,7 +3333,7 @@ function AppContent() {
                   className="overflow-hidden"
                 >
                   <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm flex flex-wrap items-end gap-4 mb-2 transition-all">
-                    <div className="flex-1 min-w-[140px]">
+                    <div className="flex-1 min-w-35">
                       <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
                         {t.startDate}
                       </label>
@@ -2748,7 +3347,7 @@ function AppContent() {
                         />
                       </div>
                     </div>
-                    <div className="flex-1 min-w-[140px]">
+                    <div className="flex-1 min-w-35">
                       <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
                         {t.endDate}
                       </label>
@@ -2762,7 +3361,7 @@ function AppContent() {
                         />
                       </div>
                     </div>
-                    <div className="flex-1 min-w-[140px]">
+                    <div className="flex-1 min-w-35">
                       <label className="block text-[10px] font-bold text-gray-400 mb-1.5 uppercase tracking-widest">
                         {t.category}
                       </label>
@@ -2790,7 +3389,7 @@ function AppContent() {
                           setEndDate('');
                           setSelectedCategory('All');
                         }}
-                        className="h-[42px] px-4 flex items-center gap-2 text-sm font-bold text-rose-500 hover:bg-rose-50 rounded-xl transition-all"
+                        className="h-10.5 px-4 flex items-center gap-2 text-sm font-bold text-rose-500 hover:bg-rose-50 rounded-xl transition-all"
                       >
                         <X size={16} />
                         {t.clearFilter}
@@ -2802,6 +3401,23 @@ function AppContent() {
             </AnimatePresence>
 
             <div className="space-y-3">
+              {/* Active Similar Search Alert Banner */}
+              {similarFilter && (
+                <div className="flex items-center justify-between bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-4 py-2.5 rounded-xl text-xs">
+                  <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                    <Sparkles size={14} className="text-amber-600" />
+                    <span>
+                      {t.findSimilarActive}: <strong>{similarFilter.query || (similarFilter.type === 'saving' ? 'Income / Savings' : 'Expenditures')}</strong>
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setSimilarFilter(null)}
+                    className="font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               <AnimatePresence mode="popLayout">
                 {isScanning && (
                   <motion.div
@@ -2811,7 +3427,7 @@ function AppContent() {
                     exit={{ opacity: 0, scale: 0.95, height: 0 }}
                     className="overflow-hidden"
                   >
-                    <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 border-dashed flex items-center px-4 gap-4 h-[80px] animate-pulse transition-all">
+                    <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 border-dashed flex items-center px-4 gap-4 h-20 animate-pulse transition-all">
                       <div className="w-12 h-12 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0">
                         <Loader2 size={24} className="animate-spin text-emerald-600" />
                       </div>
@@ -2895,7 +3511,7 @@ function AppContent() {
                         <div className="min-w-0 flex-1">
                           <h4 className="font-bold text-sm sm:text-base text-gray-900 dark:text-slate-100 truncate">{tx.description}</h4>
                           <div className="flex items-center gap-2 overflow-hidden">
-                            <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 rounded-full truncate max-w-[80px] sm:max-w-[120px]">
+                            <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 rounded-full truncate max-w-20 sm:max-w-30">
                               {(t.categories_list as any)[tx.category] || tx.category}
                             </span>
                             <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
@@ -2906,6 +3522,22 @@ function AppContent() {
                       </div>
                       <div className="flex flex-col items-end sm:flex-row sm:items-center gap-1 sm:gap-4 shrink-0 ml-2 sm:ml-4">
                         <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          {/* 🔍 Find Similar Button */}
+                          <button
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => {
+                              const isIncome = tx.category === 'Income' || tx.category === 'Ingresos';
+                              setSimilarFilter({
+                                query: tx.description,
+                                type: isIncome ? 'saving' : 'expenditure'
+                              });
+                              setCurrentPage(1);
+                            }}
+                            className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-lg text-gray-400 hover:text-amber-500 transition-colors"
+                            title={t.findSimilar || "Find Similar"}
+                          >
+                            <Sparkles size={16} />
+                          </button>
                           <button 
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={() => setEditingTransaction(tx)}
@@ -2923,7 +3555,7 @@ function AppContent() {
                             <Trash2 size={16} />
                           </button>
                         </div>
-                        <div className="text-right min-w-[70px] sm:min-w-[80px]">
+                        <div className="text-right min-w-17.5 sm:min-w-20">
                           <p className={cn(
                             "font-bold text-base sm:text-lg whitespace-nowrap",
                             tx.category === 'Income' || tx.category === 'Ingresos' ? "text-emerald-600" : "text-gray-900 dark:text-slate-100"
@@ -3029,12 +3661,13 @@ function AppContent() {
               )}
 
               {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
-                <div id="tutorial-tax-report" className="min-w-0">
+                <div id="tutorial-tax-report" className="min-w-0 col-span-1 sm:col-span-2 xl:col-span-2">
                   <TaxReportCenter
-                    transactions={transactions}
+                    transactions={currencyTransactions}
                     totalIncome={totalIncome}
                     totalExpenses={totalExpenses}
                     currencySymbol={currencySymbol}
+                    onOpenFeature={handleOpenFeature}
                     t={t}
                   />
                 </div>
@@ -3134,7 +3767,7 @@ function AppContent() {
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="fixed bottom-24 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 h-[60vh] max-h-[500px] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-40 overflow-hidden"
+            className="fixed bottom-24 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 h-[60vh] max-h-125 bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-40 overflow-hidden"
           >
             <div className={cn("p-4 text-white flex items-center gap-2", theme.primary)}>
               <Sparkles size={18} />
@@ -3364,7 +3997,8 @@ function AppContent() {
                   <div className="relative">
                     <input 
                       type="file" 
-                      accept="image/*,.pdf"
+                      multiple
+                      accept="image/*,.pdf,.csv,.xlsx,.xls,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                       onChange={async (e) => {
                         await handleDocumentUpload(e);
                         setIsAddTransactionModalOpen(false);
@@ -3386,8 +4020,11 @@ function AppContent() {
                       ) : (
                         <Upload size={18} />
                       )}
-                      {isUploading ? t.scanning : t.uploadDocument}
+                      {isUploading ? (t.scanning || 'Uploading & Scanning...') : (userProfile?.subscription === 'enterprise' ? 'Upload Bank Statements / Docs (Up to 12)' : (t.uploadDocument || 'Upload Documents (PDF, CSV, Excel)'))}
                     </label>
+                    <p className="text-[11px] text-gray-500 mt-1 text-center font-medium">
+                      PDF, Bank Statements, CSV, Excel (.xlsx/.xls) • {userProfile?.subscription === 'enterprise' ? 'Up to 12 files at once (Enterprise)' : 'Batch upload available'}
+                    </p>
                   </div>
                 </form>
               </div>
@@ -3556,7 +4193,7 @@ function AppContent() {
                   </div>
                 </form>
 
-                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
+                <div className="space-y-2 max-h-75 overflow-y-auto pr-2 custom-scrollbar">
                   {categories.map(cat => (
                     <div key={cat.id} className="p-4 bg-gray-50 rounded-2xl border border-gray-100 space-y-3 group">
                       <div className="flex items-center justify-between">
@@ -3655,7 +4292,7 @@ function AppContent() {
                     <div className="sm:col-span-2 min-w-0">
                       <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">Amount</label>
                       <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">$</span>
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">{getCurrencySymbol(tx.currency || activeCurrency)}</span>
                         <input 
                           type="number" 
                           value={tx.amount}
@@ -3664,7 +4301,7 @@ function AppContent() {
                             updated[idx] = { ...tx, amount: parseFloat(e.target.value) || 0 };
                             setPendingOcrTransactions(updated);
                           }}
-                          className="w-full pl-6 pr-2 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
+                          className={`w-full ${getCurrencySymbol(tx.currency || activeCurrency).length > 1 ? 'pl-10' : 'pl-6'} pr-2 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0`}
                         />
                       </div>
                     </div>
@@ -3757,7 +4394,7 @@ function AppContent() {
 
       {/* Profile photo: opened by tapping the photo in the header or menu */}
       {isPhotoModalOpen && user && (
-        <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Profile photo">
+        <div className="fixed inset-0 z-120 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Profile photo">
           <div className="absolute inset-0 bg-black/40" onClick={() => setIsPhotoModalOpen(false)} />
           <div
             className="relative w-full max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl"
@@ -3795,7 +4432,7 @@ function AppContent() {
 
       {/* Typed-in entry that matches one already saved */}
       {manualDuplicate && (
-        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
+        <div className="fixed inset-0 z-70 flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
           <div className="absolute inset-0 bg-black/40" onClick={() => setManualDuplicate(null)} />
           <div
             className="relative w-full max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl"
@@ -3850,38 +4487,34 @@ function AppContent() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-5xl bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
-              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))', fontFamily: "'New York', Georgia, 'Times New Roman', serif" }}
+              className="relative w-full max-w-6xl bg-white rounded-t-3xl sm:rounded-3xl p-5 sm:p-8 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] font-serif"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))', fontFamily: '-apple-system-ui-serif, ui-serif, Georgia, Cambria, "Times New Roman", Times, serif' }}
             >
-                <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+                <div className="p-4 sm:p-6 border-b border-gray-100 flex items-center justify-between bg-gray-50/80 rounded-2xl mb-2">
                   <div className="flex items-center gap-3">
-                    <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center text-white", theme.primary)}>
-                      <CreditCard size={24} />
+                    <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-sm", theme.primary)}>
+                      <CreditCard size={22} />
                     </div>
                     <div>
-                      <h2 className="text-xl font-bold text-gray-900">{t.pricing}</h2>
-                      <p className="text-sm text-gray-500">{t.currentPlan}: <span className={cn("font-bold uppercase", theme.text)}>{userProfile?.subscription}</span></p>
+                      <h2 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">{t.pricing}</h2>
+                      <p className="text-xs sm:text-sm text-gray-500">{t.currentPlan}: <span className={cn("font-bold uppercase", theme.text)}>{userProfile?.subscription}</span></p>
                     </div>
                   </div>
                   <button 
                     onClick={() => setIsPricingModalOpen(false)}
-                    className="p-2 hover:bg-white rounded-xl transition-colors text-gray-400 hover:text-gray-600"
+                    className="p-2 hover:bg-white rounded-xl transition-colors text-gray-400 hover:text-gray-600 cursor-pointer"
                   >
                     <X size={24} />
                   </button>
                 </div>
 
-                <div className="p-8 overflow-y-auto custom-scrollbar">
-                  {userProfile?.subscription === 'free' && promoAvailable && (
+                <div className="p-2 sm:p-6 overflow-y-auto custom-scrollbar">
+                  {userProfile?.subscription === 'free' && promoAvailable && !appliedPromo && (
                     <motion.button
                       whileHover={{ scale: 1.01 }}
                       whileTap={{ scale: 0.99 }}
-                      onClick={() => {
-                        setAppliedPromo('MANGO12');
-                        setPromoCodeInput('MANGO12');
-                        setPromoError(null);
-                      }}
-                      className="w-full mb-8 p-6 bg-linear-to-r from-amber-400 to-orange-500 rounded-2xl text-white flex items-center justify-between shadow-lg shadow-orange-500/20 group"
+                      onClick={claimPromo}
+                      className="w-full mb-6 p-5 sm:p-6 bg-linear-to-r from-amber-400 to-orange-500 rounded-2xl text-white flex items-center justify-between shadow-lg shadow-orange-500/20 group"
                     >
                       <div className="flex items-center gap-4">
                         <div className="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center">
@@ -3889,31 +4522,31 @@ function AppContent() {
                         </div>
                         <div className="text-left">
                           <h3 className="font-bold text-lg">{t.first15Promo}</h3>
-                          <p className="text-sm text-white/80">Tap Claim Now and code MANGO12 is applied for you.</p>
+                          <p className="text-sm text-white/80">{t.first15PromoSub}</p>
                         </div>
                       </div>
                       <div className="bg-white text-orange-600 px-4 py-2 rounded-xl font-bold text-sm group-hover:bg-orange-50 transition-colors">
-                        Claim Now
+                        {t.first15PromoCta}
                       </div>
                     </motion.button>
                   )}
 
                   {trialEndedUnpaid && (
-                    <div className="mb-6 p-5 rounded-2xl border border-amber-200 bg-amber-50">
+                    <div className="mb-6 p-5 rounded-2xl border border-amber-200 bg-amber-50 text-center">
                       <p className="font-bold text-gray-900">{t.trialEndedTitle}</p>
                       <p className="text-sm text-gray-600 mt-1">{t.trialEndedBody}</p>
                     </div>
                   )}
                   {subscriptionInfo?.status === 'trialing' && trialCountdown && !subscriptionInfo.cancelAtPeriodEnd && (
                     <div className="mb-6 p-5 rounded-2xl border border-amber-200 bg-amber-50">
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
                         <div>
                           <p className="font-bold text-gray-900">{t.trialEndsIn} {trialCountdown}</p>
                           <p className="text-sm text-gray-600">
                             {t.trialFirstCharge} {subscriptionInfo.trialEndsAt ? new Date(subscriptionInfo.trialEndsAt).toLocaleDateString(language === 'es' ? 'es-ES' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
                           </p>
                         </div>
-                        <button onClick={handleCancelSubscription} disabled={isCheckoutLoading} className="px-4 py-2 rounded-xl bg-white border border-amber-300 text-amber-700 text-sm font-bold shrink-0">
+                        <button onClick={handleCancelSubscription} disabled={isCheckoutLoading} className="px-4 py-2 rounded-xl bg-white border border-amber-300 text-amber-700 text-sm font-bold shrink-0 cursor-pointer">
                           {t.trialCancel}
                         </button>
                       </div>
@@ -3921,14 +4554,14 @@ function AppContent() {
                   )}
                   {subscriptionInfo?.hasSubscription && subscriptionInfo.cancelAtPeriodEnd && (
                     <div className="mb-6 p-5 rounded-2xl border border-gray-200 bg-gray-50">
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
                         <div>
                           <p className="font-bold text-gray-900">
                             {t.trialEndsOn} {subscriptionInfo.currentPeriodEnd ? new Date(subscriptionInfo.currentPeriodEnd).toLocaleDateString(language === 'es' ? 'es-ES' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
                           </p>
                           <p className="text-sm text-gray-600">{t.trialNotCharged}</p>
                         </div>
-                        <button onClick={handleResumeSubscription} disabled={isCheckoutLoading} className="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-bold shrink-0">
+                        <button onClick={handleResumeSubscription} disabled={isCheckoutLoading} className="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-bold shrink-0 cursor-pointer">
                           {t.trialKeepPlan}
                         </button>
                       </div>
@@ -4062,12 +4695,12 @@ function AppContent() {
                       className="flex-1 px-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-gray-400 uppercase"
                     />
                     {appliedPromo ? (
-                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied(appliedPromo, PROMO_MONTHS[appliedPromo])}</span>
+                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied(appliedPromo, PROMO_MONTHS[appliedPromo] || 0)}</span>
                     ) : (
                       <button
                         onClick={() => {
                           const code = promoCodeInput.trim().toUpperCase();
-                          if (code in PROMO_MONTHS) {
+                          if (PROMO_MONTHS[code]) {
                             setAppliedPromo(code);
                             setPromoError(null);
                           } else {
@@ -4212,7 +4845,7 @@ function AppContent() {
       <AnimatePresence>
         {upgradePrompt && (
           <div
-            className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+            className="fixed inset-0 z-120 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
             onClick={() => setUpgradePrompt(null)}
           >
             <motion.div
@@ -4285,7 +4918,7 @@ function AppContent() {
 
       {/* Vendor Negotiator Modal */}
       {isVendorNegotiatorOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsVendorNegotiatorOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsVendorNegotiatorOpen(false)}>
           <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">AI Vendor Negotiator</h2>
@@ -4305,7 +4938,7 @@ function AppContent() {
 
       {/* Departmental Buckets Modal */}
       {isDepartmentalBucketsOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsDepartmentalBucketsOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsDepartmentalBucketsOpen(false)}>
           <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">Departmental Budget Buckets</h2>
@@ -4325,7 +4958,7 @@ function AppContent() {
 
       {/* Receipt Scanner Modal */}
       {isReceiptScannerOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsReceiptScannerOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsReceiptScannerOpen(false)}>
           <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">Receipt Scanner</h2>
@@ -4357,7 +4990,7 @@ function AppContent() {
 
       {/* Friday Finance Meeting Modal */}
       {isFridayMeetingOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsFridayMeetingOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsFridayMeetingOpen(false)}>
           <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()} style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
             <div className="sticky top-0 bg-white border-b border-gray-100 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900">Friday Finance Meeting</h2>
@@ -4390,7 +5023,7 @@ function AppContent() {
 
       {/* Tax Calculator Modal */}
       {isTaxCalculatorOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsTaxCalculatorOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsTaxCalculatorOpen(false)}>
           <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">Tax Liability Calculator</h2>
@@ -4412,7 +5045,7 @@ function AppContent() {
 
       {/* 1099 Generator Modal */}
       {is1099GeneratorOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIs1099GeneratorOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIs1099GeneratorOpen(false)}>
           <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">1099-NEC Assistant</h2>
@@ -4433,7 +5066,7 @@ function AppContent() {
 
       {/* Audit Prep Modal */}
       {isAuditPrepOpen && (
-        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsAuditPrepOpen(false)}>
+        <div className="fixed inset-0 z-100 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm" onClick={() => setIsAuditPrepOpen(false)}>
           <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-gray-900 dark:text-slate-100">Audit Readiness Kit</h2>
@@ -4488,6 +5121,65 @@ function AppContent() {
         onStartTutorial={() => setIsTutorialOpen(true)}
         onBrowseFeatures={() => setIsHelpOpen(true)}
       />
+
+      {/* Keyboard Shortcuts Cheatsheet Modal */}
+      <AnimatePresence>
+        {isShortcutsHelpOpen && (
+          <div 
+            className="fixed inset-0 z-110 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={() => setIsShortcutsHelpOpen(false)}
+          >
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              onClick={e => e.stopPropagation()}
+              className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 w-full max-w-md overflow-hidden"
+            >
+              <div className="p-5 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+                    <Sparkles size={18} />
+                  </div>
+                  <h3 className="font-bold text-lg text-gray-900 dark:text-white">Keyboard Shortcuts</h3>
+                </div>
+                <button 
+                  onClick={() => setIsShortcutsHelpOpen(false)}
+                  className="p-1.5 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-slate-200"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-5 space-y-3">
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Quick New Transaction</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">N</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Focus Transaction Search</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">/</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Open Money Tools Hub</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">M</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Toggle AI Financial Assistant</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">C</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-gray-50 dark:border-slate-800/60 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Close Open Modal / Sheet</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">Esc</kbd>
+                </div>
+                <div className="flex items-center justify-between py-1.5 text-sm">
+                  <span className="text-gray-600 dark:text-slate-300">Show Shortcuts Cheatsheet</span>
+                  <kbd className="px-2 py-1 font-mono font-bold text-xs bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded border border-gray-200 dark:border-slate-700 shadow-xs">?</kbd>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
