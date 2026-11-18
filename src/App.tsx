@@ -182,46 +182,117 @@ export interface SubscriptionInfo {
 }
 
 // Founding-offer status (GET /api/founding-offer-status, public): whether
-// the 24-hour MANGO5/MANGO3 offer is live, when it ends, and Stripe's real
-// redemption counts. claimed is null when the coupon isn't configured or the
-// lookup failed — the UI hides that counter instead of showing a number.
+// the MANGO5/MANGO3 offer is live, the requesting user's PERSONAL deadline
+// (their trial start + 24h), and Stripe's real redemption counts. claimed
+// is null when the coupon isn't configured or the lookup failed — the UI
+// hides that counter instead of showing a number. personalEndsAt is null
+// for visitors and users who have not started a trial.
 export interface FoundingOfferStatus {
   launched: boolean;
-  endsAt: string | null;
+  personalEndsAt: string | null;
+  personalStarted: boolean;
   mango5: { claimed: number | null; total: number };
   mango3: { claimed: number | null; total: number };
 }
 
-// Founding-offer banner: a ticking countdown to the fixed deadline plus the
-// real Stripe redemption counts for MANGO5 / MANGO3. Renders only while the
-// offer is live; hides itself the moment the deadline passes. The countdown
-// counts to the server's fixed endsAt and never resets.
-function FoundingOfferBanner({ status, t }: { status: FoundingOfferStatus; t: typeof translations.en }) {
+// Founding-offer banner: the 24-hour clock is PER USER — it starts when
+// they start their free trial and ends 24 hours later. While the user's
+// own window is running, show a ticking HH:MM:SS countdown of THEIR
+// remaining time, plus Claim buttons (trialing users only) that apply
+// MANGO5 / MANGO3 to their existing subscription. A visitor, or a user who
+// has not started a trial, sees the offer without a timer and a note that
+// the clock starts when they start their free trial. The banner hides the
+// moment the user's window passes. The countdown counts to the server's
+// personalEndsAt and never resets.
+function FoundingOfferBanner({
+  status,
+  t,
+  isTrialing,
+  onClaimed,
+}: {
+  status: FoundingOfferStatus;
+  t: typeof translations.en;
+  isTrialing: boolean;
+  onClaimed: () => void;
+}) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [claiming, setClaiming] = useState<string | null>(null);
+  const [claimedCode, setClaimedCode] = useState<string | null>(null);
+  const [claimMessage, setClaimMessage] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
-  if (!status.launched || !status.endsAt) return null;
-  const ms = new Date(status.endsAt).getTime() - nowMs;
-  if (ms <= 0) return null;
-  const totalSeconds = Math.floor(ms / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
+  if (!status.launched) return null;
+  const hasPersonalClock = status.personalStarted && status.personalEndsAt;
+  let remaining: { hours: number; minutes: number; seconds: number } | null = null;
+  if (hasPersonalClock) {
+    const ms = new Date(status.personalEndsAt as string).getTime() - nowMs;
+    if (ms <= 0) return null; // this user's window has closed
+    const totalSeconds = Math.floor(ms / 1000);
+    remaining = {
+      hours: Math.floor(totalSeconds / 3600),
+      minutes: Math.floor((totalSeconds % 3600) / 60),
+      seconds: totalSeconds % 60,
+    };
+  }
   const pad = (n: number) => String(n).padStart(2, '0');
   const counts: Array<{ code: string; claimed: number; total: number }> = [
     { code: 'MANGO5', claimed: status.mango5.claimed, total: status.mango5.total },
     { code: 'MANGO3', claimed: status.mango3.claimed, total: status.mango3.total },
   ].filter((c): c is { code: string; claimed: number; total: number } => c.claimed !== null);
+
+  const claim = async (code: 'MANGO5' | 'MANGO3') => {
+    setClaiming(code);
+    setClaimMessage(null);
+    try {
+      const res = await apiPost<{ ok: boolean; promoCode: string; months: number }>('/api/claim-founding-offer', { promoCode: code });
+      setClaimedCode(res.promoCode);
+      setClaimMessage({ ok: true, text: t.foundingOfferClaimSuccess(res.promoCode, res.months) });
+      onClaimed();
+    } catch (err) {
+      setClaimMessage({ ok: false, text: err instanceof Error ? err.message : t.foundingOfferClaimError });
+    } finally {
+      setClaiming(null);
+    }
+  };
+
   return (
     <div className="mb-6 p-5 rounded-2xl border border-emerald-200 bg-emerald-50">
-      <p className="font-bold text-gray-900">{t.foundingOfferTitle} {pad(hours)}:{pad(minutes)}:{pad(seconds)}</p>
+      {remaining ? (
+        <p className="font-bold text-gray-900">{t.foundingOfferTitle} {pad(remaining.hours)}:{pad(remaining.minutes)}:{pad(remaining.seconds)}</p>
+      ) : (
+        <p className="font-bold text-gray-900">{t.foundingOfferTitleNoTimer}</p>
+      )}
       <p className="text-sm text-gray-600 mt-1">{t.foundingOfferBody}</p>
+      {!remaining && (
+        <p className="text-sm text-gray-600 mt-1">{t.foundingOfferStartsWithTrial}</p>
+      )}
       {counts.length > 0 && (
         <p className="text-sm text-gray-600 mt-1">
           {counts.map((c) => t.foundingOfferClaimed(c.code, c.claimed, c.total)).join(' · ')}
         </p>
+      )}
+      {isTrialing && remaining && !claimedCode && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            onClick={() => claim('MANGO5')}
+            disabled={claiming !== null}
+            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
+          >
+            {claiming === 'MANGO5' ? t.foundingOfferClaiming : t.foundingOfferClaimButton('MANGO5')}
+          </button>
+          <button
+            onClick={() => claim('MANGO3')}
+            disabled={claiming !== null}
+            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
+          >
+            {claiming === 'MANGO3' ? t.foundingOfferClaiming : t.foundingOfferClaimButton('MANGO3')}
+          </button>
+        </div>
+      )}
+      {claimMessage && (
+        <p className={`text-sm mt-2 ${claimMessage.ok ? 'text-green-700' : 'text-red-600'}`}>{claimMessage.text}</p>
       )}
     </div>
   );
@@ -1961,9 +2032,11 @@ function AppContent() {
     return () => { cancelled = true; };
   }, [isPricingModalOpen, user]);
 
-  // Founding offer: load the live status (countdown deadline + real claim
-  // counts) when the pricing modal opens. Public endpoint — no sign-in
-  // needed. A failed load just hides the banner.
+  // Founding offer: load the live status (per-user countdown deadline +
+  // real claim counts) when the pricing modal opens, and again after the
+  // user signs in — the deadline is personal, so the status changes with
+  // the signed-in user. Public endpoint — no sign-in needed. A failed load
+  // just hides the banner.
   useEffect(() => {
     if (!isPricingModalOpen) return;
     let cancelled = false;
@@ -1971,7 +2044,7 @@ function AppContent() {
       .then((data) => { if (!cancelled) setFoundingOffer(data); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [isPricingModalOpen]);
+  }, [isPricingModalOpen, user]);
 
   if (isCallback) {
     return (
@@ -3967,7 +4040,18 @@ function AppContent() {
                     })}
                   </div>
 
-                  {foundingOffer && <FoundingOfferBanner status={foundingOffer} t={t} />}
+                  {foundingOffer && (
+                    <FoundingOfferBanner
+                      status={foundingOffer}
+                      t={t}
+                      isTrialing={subscriptionInfo?.status === 'trialing'}
+                      onClaimed={() => {
+                        apiGet<FoundingOfferStatus>('/api/founding-offer-status')
+                          .then((data) => setFoundingOffer(data))
+                          .catch(() => {});
+                      }}
+                    />
+                  )}
 
                   <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <input
