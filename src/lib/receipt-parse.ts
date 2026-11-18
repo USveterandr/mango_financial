@@ -21,21 +21,52 @@ Rules:
 - documentType is "receipt" for a store or restaurant receipt, "invoice" for a bill or invoice, "statement" for a bank account statement, credit card statement (including Dominican Republic banks like Banreservas, Banco Popular Dominicano, BHD León, Scotiabank, etc.) with multiple transactions, or "other".
 - For bank statements (extract ALL debit and credit transaction rows): put every transaction row in "entries" as:
   {"description":"Vendor or transaction detail","amount":0.00,"category":"Food/Transport/Utilities/Income/Other","date":"YYYY-MM-DD"}
-  If the row represents income/deposit, category must be "Income".
-  If amounts are in Dominican Pesos (DOP or RD$), convert or state as standard positive decimal numbers (e.g. 1500.50).
+  Use each row's own debit (withdrawal) or credit (deposit) amount. Never use the running balance column.
+  Skip opening balance, closing balance, balance forward, available balance and total or summary lines. They are not transactions.
+  Deposits, transfers in, payroll and interest paid to the account get category "Income". Withdrawals, fees, taxes withheld and other debits get a spending category.
+- "currency" is "DOP" when amounts are in Dominican pesos (RD$), and "USD" for US dollars. Never convert amounts between currencies.
 - For a single receipt or invoice, "total" MUST be the final amount paid or due. Leave "entries" empty.
-- Amounts are plain positive numbers without currency symbols.`;
+- Amounts are plain positive numbers without currency symbols or thousands separators, with a dot for decimals (e.g. 126190.50).`;
 
 function num(v: unknown): number | null {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v === 'string') {
-    const n = parseFloat(v.replace(/[^0-9.\-]/g, ''));
+    let t = v.replace(/[^0-9.,\-]/g, '');
+    // Dominican and European statements write 1.234,56; US ones write 1,234.56.
+    if (t.lastIndexOf(',') > t.lastIndexOf('.') && /,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
+    else t = t.replace(/,/g, '');
+    const n = parseFloat(t);
     return Number.isFinite(n) ? n : null;
   }
   return null;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+// The database only takes real dates, so anything else becomes a YYYY-MM-DD
+// date or falls back to the given day. Dominican statements put the day first.
+export function normalizeDate(value: unknown, fallback: string, dayFirst = false): string {
+  const v = String(value ?? '').trim();
+  const iso = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  let y: number, m: number, d: number;
+  if (iso) {
+    [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  } else {
+    const parts = v.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);
+    if (!parts) return fallback;
+    let a = Number(parts[1]), b = Number(parts[2]);
+    y = Number(parts[3]); if (y < 100) y += 2000;
+    if (a > 12) dayFirst = true; else if (b > 12) dayFirst = false;
+    [d, m] = dayFirst ? [a, b] : [b, a];
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return fallback;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+// Balance and summary lines on a statement are not money in or out.
+const BALANCE_LINE = /^(saldo|balance)\b|\b(saldo (anterior|inicial|final|disponible|actual|al corte)|(opening|closing|previous|new|available|ending|beginning) balance|balance (forward|anterior)|total (de )?(d[eé]bitos|cr[eé]ditos|cargos|abonos|debits|credits))\b/i;
+export const isBalanceLine = (description: string) => BALANCE_LINE.test(description.trim());
 
 function findJson(text: string): any {
   const clean = text.replace(/```json/gi, '').replace(/```/g, '').trim();
@@ -67,12 +98,13 @@ function salvageEntries(text: string): any {
 function toEntry(e: any, fallbackDate: string, fallbackCategory: string, defaultCurrency?: string): ScannedEntry | null {
   const amount = num(e?.amount);
   if (amount === null) return null;
-  const curr = e?.currency ? String(e.currency).toUpperCase() : defaultCurrency;
+  const raw = e?.currency ? String(e.currency).toUpperCase().trim() : undefined;
+  const curr = raw === 'RD$' || raw === 'PESOS' ? 'DOP' : (raw === '$' ? 'USD' : (raw || defaultCurrency));
   return {
     description: String(e?.description || e?.merchant || 'Scanned Item'),
     amount: Math.abs(amount),
     category: String(e?.category || fallbackCategory),
-    date: String(e?.date || fallbackDate),
+    date: normalizeDate(e?.date, fallbackDate, curr === 'DOP'),
     ...(curr ? { currency: curr } : {}),
   };
 }
@@ -90,11 +122,11 @@ export function parseScanResult(text: string, today = new Date().toISOString().s
   const rawCurrency = data.currency ? String(data.currency).toUpperCase().trim() : undefined;
   const docCurrency = rawCurrency === 'RD$' || rawCurrency === 'PESOS' ? 'DOP' : (rawCurrency === '$' ? 'USD' : rawCurrency);
 
-  const date = String(data.date || today);
+  const date = normalizeDate(data.date, today, docCurrency === 'DOP');
   const category = String(data.category || 'Other');
   const entries: ScannedEntry[] = (Array.isArray(data.entries) ? data.entries : [])
     .map((e: any) => toEntry(e, date, category, docCurrency))
-    .filter((e: ScannedEntry | null): e is ScannedEntry => !!e && e.amount > 0);
+    .filter((e: ScannedEntry | null): e is ScannedEntry => !!e && e.amount > 0 && !isBalanceLine(e.description));
 
   const type = String(data.documentType || '').toLowerCase();
   // If there are multiple entries found, treat it as a statement or itemized document even if documentType was mislabeled
