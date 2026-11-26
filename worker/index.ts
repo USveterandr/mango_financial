@@ -405,7 +405,9 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-        generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+        generationConfig: multimodal
+          ? { temperature: 0.1, maxOutputTokens: 4096, responseMimeType: 'application/json' }
+          : { temperature: 0.7, maxOutputTokens: 2048 },
       }),
     },
   );

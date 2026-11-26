@@ -737,6 +737,9 @@ function AppContent() {
   const deletingIdsRef = useRef<Set<string>>(new Set());
   const hasVibratedRef = useRef(false);
   const hasTriggeredTutorialRef = useRef(false);
+  const hasAutoScannedDocsRef = useRef<string | null>(null);
+  const [isDragOverUpload, setIsDragOverUpload] = useState(false);
+  const [scanSuccessToast, setScanSuccessToast] = useState<string | null>(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -1000,7 +1003,8 @@ function AppContent() {
   const fetchData = async () => {
     if (!user) return;
     
-    // Load from localStorage first for instant UI
+    // Load from localStorage first for instant UI without blocking skeletons
+    let hasCachedData = false;
     try {
       const localTxs = localStorage.getItem(`transactions_${user.id}`);
       const localCats = localStorage.getItem(`categories_${user.id}`);
@@ -1008,10 +1012,19 @@ function AppContent() {
 
       if (localTxs) {
         const parsed = JSON.parse(localTxs);
-        const filtered = parsed.filter((t: any) => !deletingIdsRef.current.has(t.id));
-        setTransactions(filtered);
+        if (Array.isArray(parsed)) {
+          const filtered = parsed.filter((t: any) => !deletingIdsRef.current.has(t.id));
+          setTransactions(filtered);
+          hasCachedData = true;
+        }
       }
-      if (localCats) setCategories(JSON.parse(localCats));
+      if (localCats) {
+        const parsedCats = JSON.parse(localCats);
+        if (Array.isArray(parsedCats) && parsedCats.length > 0) {
+          setCategories(parsedCats);
+          hasCachedData = true;
+        }
+      }
       const localSubs = localStorage.getItem(`subscriptions_${user.id}`);
       if (localSubs) setSubscriptions(JSON.parse(localSubs));
       if (localProfile) {
@@ -1023,12 +1036,20 @@ function AppContent() {
       console.warn('Failed to parse cached data from localStorage, will refetch from server.');
     }
 
-    setIsFetching(true);
+    if (!hasCachedData) setIsFetching(true);
 
     try {
+      // Fetch profile, categories, and transactions in parallel for faster startup
+      const [profileDoc, cats, initialTxData] = await Promise.all([
+        db.getUserProfile(user.id),
+        db.getCategories(user.id),
+        db.getTransactions(user.id),
+      ]);
+
       // 1. User Profile
-      const profileDoc = await db.getUserProfile(user.id);
+      let resolvedSubscription = 'free';
       if (profileDoc) {
+        resolvedSubscription = profileDoc.subscription || 'free';
         const profile = {
           profession: profileDoc.profession,
           subscription: profileDoc.subscription,
@@ -1082,7 +1103,7 @@ function AppContent() {
       }
 
       // 2. Categories
-      const cats = await db.getCategories(user.id);
+      let formattedCats: Category[];
       if (!cats || cats.length === 0) {
         const defaults = [
           { name: 'Food', color: '#10B981', budget: 500, user_id: user.id, id: crypto.randomUUID() },
@@ -1092,24 +1113,19 @@ function AppContent() {
           { name: 'Income', color: '#10B981', budget: 0, user_id: user.id, id: crypto.randomUUID() },
           { name: 'Other', color: '#64748B', budget: 100, user_id: user.id, id: crypto.randomUUID() },
         ];
-        for (const cat of defaults) {
-          await db.insertCategory(cat);
-        }
-        const newCats = await db.getCategories(user.id);
-        const formattedCats = newCats.map((c: any) => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }));
-        setCategories(formattedCats);
-        localStorage.setItem(`categories_${user.id}`, JSON.stringify(formattedCats));
+        await Promise.all(defaults.map(cat => db.insertCategory(cat)));
+        formattedCats = defaults.map(c => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }));
       } else {
-        const formattedCats = cats.map((c: any) => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }));
-        setCategories(formattedCats);
-        localStorage.setItem(`categories_${user.id}`, JSON.stringify(formattedCats));
+        formattedCats = cats.map((c: any) => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }));
       }
+      setCategories(formattedCats);
+      localStorage.setItem(`categories_${user.id}`, JSON.stringify(formattedCats));
 
       // 3. Transactions
-      let txData = await db.getTransactions(user.id);
+      let txData = initialTxData;
 
       // Expenses kept only on this device (an earlier save failed) are uploaded
-      // now, instead of being wiped when the cache is refreshed from the database.
+      // in one batch instead of being wiped when the cache is refreshed.
       try {
         const cachedTxs = JSON.parse(localStorage.getItem(`transactions_${user.id}`) || '[]');
         const savedIds = new Set(txData.map((doc: any) => doc.id));
@@ -1118,40 +1134,53 @@ function AppContent() {
               tx?.id && !savedIds.has(tx.id) && !deletingIdsRef.current.has(tx.id) &&
               typeof tx.amount === 'number' && tx.description && tx.category)
           : [];
-        let uploaded = 0;
-        for (const tx of unsaved) {
+        if (unsaved.length > 0) {
           try {
-            await db.insertTransaction({
-              id: tx.id,
-              amount: tx.amount,
-              description: tx.description,
-              category: tx.category,
-              date: tx.date || new Date().toISOString(),
-              user_id: user.id,
-            });
-            uploaded++;
+            const inserted = await db.insertTransactions(
+              unsaved.map((tx: any) => ({
+                id: tx.id,
+                amount: tx.amount,
+                description: tx.description,
+                category: tx.category,
+                date: tx.date || new Date().toISOString(),
+                user_id: user.id,
+                ...(tx.currency ? { currency: tx.currency } : {}),
+              }))
+            );
+            if (inserted.length > 0) {
+              txData = [...inserted, ...txData];
+            }
           } catch (uploadError) {
-            console.error('Could not upload a locally saved transaction:', uploadError);
+            console.error('Could not upload locally saved transactions:', uploadError);
+            txData = [...unsaved, ...txData];
           }
-        }
-        if (uploaded > 0) txData = await db.getTransactions(user.id);
-        if (uploaded < unsaved.length) {
-          // Keep what couldn't be uploaded on this device so nothing is lost
-          const leftover = unsaved.filter((tx: any) => !txData.some((doc: any) => doc.id === tx.id));
-          txData = [...leftover, ...txData];
         }
       } catch (syncError) {
         console.warn('Could not check for unsaved transactions:', syncError);
       }
 
-      const txs = txData
+      const txs: Transaction[] = txData
         .filter((doc: any) => !deletingIdsRef.current.has(doc.id))
-        .map((doc: any) => ({ id: doc.id, amount: doc.amount, description: doc.description, category: doc.category, date: doc.date }));
+        .map((doc: any) => ({
+          id: doc.id,
+          amount: doc.amount,
+          description: doc.description,
+          category: doc.category,
+          date: doc.date,
+          ...(doc.currency ? { currency: doc.currency } : {}),
+        }));
       setTransactions(txs);
       localStorage.setItem(`transactions_${user.id}`, JSON.stringify(txs));
       
       setInsight(translations[language].selectDateRange);
       setPromoAvailable(true);
+
+      // Background auto-scan of previously uploaded unscanned documents for paid tiers
+      if (resolvedSubscription !== 'free') {
+        autoScanUnprocessedStoredDocs(user.id, formattedCats, txs).catch(err =>
+          console.warn('Background stored document auto-scan error:', err)
+        );
+      }
     } catch (error) {
       console.error('Error in fetchData:', error);
     } finally {
@@ -1471,9 +1500,199 @@ function AppContent() {
     }
   };
 
-  const handleScanReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
+  const [uploadedDocuments, setUploadedDocuments] = useState<string[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+
+  const runWithConcurrency = async <T,>(
+    items: T[],
+    limit: number,
+    worker: (item: T, index: number) => Promise<void>
+  ) => {
+    let nextIndex = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (nextIndex < items.length) {
+        const current = nextIndex++;
+        await worker(items[current], current);
+      }
+    });
+    await Promise.all(workers);
+  };
+
+  const markDocsScanned = (uid: string, docIds: string[]) => {
+    if (docIds.length === 0) return;
+    try {
+      const key = `mango_scanned_docs_${uid}`;
+      const existing = JSON.parse(localStorage.getItem(key) || '[]');
+      const set = new Set<string>(Array.isArray(existing) ? existing : []);
+      docIds.forEach(id => set.add(id));
+      localStorage.setItem(key, JSON.stringify([...set]));
+    } catch { /* storage blocked */ }
+  };
+
+  const getScannedDocIds = (uid: string): Set<string> => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(`mango_scanned_docs_${uid}`) || '[]');
+      return new Set<string>(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      return new Set<string>();
+    }
+  };
+
+  const extractEntriesFromPayload = async (
+    base64Data: string,
+    mimeType: string,
+    categoryNames: string
+  ) => {
+    const text = await aiGenerateMultimodal(
+      translations[language].scanPrompt(categoryNames),
+      base64Data,
+      mimeType
+    );
+    let entries = parseScanResult(text);
+    if (!entries || entries.length === 0) {
+      entries = parseScanResult(
+        await aiGenerateMultimodal(
+          translations[language].scanPromptFallback(categoryNames),
+          base64Data,
+          mimeType
+        )
+      );
+    }
+    return entries;
+  };
+
+  const mapEntriesToTransactions = (
+    entries: ReturnType<typeof parseScanResult>,
+    activeCategories: Category[]
+  ): Transaction[] =>
+    entries.map((item) => ({
+      id: crypto.randomUUID(),
+      amount: Math.abs(Number(item.amount)) || 0,
+      description: item.description || 'Scanned Item',
+      category: activeCategories.some(c => c.name === item.category)
+        ? item.category
+        : translations[language].other,
+      date: item.date || new Date().toISOString().split('T')[0],
+      ...(item.currency ? { currency: item.currency } : { currency: activeCurrency }),
+    }));
+
+  const persistAutoScannedTransactions = async (
+    uid: string,
+    scanned: Transaction[],
+    existingTxs: Transaction[],
+    sourceFileCount: number,
+    silent = false
+  ) => {
+    // Deduplicate against saved transactions and within the scanned batch itself
+    const newTxs: Transaction[] = [];
+    for (const tx of scanned) {
+      if (tx.amount <= 0) continue;
+      if (!findDuplicate<Transaction>(tx, existingTxs) && !findDuplicate<Transaction>(tx, newTxs)) {
+        newTxs.push(tx);
+      }
+    }
+
+    if (newTxs.length === 0) {
+      if (!silent && scanned.length > 0) {
+        setPendingOcrTransactions(scanned);
+        setOcrDuplicatePrompt(true);
+        setIsVerifyModalOpen(true);
+      }
+      return;
+    }
+
+    // Optimistic state update + localStorage cache
+    setTransactions(prev => {
+      const merged = [...newTxs, ...prev.filter(p => !newTxs.some(n => n.id === p.id))];
+      try { localStorage.setItem(`transactions_${uid}`, JSON.stringify(merged)); } catch { /* storage blocked */ }
+      return merged;
+    });
+
+    await db.insertTransactions(
+      newTxs.map(tx => ({
+        ...tx,
+        user_id: uid,
+      }))
+    );
+
+    if (userProfile) {
+      updateProfile({ xp: (userProfile.xp || 0) + newTxs.length * 10 }).catch(() => {});
+    }
+
+    window.navigator.vibrate?.(10);
+    (successAudio.current?.cloneNode(true) as HTMLAudioElement | null)?.play().catch(() => {});
+
+    const msg =
+      language === 'es'
+        ? `Escaneado automático: ${newTxs.length} transacción(es) guardada(s)`
+        : sourceFileCount > 1
+        ? `Auto-scanned ${sourceFileCount} documents & saved ${newTxs.length} transactions`
+        : `Auto-scanned & saved ${newTxs.length} transaction${newTxs.length === 1 ? '' : 's'}`;
+    setScanSuccessToast(msg);
+    setTimeout(() => setScanSuccessToast(null), 5000);
+  };
+
+  const autoScanUnprocessedStoredDocs = async (
+    uid: string,
+    activeCategories: Category[],
+    existingTxs: Transaction[]
+  ) => {
+    if (hasAutoScannedDocsRef.current === uid) return;
+    hasAutoScannedDocsRef.current = uid;
+
+    const docs = await db.getDocuments(uid);
+    if (!Array.isArray(docs) || docs.length === 0) return;
+
+    const scannedIds = getScannedDocIds(uid);
+    const pendingDocs = docs
+      .filter((doc: any) => doc?.id && !scannedIds.has(doc.id) && typeof doc.file_data === 'string' && doc.file_data.startsWith('data:'))
+      .slice(0, 12);
+
+    if (pendingDocs.length === 0) return;
+
+    // Mark immediately so repeated renders don't re-scan the same stored documents
+    markDocsScanned(uid, pendingDocs.map((d: any) => d.id));
+
+    const categoryNames = activeCategories.map(c => c.name).join(', ');
+    const allExtracted: Transaction[] = [];
+
+    setIsScanning(true);
+    setOcrProgress(15);
+    let completed = 0;
+    try {
+      await runWithConcurrency(pendingDocs, 3, async (doc: any) => {
+        try {
+          const commaIdx = doc.file_data.indexOf(',');
+          if (commaIdx < 0) return;
+          const header = doc.file_data.slice(0, commaIdx);
+          const mimeMatch = header.match(/^data:([^;]+);base64/i);
+          const mimeType = mimeMatch?.[1] || doc.file_type || 'application/pdf';
+          const base64Data = doc.file_data.slice(commaIdx + 1);
+          const entries = await extractEntriesFromPayload(base64Data, mimeType, categoryNames);
+          if (entries.length > 0) {
+            allExtracted.push(...mapEntriesToTransactions(entries, activeCategories));
+          }
+        } catch (err) {
+          console.warn('Auto-scan skipped stored doc', doc?.file_name, err);
+        } finally {
+          completed++;
+          setOcrProgress(Math.min(95, Math.round(15 + (completed / pendingDocs.length) * 80)));
+        }
+      });
+
+      if (allExtracted.length > 0) {
+        setOcrProgress(100);
+        await persistAutoScannedTransactions(uid, allExtracted, existingTxs, pendingDocs.length, true);
+      }
+    } finally {
+      setIsScanning(false);
+      setOcrProgress(0);
+    }
+  };
+
+  const scanFilesAutomatically = async (fileList: FileList | File[] | null) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0 || !user) return;
 
     // Feature gating: check receipt scan limit
     const scanCheck = canUseFeature(userProfile?.subscription || 'free', 'receiptScans', monthlyUsage.receiptScans);
@@ -1483,83 +1702,98 @@ function AppContent() {
       return;
     }
 
+    const validFiles = files.filter((file) => {
+      const isSupportedType =
+        file.type.startsWith('image/') ||
+        file.type === 'application/pdf' ||
+        file.name.toLowerCase().endsWith('.pdf');
+      return isSupportedType && file.size <= 10 * 1024 * 1024;
+    });
+
+    if (validFiles.length === 0) {
+      setLimitWarning(
+        language === 'es'
+          ? 'Sube imágenes o PDFs menores de 10 MB.'
+          : 'Please upload image or PDF files under 10MB.'
+      );
+      return;
+    }
+
     setIsScanning(true);
-    setOcrProgress(5);
-    const input = e.target;
+    setIsUploading(true);
+    setOcrProgress(10);
+    const categoryNames = categories.map(c => c.name).join(', ');
+    const allScannedTxs: Transaction[] = [];
+    let completed = 0;
+
     try {
-      // Shrink phone photos before upload so they stay well under the server's size limit.
-      const { data: base64Data, mimeType } = await prepareReceiptImage(file);
-      setOcrProgress(15);
-      const categoryNames = categories.map(c => c.name).join(", ");
+      await runWithConcurrency(validFiles, 3, async (file) => {
+        // Compress & encode locally first, then run AI OCR before background archival
+        const { data: base64Data, mimeType } = await prepareReceiptImage(file);
+        const entries = await extractEntriesFromPayload(base64Data, mimeType, categoryNames);
+        if (entries.length > 0) {
+          allScannedTxs.push(...mapEntriesToTransactions(entries, categories));
+        }
 
-      // 1. Store the document (best effort; a storage problem shouldn't stop the scan)
-      const docRef = {
-        id: crypto.randomUUID(),
-        user_id: user.id,
-        file_name: file.name,
-        file_type: mimeType,
-        file_data: `data:${mimeType};base64,${base64Data}`,
-        uploaded_at: new Date().toISOString()
-      };
-      db.insertDocument(docRef)
-        .then(saved => { if (saved) setUploadedDocuments(prev => [...prev, docRef.id]); })
-        .catch(err => console.error('Error storing receipt:', err));
+        // Background archive so upload bandwidth never delays OCR speed
+        const docId = crypto.randomUUID();
+        markDocsScanned(user.id, [docId]);
+        db.insertDocument({
+          id: docId,
+          user_id: user.id,
+          file_name: file.name,
+          file_type: mimeType,
+          file_data: `data:${mimeType};base64,${base64Data}`,
+          uploaded_at: new Date().toISOString(),
+        })
+          .then(saved => { if (saved) setUploadedDocuments(prev => [...prev, docId]); })
+          .catch(err => console.error('Error storing document:', err));
 
-      // 2. Perform OCR with one retry. Server errors (not set up, signed out,
-      // too large) are thrown straight away so the person sees the real reason.
-      const getExtractedItems = async (prompt: string) => {
-        const text = await aiGenerateMultimodal(prompt, base64Data, mimeType);
-        const entries = parseScanResult(text);
-        if (entries.length === 0) console.warn('No transactions found in OCR response:', text);
-        return entries;
-      };
+        completed++;
+        setOcrProgress(Math.min(95, Math.round(15 + (completed / validFiles.length) * 80)));
+      });
 
-      // Attempt 1: primary prompt
-      setOcrProgress(45);
-      let items = await getExtractedItems(translations[language].scanPrompt(categoryNames));
-
-      // Attempt 2: fallback prompt if no items found
-      if (!items || items.length === 0) {
-        setOcrProgress(70);
-        console.warn('OCR Attempt 1 yielded no results. Retrying with fallback prompt...');
-        items = await getExtractedItems(translations[language].scanPromptFallback(categoryNames));
-      }
-
-      if (items.length > 0) {
-        const mappedScannedTxs: Transaction[] = items.map((item: any) => ({
-          id: crypto.randomUUID(),
-          amount: Math.abs(parseFloat(item.amount)) || 0,
-          description: item.description || 'Scanned Item',
-          category: categories.some(c => c.name === item.category) ? item.category : translations[language].other,
-          date: item.date || new Date().toISOString()
-        }));
-
-        setPendingOcrTransactions(mappedScannedTxs);
+      if (allScannedTxs.length > 0) {
         setOcrProgress(100);
-        setIsVerifyModalOpen(true);
-        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + 1 }));
+        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + validFiles.length }));
+        await persistAutoScannedTransactions(user.id, allScannedTxs, transactions, validFiles.length, false);
       } else {
         setLimitWarning(
           language === 'en'
-            ? 'Could not read the receipt clearly. Try a clearer photo or enter manually.'
-            : 'No se pudo leer el recibo con claridad. Intenta con una foto más clara.'
+            ? 'Could not read the document clearly. Try a clearer photo or enter manually.'
+            : 'No se pudo leer el documento con claridad. Intenta con una foto más clara.'
         );
-        setTimeout(() => {
-          setIsAddTransactionModalOpen(true);
-        }, 2000);
       }
     } catch (error) {
-      console.error('Error scanning receipt:', error);
-      // Play preloaded error sound
-      (errorAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
+      console.error('Error auto-scanning document:', error);
+      (errorAudio.current?.cloneNode(true) as HTMLAudioElement | null)?.play().catch(() => {});
+      window.navigator.vibrate?.([100, 50, 100]);
       setLimitWarning(
         receiptScanErrorMessage(error, language) ||
-        (language === 'en' ? 'Scanning failed. Please ensure the photo is clear.' : 'Error al escanear. Asegúrate de que la foto sea clara.')
+        (language === 'en' ? 'Scanning failed. Please ensure the document is clear.' : 'Error al escanear. Asegúrate de que el documento sea claro.')
       );
     } finally {
       setIsScanning(false);
+      setIsUploading(false);
       setOcrProgress(0);
-      input.value = '';
+    }
+  };
+
+  const handleScanReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    try {
+      await scanFilesAutomatically(files);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    try {
+      await scanFilesAutomatically(files);
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -1589,7 +1823,7 @@ function AppContent() {
       return;
     }
     setOcrDuplicatePrompt(false);
-    const toSave = mode === 'skipDuplicates'
+    const toSave: Transaction[] = mode === 'skipDuplicates'
       ? pendingOcrTransactions.filter(tx => !ocrDuplicates.has(tx.id))
       : pendingOcrTransactions;
     if (toSave.length === 0) {
@@ -1600,26 +1834,26 @@ function AppContent() {
     
     setIsLoading(true);
     try {
-      for (const tx of toSave) {
-        await db.insertTransaction({
-          ...tx,
-          user_id: user.id
-        });
-      }
-      
       setTransactions(prev => {
         const updated = [...toSave, ...prev];
         localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
         return updated;
       });
+
+      await db.insertTransactions(
+        toSave.map(tx => ({
+          ...tx,
+          user_id: user.id
+        }))
+      );
       
       // Award XP for verifying/saving scanned data
       if (userProfile) {
-        await updateProfile({ xp: (userProfile.xp || 0) + (toSave.length * 10) });
+        updateProfile({ xp: (userProfile.xp || 0) + (toSave.length * 10) }).catch(() => {});
       }
 
       window.navigator.vibrate?.(10);
-      (successAudio.current?.cloneNode(true) as HTMLAudioElement).play().catch(() => {});
+      (successAudio.current?.cloneNode(true) as HTMLAudioElement | null)?.play().catch(() => {});
       setIsVerifyModalOpen(false);
       setPendingOcrTransactions([]);
     } catch (error) {
@@ -1627,66 +1861,6 @@ function AppContent() {
       setLimitWarning('Failed to save transactions.');
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const [uploadedDocuments, setUploadedDocuments] = useState<string[]>([]);
-  const [isUploading, setIsUploading] = useState(false);
-
-  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
-
-    // Free plan: no document uploads — manual entry only.
-    if ((userProfile?.subscription || 'free') === 'free') {
-      setLimitWarning(t.freeUploadBlocked);
-      setIsPricingModalOpen(true);
-      return;
-    }
-
-    const validTypes = ['image/jpeg', 'image/png', 'image/jpg', 'application/pdf'];
-    const maxSize = 10 * 1024 * 1024; // 10MB
-
-    if (!validTypes.includes(file.type)) {
-      setLimitWarning('Please upload a PDF, JPG, or PNG file.');
-      return;
-    }
-
-    if (file.size > maxSize) {
-      setLimitWarning('File size must be less than 10MB.');
-      return;
-    }
-
-    setIsUploading(true);
-    try {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64Data = (reader.result as string);
-        
-        // Store document reference in Supabase
-        const docRef = {
-          id: crypto.randomUUID(),
-          user_id: user.id,
-          file_name: file.name,
-          file_type: file.type,
-          file_data: base64Data,
-          uploaded_at: new Date().toISOString()
-        };
-
-        await db.insertDocument(docRef);
-        
-        setUploadedDocuments(prev => [...prev, docRef.id]);
-        setLimitWarning(null);
-      };
-      reader.readAsDataURL(file);
-    } catch (error) {
-      console.error('Error uploading document:', error);
-      // Double-pulse vibration for error feedback on mobile
-      window.navigator.vibrate?.([100, 50, 100]);
-      setLimitWarning('Failed to upload document. Please try again.');
-    } finally {
-      setIsUploading(false);
-      e.target.value = '';
     }
   };
 
@@ -2174,6 +2348,24 @@ function AppContent() {
         )}
       </AnimatePresence>
 
+      {/* Auto-Scan Success Toast */}
+      <AnimatePresence>
+        {scanSuccessToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 50 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 50 }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md"
+          >
+            <CheckCircle2 size={20} />
+            <span className="font-bold text-sm">{scanSuccessToast}</span>
+            <button onClick={() => setScanSuccessToast(null)} className="ml-2 hover:bg-white/20 rounded-full p-1">
+              <X size={16} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Mobile / Burger Menu Drawer */}
       <LuxuryMenu
         isOpen={isMobileMenuOpen}
@@ -2647,64 +2839,82 @@ function AppContent() {
                   </AnimatePresence>
                 </button>
                 
-                <div className="relative">
-                  <input 
-                    type="file" 
-                    accept="image/*" 
-                    onChange={handleScanReceipt}
-                    className="hidden" 
-                    id="receipt-upload"
-                    disabled={isScanning || isLoading}
-                  />
-                  <label 
-                    htmlFor="receipt-upload"
-                    className={cn(
-                      "w-full h-12 border-2 border-dashed font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
-                      theme.border, theme.text, theme.bg, "hover:opacity-80",
-                      (isScanning || isLoading) && "opacity-50 cursor-not-allowed"
-                    )}
-                  >
-                    <AnimatePresence mode="wait">
-                      {isScanning ? (
-                        <motion.div key="scanning" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
-                          <Loader2 size={18} className="animate-spin" />
-                          <span>{t.scanning}</span>
-                        </motion.div>
-                      ) : (
-                        <motion.div key="idle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
-                          <Camera size={18} />
-                          <span>{t.scanReceipt}</span>
-                        </motion.div>
+                <div
+                  className={cn(
+                    "space-y-3 rounded-2xl transition-all",
+                    isDragOverUpload && "ring-2 ring-emerald-500 ring-offset-2 bg-emerald-50/40 dark:bg-emerald-950/20 p-1"
+                  )}
+                  onDragOver={(e) => { e.preventDefault(); setIsDragOverUpload(true); }}
+                  onDragLeave={() => setIsDragOverUpload(false)}
+                  onDrop={async (e) => {
+                    e.preventDefault();
+                    setIsDragOverUpload(false);
+                    if (e.dataTransfer.files?.length) {
+                      await scanFilesAutomatically(e.dataTransfer.files);
+                    }
+                  }}
+                >
+                  <div className="relative">
+                    <input 
+                      type="file" 
+                      multiple
+                      accept="image/*,application/pdf,.pdf" 
+                      onChange={handleScanReceipt}
+                      className="hidden" 
+                      id="receipt-upload"
+                      disabled={isScanning || isLoading}
+                    />
+                    <label 
+                      htmlFor="receipt-upload"
+                      className={cn(
+                        "w-full h-12 border-2 border-dashed font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
+                        theme.border, theme.text, theme.bg, "hover:opacity-80",
+                        (isScanning || isLoading) && "opacity-50 cursor-not-allowed"
                       )}
-                    </AnimatePresence>
-                  </label>
-                </div>
-                
-                <div className="relative">
-                  <input 
-                    type="file" 
-                    accept="image/*,.pdf"
-                    onChange={handleDocumentUpload}
-                    className="hidden" 
-                    id="document-upload"
-                    disabled={isUploading || isLoading}
-                  />
-                  <label 
-                    htmlFor="document-upload"
-                    className={cn(
-                      "w-full py-3 border-2 border-dashed rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
-                      "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100",
-                      (isUploading || isLoading) && "opacity-50 cursor-not-allowed"
-                    )}
-                  >
-                    {isUploading ? (
-                      <Loader2 size={18} className="animate-spin" />
-                    ) : (
-                      <Upload size={18} />
-                    )}
-                    {isUploading ? t.scanning : t.uploadDocument}
-                  </label>
-                  <p className="text-xs text-gray-400 mt-1 text-center">{t.supportedFormats}</p>
+                    >
+                      <AnimatePresence mode="wait">
+                        {isScanning ? (
+                          <motion.div key="scanning" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                            <Loader2 size={18} className="animate-spin" />
+                            <span>{t.scanning}</span>
+                          </motion.div>
+                        ) : (
+                          <motion.div key="idle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
+                            <Camera size={18} />
+                            <span>{t.scanReceipt}</span>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </label>
+                  </div>
+                  
+                  <div className="relative">
+                    <input 
+                      type="file" 
+                      multiple
+                      accept="image/*,application/pdf,.pdf"
+                      onChange={handleDocumentUpload}
+                      className="hidden" 
+                      id="document-upload"
+                      disabled={isUploading || isScanning || isLoading}
+                    />
+                    <label 
+                      htmlFor="document-upload"
+                      className={cn(
+                        "w-full py-3 border-2 border-dashed rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
+                        "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100",
+                        (isUploading || isScanning || isLoading) && "opacity-50 cursor-not-allowed"
+                      )}
+                    >
+                      {isUploading || isScanning ? (
+                        <Loader2 size={18} className="animate-spin" />
+                      ) : (
+                        <Upload size={18} />
+                      )}
+                      {isUploading || isScanning ? t.scanning : t.uploadDocument}
+                    </label>
+                    <p className="text-xs text-gray-400 mt-1 text-center">{t.supportedFormats}</p>
+                  </div>
                 </div>
               </form>
             </div>
@@ -3405,10 +3615,11 @@ function AppContent() {
                   <div className="relative">
                     <input 
                       type="file" 
-                      accept="image/*" 
+                      multiple
+                      accept="image/*,application/pdf,.pdf" 
                       onChange={async (e) => {
-                        await handleScanReceipt(e);
                         setIsAddTransactionModalOpen(false);
+                        await handleScanReceipt(e);
                       }}
                       className="hidden" 
                       id="modal-receipt-upload"
@@ -3441,29 +3652,30 @@ function AppContent() {
                   <div className="relative">
                     <input 
                       type="file" 
-                      accept="image/*,.pdf"
+                      multiple
+                      accept="image/*,application/pdf,.pdf"
                       onChange={async (e) => {
-                        await handleDocumentUpload(e);
                         setIsAddTransactionModalOpen(false);
+                        await handleDocumentUpload(e);
                       }}
                       className="hidden" 
                       id="modal-document-upload"
-                      disabled={isUploading || isLoading}
+                      disabled={isUploading || isScanning || isLoading}
                     />
                     <label 
                       htmlFor="modal-document-upload"
                       className={cn(
                         "w-full py-4 border-2 border-dashed rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all",
                         "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100",
-                        (isUploading || isLoading) && "opacity-50 cursor-not-allowed"
+                        (isUploading || isScanning || isLoading) && "opacity-50 cursor-not-allowed"
                       )}
                     >
-                      {isUploading ? (
+                      {isUploading || isScanning ? (
                         <Loader2 size={18} className="animate-spin" />
                       ) : (
                         <Upload size={18} />
                       )}
-                      {isUploading ? t.scanning : t.uploadDocument}
+                      {isUploading || isScanning ? t.scanning : t.uploadDocument}
                     </label>
                   </div>
                 </form>
