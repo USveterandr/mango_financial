@@ -1573,7 +1573,7 @@ function AppContent() {
         ? item.category
         : translations[language].other,
       date: item.date || new Date().toISOString().split('T')[0],
-      ...(item.currency ? { currency: item.currency } : { currency: activeCurrency }),
+      ...(item.currency ? { currency: item.currency } : { currency }),
     }));
 
   const persistAutoScannedTransactions = async (
