@@ -124,6 +124,29 @@ export async function insertTransaction(tx: {
   return data || null;
 }
 
+export async function insertTransactions(
+  txs: Array<{
+    id: string;
+    amount: number;
+    description: string;
+    category: string;
+    date: string;
+    user_id: string;
+    currency?: string;
+  }>
+) {
+  if (!supabase) throw new Error('Database not connected');
+  if (txs.length === 0) return [];
+  const rows = txs.map(({ currency, ...base }) => (currency ? { ...base, currency } : base));
+  let { data, error } = await supabase.from('transactions').insert(rows).select();
+  if (error && error.code === 'PGRST204' && /currency/i.test(error.message || '')) {
+    const baseRows = txs.map(({ currency: _c, ...base }) => base);
+    ({ data, error } = await supabase.from('transactions').insert(baseRows).select());
+  }
+  if (error) throw error;
+  return data || [];
+}
+
 export async function updateTransaction(id: string, updates: { amount?: number; description?: string; category?: string }) {
   if (!supabase) return null;
   const { data, error } = await supabase

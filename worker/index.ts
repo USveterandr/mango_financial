@@ -477,6 +477,7 @@ async function handleGemini(request: Request, env: Env, userId: string): Promise
     generationConfig: {
       maxOutputTokens: scan ? MAX_SCAN_OUTPUT_TOKENS : MAX_TEXT_OUTPUT_TOKENS,
       ...(takesSampling(m) ? { temperature: scan ? 0.1 : 0.7 } : {}),
+      ...(multimodal ? { responseMimeType: 'application/json' } : {}),
     },
   });
   const fallbacks = (env.GEMINI_FALLBACK_MODEL

@@ -2,10 +2,11 @@ import { ApiError } from './api';
 
 /**
  * Gets a receipt photo ready to send to the AI.
- * Phone cameras take photos of several MB; this shrinks them to at most 1600px,
- * lifts the contrast a little and re-encodes as JPEG, which keeps the upload small
- * and well under the server's size limit. If the browser can't decode the file
- * (a PDF, or a HEIC photo on Android), the original file is sent as it is.
+ * Phone cameras take photos of several MB; this shrinks them to at most 1280px,
+ * lifts the contrast a little and re-encodes as JPEG (q=0.80), which keeps the
+ * upload small, fast to transfer, and well under the server's size limit. If the
+ * browser can't decode the file (a PDF, or a HEIC photo on Android), the original
+ * file is sent as it is.
  */
 export async function prepareReceiptImage(file: File): Promise<{ data: string; mimeType: string }> {
   if (file.type.startsWith('image/')) {
@@ -18,31 +19,54 @@ export async function prepareReceiptImage(file: File): Promise<{ data: string; m
   return { data: await readAsBase64(file), mimeType: file.type || 'image/jpeg' };
 }
 
-function resizeToJpeg(file: File): Promise<string> {
+function drawResizedToJpeg(
+  source: CanvasImageSource,
+  naturalW: number,
+  naturalH: number
+): string {
+  const MAX_DIM = 1280;
+  let w = naturalW;
+  let h = naturalH;
+  if (!w || !h) throw new Error('Image has no size');
+  if (w > MAX_DIM || h > MAX_DIM) {
+    const ratio = Math.min(MAX_DIM / w, MAX_DIM / h);
+    w = Math.round(w * ratio);
+    h = Math.round(h * ratio);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas context unavailable');
+  ctx.filter = 'contrast(1.15) brightness(1.05)';
+  ctx.drawImage(source, 0, 0, w, h);
+  const base64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+  if (!base64) throw new Error('Could not encode image');
+  return base64;
+}
+
+async function resizeToJpeg(file: File): Promise<string> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      try {
+        return drawResizedToJpeg(bitmap, bitmap.width, bitmap.height);
+      } finally {
+        bitmap.close?.();
+      }
+    } catch {
+      /* fall through to HTMLImageElement decoder */
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const img = new Image();
     const src = URL.createObjectURL(file);
     img.onload = () => {
       try {
-        const MAX_DIM = 1600;
-        let w = img.naturalWidth || img.width;
-        let h = img.naturalHeight || img.height;
-        if (!w || !h) throw new Error('Image has no size');
-        if (w > MAX_DIM || h > MAX_DIM) {
-          const ratio = Math.min(MAX_DIM / w, MAX_DIM / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Canvas context unavailable');
-        ctx.filter = 'contrast(1.15) brightness(1.05)';
-        ctx.drawImage(img, 0, 0, w, h);
-        const base64 = canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
-        if (!base64) throw new Error('Could not encode image');
-        resolve(base64);
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        resolve(drawResizedToJpeg(img, w, h));
       } catch (err) {
         reject(err);
       } finally {

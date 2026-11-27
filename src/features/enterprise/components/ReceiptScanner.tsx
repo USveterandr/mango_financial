@@ -118,34 +118,52 @@ export function ReceiptScanner({
 
   const canApprove = userRole === 'manager' || userRole === 'ceo';
 
-  const handleFileSelect = async (file: File) => {
-    if (!file.type.startsWith('image/') && !file.type.includes('pdf')) {
-      alert('Please upload an image or PDF file');
+  const handleFilesSelect = async (filesInput: FileList | File[]) => {
+    const files = Array.from(filesInput).filter(
+      file => (file.type.startsWith('image/') || file.type.includes('pdf') || file.name.toLowerCase().endsWith('.pdf')) &&
+              file.size <= 10 * 1024 * 1024
+    );
+
+    if (files.length === 0) {
+      alert('Please upload image or PDF files under 10MB');
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) {
-      alert('File size must be under 10MB');
-      return;
-    }
-
-    const url = URL.createObjectURL(file);
+    const url = files[0].type.startsWith('image/') ? URL.createObjectURL(files[0]) : null;
     setPreviewUrl(url);
     setScanStep('processing');
     setIsScanning(true);
 
     try {
-      const transactions = await performRealOCR(file, CATEGORIES);
-      const txsWithIds = transactions.map(tx => ({
-        id: crypto.randomUUID(),
-        amount: Math.abs(tx.amount),
-        description: tx.description || 'Scanned Item',
-        category: tx.category || 'Other',
-        date: tx.date || new Date().toISOString().split('T')[0],
-      }));
+      const txsWithIds: Transaction[] = [];
+      let nextIndex = 0;
+      const workers = Array.from({ length: Math.min(3, files.length) }, async () => {
+        while (nextIndex < files.length) {
+          const current = files[nextIndex++];
+          const transactions = await performRealOCR(current, CATEGORIES);
+          for (const tx of transactions) {
+            txsWithIds.push({
+              id: crypto.randomUUID(),
+              amount: Math.abs(tx.amount),
+              description: tx.description || 'Scanned Item',
+              category: tx.category || 'Other',
+              date: tx.date || new Date().toISOString().split('T')[0],
+            });
+          }
+        }
+      });
+      await Promise.all(workers);
+
       setExtractedTransactions(txsWithIds);
       setEditedTransactions(txsWithIds);
-      setScanStep('review');
+
+      // Automatically save and complete when all extracted items are within autoApproveLimit
+      if (txsWithIds.length > 0 && txsWithIds.every(tx => Math.abs(tx.amount) <= autoApproveLimit)) {
+        onScanComplete?.(txsWithIds);
+        setScanStep('complete');
+      } else {
+        setScanStep('review');
+      }
     } catch (error) {
       console.error('OCR failed:', error);
       setScanStep('error');
@@ -155,7 +173,7 @@ export function ReceiptScanner({
       );
     } finally {
       setIsScanning(false);
-      URL.revokeObjectURL(url);
+      if (url) URL.revokeObjectURL(url);
     }
   };
 
@@ -167,8 +185,7 @@ export function ReceiptScanner({
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setDragActive(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) handleFileSelect(file);
+    if (e.dataTransfer.files?.length) handleFilesSelect(e.dataTransfer.files);
   }, []);
 
   const handleSaveTransactions = () => {
@@ -223,11 +240,11 @@ export function ReceiptScanner({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,application/pdf"
+                multiple
+                accept="image/*,application/pdf,.pdf"
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) handleFileSelect(file);
+                  if (e.target.files?.length) handleFilesSelect(e.target.files);
                 }}
               />
               <Camera size={48} className="mx-auto mb-4 text-gray-400" />
@@ -402,18 +419,29 @@ export function ReceiptScanner({
               <p className="text-sm text-emerald-700 mb-4">
                 {extractedTransactions.length} item{extractedTransactions.length !== 1 ? 's' : ''} extracted. Total: {currencySymbol}{extractedTransactions.reduce((sum, tx) => sum + Math.abs(tx.amount), 0).toFixed(2)}
               </p>
-              <button
-                onClick={() => {
-                  setScanStep('upload');
-                  setExtractedTransactions([]);
-                  setEditedTransactions([]);
-                  setPreviewUrl(null);
-                  setIsEditing(false);
-                }}
-                className="px-4 py-2 bg-emerald-600 text-white rounded-xl font-semibold hover:bg-emerald-700 transition-colors"
-              >
-                Scan Another
-              </button>
+              <div className="flex items-center justify-center gap-3">
+                <button
+                  onClick={() => {
+                    setScanStep('review');
+                    setIsEditing(true);
+                  }}
+                  className="px-4 py-2 bg-white text-emerald-700 border border-emerald-200 rounded-xl font-semibold hover:bg-emerald-50 transition-colors"
+                >
+                  Edit Items
+                </button>
+                <button
+                  onClick={() => {
+                    setScanStep('upload');
+                    setExtractedTransactions([]);
+                    setEditedTransactions([]);
+                    setPreviewUrl(null);
+                    setIsEditing(false);
+                  }}
+                  className="px-4 py-2 bg-emerald-600 text-white rounded-xl font-semibold hover:bg-emerald-700 transition-colors"
+                >
+                  Scan Another
+                </button>
+              </div>
             </div>
           )}
         </div>
