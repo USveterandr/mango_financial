@@ -46,3 +46,11 @@ coverage/
 # Supabase local
 supabase/.branches
 supabase/.temp
+
+# Store / signing secrets — never commit
+google-play-service-account.json
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision

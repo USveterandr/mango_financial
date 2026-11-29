@@ -9,6 +9,9 @@ import { useMangoStore } from '@/stores/useMangoStore';
 import { useBiometricAppLock } from '@/hooks/useBiometricAppLock';
 import { MANGO_COLORS } from '@/constants/theme';
 import { useT, useLanguageStore } from '@/i18n';
+import { initPrivacySafeSentry } from '@/services/telemetry';
+
+initPrivacySafeSentry(); // no-op unless EXPO_PUBLIC_SENTRY_DSN is set; scrubs amounts/merchants
 
 const queryClient = new QueryClient({
   defaultOptions: {

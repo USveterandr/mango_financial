@@ -325,4 +325,8 @@ export const en = {
   'srev.importN': "Import {count} Verified Transactions",
   'lock.prompt': "Unlock Mango to view your finances",
   'lock.passcode': "Use Passcode",
+  'auth.confirmEmailTitle': "Check your email",
+  'auth.confirmEmailBody': "We sent a confirmation link to {email}. Open it, then come back and sign in.",
+  'auth.notConfiguredTitle': "Sign-in unavailable",
+  'auth.notConfiguredBody': "This build is missing its server configuration. Please update the app or contact support.",
 } as const;

@@ -11,14 +11,15 @@
 | **Contact Info** | Email Address | **Yes** | Yes | No | App Functionality (Account authentication via Supabase Auth, Sign in with Apple, Google OAuth) |
 | **Financial Info** | Other Financial Info (Transactions, Budgets, Uploaded Receipts & Statements) | **Yes** | Yes | No | App Functionality (Storing the user's personal budget ledger and attached receipt/statement files in private RLS-isolated storage) |
 | **Financial Info** | Payment Info | **No** (Handled by Apple IAP / RevenueCat) | No | No | N/A |
-| **Purchases** | Purchase History | **Yes** | Yes | No | App Functionality (Validating Mango Pro subscription entitlement via RevenueCat) |
+| **Purchases** | Purchase History | **Yes** | Yes | No | App Functionality (Validating the subscription plan via RevenueCat and Apple/Google) |
 | **User Content** | Photos or Videos / Other User Content (Receipt photos, PDF/CSV/OFX statements) | **Yes** | Yes | No | App Functionality (3-layer OCR extraction and transaction attachment) |
 | **Identifiers** | User ID | **Yes** | Yes | No | App Functionality (Row-Level Security isolation and subscription entitlement lookup) |
 | **Diagnostics** | Crash Data | **Yes** | No | No | App Functionality (PII-scrubbed Sentry crash diagnostics — amounts, merchants, and OCR text are redacted on-device before transmission) |
 
 > **Apple App Store Review Notes (Copy-Paste into App Store Connect):**
-> - **Guideline 5.1.1(v) Account Deletion:** Users can permanently delete their account and all associated cloud documents, statements, and transactions inside the app via **Vault & Settings → "Delete My Account and All My Data"**.
-> - **Guideline 3.1.2 Subscriptions:** Clear monthly (`$5.99/mo`) and annual (`$44.99/yr`) pricing, a **Restore Purchases** button, and links to the **Privacy Policy & Terms of Service** are displayed directly on the Paywall.
+> - **Guideline 5.1.1(v) Account Deletion:** Users can permanently delete their account and all associated cloud documents, statements, and transactions inside the app via **Settings → "Delete My Account and All My Data"**.
+> - **Guideline 3.1.2 Subscriptions:** Four monthly plans (Solo $9.97, Family $16.97, Startup $29.97, Enterprise $79.97), each with a 7-day free trial for new subscribers. The Paywall shows the store-reported price and trial length, a **Restore Purchases** button, links to the **Privacy Policy** and **Terms of Service**, and the auto-renew disclosure.
+> - **Guideline 4.8 Sign in with Apple:** Offered (native) alongside Google and email sign-in.
 > - **No Bank Credentials:** Mango never asks for bank login credentials. Users scan receipts with the camera or upload statement files (PDF/CSV/OFX).
 
 ---
@@ -35,7 +36,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Personal Info → Email address** | Yes | No | No | Required | Account management & App functionality |
 | **Financial Info → User payment info** | No (Google Play Billing handles card details) | No | N/A | N/A | N/A |
-| **Financial Info → Purchase history** | Yes | No | No | Optional (Pro upgrade) | App functionality (Subscription management) |
+| **Financial Info → Purchase history** | Yes | No | No | Optional (paid plans) | App functionality (Subscription management) |
 | **Financial Info → Other financial info** (Ledger rows, budgets) | Yes | No (Processed only by our backend & paid zero-retention OCR processors as service providers) | No | Optional | App functionality |
 | **Photos and videos → Photos** (Scanned receipts) | Yes | No | No | Optional | App functionality |
 | **Files and docs → Files and docs** (PDF/CSV/OFX statements) | Yes | No | No | Optional | App functionality |
@@ -81,8 +82,9 @@ PRIVATE & SECURE BY DESIGN
 • Biometric App Lock: Protect your budget with Face ID / fingerprint lock and automatic privacy shielding in the app switcher.
 • Full Data Ownership: Export your ledger to CSV or PDF anytime, or permanently delete your account and all cloud documents with one tap inside Settings.
 
-MANGO PRO SUBSCRIPTION
-• Free Tier: Unlimited manual transactions + up to 10 document scans per month.
-• Mango Pro: Unlimited receipt, bill, and multi-page statement scans and imports.
+PLANS
+• Free: manual entry plus a limited number of document scans each month.
+• Paid plans (Solo, Family, Startup, Enterprise): more scans each month. Every paid plan starts with a 7-day free trial for new subscribers.
 ```
 
+> Localized (EN/ES) listing copy, subscription names and review notes now live in `store/`. This section is kept for the data-safety and compliance answers above.

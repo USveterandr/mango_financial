@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
@@ -18,6 +18,13 @@ import { supabase, isSupabaseConfigured } from '@/services/supabase';
 import { useMangoStore } from '@/stores/useMangoStore';
 import { MANGO_COLORS } from '@/constants/theme';
 import { useT } from '@/i18n';
+import {
+  OAuthCancelled,
+  appleSignInAvailable,
+  signInWithApple,
+  signInWithGoogle,
+} from '@/services/oauth';
+import { initPurchases } from '@/services/purchases';
 import { LanguageToggle } from '@/components/LanguageToggle';
 
 export default function SignInScreen() {
@@ -30,6 +37,10 @@ export default function SignInScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showApple, setShowApple] = useState(Platform.OS === 'ios');
+  useEffect(() => {
+    void appleSignInAvailable().then(setShowApple);
+  }, []);
 
   const handleEmailAuth = async () => {
     const trimmedEmail = email.trim().toLowerCase();
@@ -39,6 +50,12 @@ export default function SignInScreen() {
     }
     if (password.length < 8) {
       Alert.alert(t('auth.passwordRequiredTitle'), t('auth.passwordRequiredBody'));
+      return;
+    }
+
+    // A release build without server config must never fall back to the offline demo sign-in.
+    if (!isSupabaseConfigured && !__DEV__) {
+      Alert.alert(t('auth.notConfiguredTitle'), t('auth.notConfiguredBody'));
       return;
     }
 
@@ -52,6 +69,12 @@ export default function SignInScreen() {
             password,
           });
           if (error) throw error;
+          if (!data.session) {
+            // Email confirmation is on: no session until the link is opened.
+            Alert.alert(t('auth.confirmEmailTitle'), t('auth.confirmEmailBody', { email: trimmedEmail }));
+            setMode('signin');
+            return;
+          }
           userId = data.user?.id;
         } else {
           const { data, error } = await supabase.auth.signInWithPassword({
@@ -65,6 +88,7 @@ export default function SignInScreen() {
       signInUser(trimmedEmail, userId);
       if (isSupabaseConfigured) {
         await syncFromSupabase();
+        if (userId) await initPurchases(userId).catch(() => {});
       }
       router.replace('/(tabs)');
     } catch (err) {
@@ -76,24 +100,27 @@ export default function SignInScreen() {
   };
 
   const handleOAuthProvider = async (provider: 'apple' | 'google') => {
+    if (!isSupabaseConfigured) {
+      Alert.alert(
+        t('auth.oauthNeedsConfigTitle'),
+        t('auth.oauthNeedsConfigBody', { provider: provider === 'apple' ? 'Apple' : 'Google' })
+      );
+      return;
+    }
     setLoading(true);
     try {
-      if (isSupabaseConfigured) {
-        const { error } = await supabase.auth.signInWithOAuth({
-          provider,
-          options: { redirectTo: 'mango://auth-callback' },
-        });
-        if (error) throw error;
-        await syncFromSupabase();
-      } else {
-        Alert.alert(
-          t('auth.oauthNeedsConfigTitle'),
-          t('auth.oauthNeedsConfigBody', { provider: provider === 'apple' ? 'Apple' : 'Google' })
-        );
-        return;
-      }
+      if (provider === 'apple') await signInWithApple();
+      else await signInWithGoogle();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) throw new Error(t('auth.oauthFailed'));
+      signInUser(user.email ?? '', user.id);
+      await syncFromSupabase();
+      await initPurchases(user.id).catch(() => {});
       router.replace('/(tabs)');
     } catch (err) {
+      if (err instanceof OAuthCancelled) return;
       const msg = err instanceof Error ? err.message : t('auth.oauthFailed');
       Alert.alert(t('auth.signInErrorTitle'), msg);
     } finally {
@@ -192,18 +219,22 @@ export default function SignInScreen() {
               <View style={styles.dividerLine} />
             </View>
 
-            <Pressable
-              style={styles.oauthButtonApple}
-              onPress={() => {
-                void handleOAuthProvider('apple');
-              }}
-            >
-              <Ionicons name="logo-apple" size={20} color="#FFFFFF" />
-              <Text style={styles.oauthTextApple}>{t('auth.continueApple')}</Text>
-            </Pressable>
+            {showApple && (
+              <Pressable
+                style={styles.oauthButtonApple}
+                disabled={loading}
+                onPress={() => {
+                  void handleOAuthProvider('apple');
+                }}
+              >
+                <Ionicons name="logo-apple" size={20} color="#FFFFFF" />
+                <Text style={styles.oauthTextApple}>{t('auth.continueApple')}</Text>
+              </Pressable>
+            )}
 
             <Pressable
               style={styles.oauthButtonGoogle}
+              disabled={loading}
               onPress={() => {
                 void handleOAuthProvider('google');
               }}

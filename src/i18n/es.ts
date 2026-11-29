@@ -327,4 +327,8 @@ export const es: Record<keyof typeof en, string> = {
   'srev.importN': "Importar {count} transacciones verificadas",
   'lock.prompt': "Desbloquea Mango para ver tus finanzas",
   'lock.passcode': "Usar código",
+  'auth.confirmEmailTitle': "Revisa tu correo",
+  'auth.confirmEmailBody': "Enviamos un enlace de confirmación a {email}. Ábrelo y luego vuelve para iniciar sesión.",
+  'auth.notConfiguredTitle': "Inicio de sesión no disponible",
+  'auth.notConfiguredBody': "A esta versión le falta su configuración de servidor. Actualiza la app o contacta a soporte.",
 };
