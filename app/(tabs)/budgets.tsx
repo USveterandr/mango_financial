@@ -16,8 +16,11 @@ import { useMangoStore } from '@/stores/useMangoStore';
 import { formatMoney, toCents } from '@/core/money/money';
 import { detectRecurringBills } from '@/core/parsers/recurringDetector';
 import { MANGO_COLORS } from '@/constants/theme';
+import { useT, useSystemName, type TKey } from '@/i18n';
 
 export default function BudgetsAndReportsScreen() {
+  const t = useT();
+  const sysName = useSystemName();
   const categories = useMangoStore((s) => s.categories);
   const transactions = useMangoStore((s) => s.transactions);
   const budgets = useMangoStore((s) => s.budgets);
@@ -112,12 +115,14 @@ export default function BudgetsAndReportsScreen() {
       setEditingCategoryId(null);
       setNewLimitInput('');
     } catch {
-      Alert.alert('Invalid Amount', 'Enter a positive monthly budget amount.');
+      Alert.alert(t('bud.invalidTitle'), t('bud.invalidBody'));
     }
   };
 
   const handleExportCsv = async () => {
     try {
+      // Spreadsheet apps run cells that start with = + - @ as formulas; neutralise them.
+      const safe = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
       const header = 'Date,Merchant,Kind,Category,Amount,Tax,Currency\n';
       const rows = filteredTransactions
         .map((tx) => {
@@ -125,7 +130,7 @@ export default function BudgetsAndReportsScreen() {
             categories.find((c) => c.id === tx.category_id)?.name ?? 'Uncategorized';
           const amt = (tx.amount_cents / 100).toFixed(2);
           const tax = (tx.tax_cents / 100).toFixed(2);
-          return `${tx.transaction_date},"${tx.merchant_name.replace(/"/g, '""')}",${tx.kind},"${cat}",${amt},${tax},${tx.currency}`;
+          return `${tx.transaction_date},"${safe(tx.merchant_name).replace(/"/g, '""')}",${tx.kind},"${safe(cat).replace(/"/g, '""')}",${amt},${tax},${tx.currency}`;
         })
         .join('\n');
 
@@ -135,29 +140,31 @@ export default function BudgetsAndReportsScreen() {
       if (canShare) {
         await Sharing.shareAsync(fileUri, { mimeType: 'text/csv' });
       } else {
-        Alert.alert('CSV Exported', `Saved ${filteredTransactions.length} rows to ${fileUri}`);
+        Alert.alert(t('bud.csvExported'), t('bud.csvSaved', { count: filteredTransactions.length, path: fileUri }));
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Export failed';
-      Alert.alert('Export Notice', msg);
+      const msg = err instanceof Error ? err.message : t('bud.exportFailed');
+      Alert.alert(t('bud.exportNotice'), msg);
     }
   };
 
   const handleExportPdfReport = async () => {
+    const esc = (v: string) =>
+      v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     try {
       const rowsHtml = filteredTransactions
         .map(
           (tx) =>
-            `<tr><td>${tx.transaction_date}</td><td>${tx.merchant_name}</td><td>${tx.kind.toUpperCase()}</td><td>${formatMoney(tx.amount_cents, tx.currency)}</td></tr>`
+            `<tr><td>${esc(tx.transaction_date)}</td><td>${esc(tx.merchant_name)}</td><td>${t(`kind.${tx.kind}` as TKey)}</td><td>${esc(formatMoney(tx.amount_cents, tx.currency))}</td></tr>`
         )
         .join('');
 
       const html = `
         <html>
           <body style="font-family: -apple-system, Helvetica, sans-serif; padding: 24px;">
-            <h1>Mango Monthly Financial Report (${currentYearMonth})</h1>
+            <h1>${esc(t('bud.pdfTitle', { month: currentYearMonth }))}</h1>
             <table border="1" cellpadding="8" cellspacing="0" width="100%">
-              <thead><tr><th>Date</th><th>Merchant</th><th>Type</th><th>Amount</th></tr></thead>
+              <thead><tr><th>${t('bud.colDate')}</th><th>${t('bud.colMerchant')}</th><th>${t('bud.colType')}</th><th>${t('bud.colAmount')}</th></tr></thead>
               <tbody>${rowsHtml}</tbody>
             </table>
           </body>
@@ -168,11 +175,11 @@ export default function BudgetsAndReportsScreen() {
       if (canShare) {
         await Sharing.shareAsync(uri, { mimeType: 'application/pdf' });
       } else {
-        Alert.alert('PDF Generated', `Report saved at ${uri}`);
+        Alert.alert(t('bud.pdfGenerated'), t('bud.pdfSaved', { path: uri }));
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'PDF generation failed';
-      Alert.alert('PDF Export Notice', msg);
+      const msg = err instanceof Error ? err.message : t('bud.pdfFailed');
+      Alert.alert(t('bud.pdfNotice'), msg);
     }
   };
 
@@ -187,13 +194,17 @@ export default function BudgetsAndReportsScreen() {
             color={MANGO_COLORS.warningAmber}
           />
           <View style={styles.alertTextCol}>
-            <Text style={styles.alertTitle}>Budget Threshold Alerts Active</Text>
+            <Text style={styles.alertTitle}>{t('bud.alertsActive')}</Text>
             {budgetProgressRows
               .filter((r) => r.alertStatus !== 'none')
               .map((r) => (
                 <Text key={r.category.id} style={styles.alertItem}>
-                  • {r.category.name}: {Math.round(r.ratio * 100)}% used (
-                  {formatMoney(r.spentCents)} of {formatMoney(r.limitCents)})
+                  {t('bud.alertItem', {
+                    category: sysName(r.category.name),
+                    pct: Math.round(r.ratio * 100),
+                    spent: formatMoney(r.spentCents),
+                    limit: formatMoney(r.limitCents),
+                  })}
                 </Text>
               ))}
           </View>
@@ -202,10 +213,10 @@ export default function BudgetsAndReportsScreen() {
 
       {/* Monthly Category Budgets */}
       <Text style={styles.sectionTitle}>
-        Monthly Category Budgets ({currentYearMonth})
+        {t('bud.monthlyTitle', { month: currentYearMonth })}
       </Text>
       <Text style={styles.sectionSub}>
-        Automatic alerts trigger at 80% (Amber) and 100% (Rose). Tap any category to set or adjust its monthly limit.
+        {t('bud.monthlySub')}
       </Text>
 
       {budgetProgressRows.map(({ category, spentCents, limitCents, ratio, alertStatus }) => {
@@ -236,21 +247,21 @@ export default function BudgetsAndReportsScreen() {
                   size={18}
                   color={category.color}
                 />
-                <Text style={styles.budgetName}>{category.name}</Text>
+                <Text style={styles.budgetName}>{sysName(category.name)}</Text>
                 {alertStatus === 'warning_80' && (
                   <View style={styles.badge80}>
-                    <Text style={styles.badge80Text}>80%+ ALERT</Text>
+                    <Text style={styles.badge80Text}>{t('bud.badge80')}</Text>
                   </View>
                 )}
                 {alertStatus === 'critical_100' && (
                   <View style={styles.badge100}>
-                    <Text style={styles.badge100Text}>100% LIMIT</Text>
+                    <Text style={styles.badge100Text}>{t('bud.badge100')}</Text>
                   </View>
                 )}
               </View>
               <Text style={styles.budgetAmounts}>
                 {formatMoney(spentCents)} /{' '}
-                {limitCents > 0 ? formatMoney(limitCents) : 'Set Limit'}
+                {limitCents > 0 ? formatMoney(limitCents) : t('bud.setLimit')}
               </Text>
             </Pressable>
 
@@ -269,7 +280,7 @@ export default function BudgetsAndReportsScreen() {
                   value={newLimitInput}
                   onChangeText={setNewLimitInput}
                   keyboardType="decimal-pad"
-                  placeholder="Monthly limit ($)"
+                  placeholder={t('bud.limitPlaceholder')}
                   placeholderTextColor={MANGO_COLORS.textMuted}
                   style={styles.budgetInput}
                 />
@@ -277,7 +288,7 @@ export default function BudgetsAndReportsScreen() {
                   style={styles.saveLimitBtn}
                   onPress={() => handleSaveBudgetLimit(category.id)}
                 >
-                  <Text style={styles.saveLimitText}>Save</Text>
+                  <Text style={styles.saveLimitText}>{t('bud.save')}</Text>
                 </Pressable>
               </View>
             )}
@@ -287,12 +298,12 @@ export default function BudgetsAndReportsScreen() {
 
       {/* Detected Recurring Bills & Subscriptions */}
       <Text style={[styles.sectionTitle, { marginTop: 18 }]}>
-        Recurring Bills & Subscriptions Detected
+        {t('bud.recurringTitle')}
       </Text>
       {recurringBills.length === 0 ? (
         <View style={styles.reportCard}>
           <Text style={styles.sectionSub}>
-            No recurring bills detected yet. As you scan receipts or import statements across multiple billing cycles, Mango will automatically surface recurring subscriptions here.
+            {t('bud.recurringEmpty')}
           </Text>
         </View>
       ) : (
@@ -308,7 +319,7 @@ export default function BudgetsAndReportsScreen() {
             <View style={styles.recurringMain}>
               <Text style={styles.recurringName}>{bill.displayMerchant}</Text>
               <Text style={styles.recurringMeta}>
-                {bill.cadence.toUpperCase()} • Next due ~{bill.nextDueDate}
+                {t('bud.nextDue', { cadence: t(`cadence.${bill.cadence}` as TKey), date: bill.nextDueDate })}
               </Text>
             </View>
             <View style={styles.recurringRight}>
@@ -317,7 +328,7 @@ export default function BudgetsAndReportsScreen() {
               </Text>
               {bill.amountVarianceCents > 0 && (
                 <Text style={styles.varianceNote}>
-                  ±{formatMoney(bill.amountVarianceCents)} variance
+                  {t('bud.variance', { amount: formatMoney(bill.amountVarianceCents) })}
                 </Text>
               )}
             </View>
@@ -327,12 +338,12 @@ export default function BudgetsAndReportsScreen() {
 
       {/* Monthly Report: Top Merchants */}
       <Text style={[styles.sectionTitle, { marginTop: 18 }]}>
-        Monthly Spending Report — Top Merchants
+        {t('bud.topTitle')}
       </Text>
       <View style={styles.reportCard}>
         {topMerchants.length === 0 ? (
           <Text style={styles.sectionSub}>
-            Scan a receipt, upload a statement, or add a transaction to see your top merchants for {currentYearMonth}.
+            {t('bud.topEmpty', { month: currentYearMonth })}
           </Text>
         ) : (
           topMerchants.map((item, idx) => (
@@ -349,12 +360,12 @@ export default function BudgetsAndReportsScreen() {
 
       {/* Search, Filter & Export (CSV & PDF) */}
       <Text style={[styles.sectionTitle, { marginTop: 18 }]}>
-        Search, Filter & Export Ledger
+        {t('bud.searchTitle')}
       </Text>
       <TextInput
         value={searchQuery}
         onChangeText={setSearchQuery}
-        placeholder="Search merchant, category, or YYYY-MM-DD..."
+        placeholder={t('bud.searchPlaceholder')}
         placeholderTextColor={MANGO_COLORS.textMuted}
         style={styles.searchInput}
       />
@@ -375,7 +386,7 @@ export default function BudgetsAndReportsScreen() {
                 filterKind === k && styles.filterPillTextActive,
               ]}
             >
-              {k.toUpperCase()}
+              {t(`kind.${k}` as TKey)}
             </Text>
           </Pressable>
         ))}
@@ -394,7 +405,7 @@ export default function BudgetsAndReportsScreen() {
             color={MANGO_COLORS.bgPrimary}
           />
           <Text style={styles.exportBtnText}>
-            Export CSV ({filteredTransactions.length})
+            {t('bud.exportCsv', { count: filteredTransactions.length })}
           </Text>
         </Pressable>
 
@@ -409,7 +420,7 @@ export default function BudgetsAndReportsScreen() {
             size={18}
             color={MANGO_COLORS.textPrimary}
           />
-          <Text style={styles.exportPdfText}>Export PDF Report</Text>
+          <Text style={styles.exportPdfText}>{t('bud.exportPdf')}</Text>
         </Pressable>
       </View>
     </ScrollView>

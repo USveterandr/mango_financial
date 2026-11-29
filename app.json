@@ -20,7 +20,8 @@
         "NSCameraUsageDescription": "Mango uses your camera to scan paper receipts, bills, invoices, and bank statements so you don't have to type transactions by hand.",
         "NSPhotoLibraryUsageDescription": "Mango accesses your photo library when you choose to import receipt photos or statement images.",
         "NSFaceIDUsageDescription": "Mango uses Face ID to lock and protect your financial data when the app is in the background.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleAllowMixedLocalizations": true
       }
     },
     "android": {
@@ -57,10 +58,14 @@
         {
           "cameraPermission": "Mango uses the camera to auto-detect document edges and remove shadows when scanning receipts."
         }
-      ]
+      ],
+      "expo-localization"
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "locales": {
+      "es": "./locales/es.json"
     }
   }
 }

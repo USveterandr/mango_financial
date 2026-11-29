@@ -2,6 +2,7 @@ import { useEffect, useCallback } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useMangoStore } from '@/stores/useMangoStore';
+import { t } from '@/i18n';
 
 /**
  * Enforces the two non-negotiable store & security requirements:
@@ -34,9 +35,9 @@ export function useBiometricAppLock() {
       }
 
       const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: 'Unlock Mango to view your finances',
-        fallbackLabel: 'Use Passcode',
-        cancelLabel: 'Cancel',
+        promptMessage: t('lock.prompt'),
+        fallbackLabel: t('lock.passcode'),
+        cancelLabel: t('common.cancel'),
         disableDeviceFallback: false,
       });
 

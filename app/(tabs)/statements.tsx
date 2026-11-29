@@ -26,9 +26,12 @@ import {
 import { proposeCategoryForMerchant } from '@/core/categorizer/categorizer';
 import { supabase, isSupabaseConfigured } from '@/services/supabase';
 import { MANGO_COLORS } from '@/constants/theme';
+import { useT, useSystemName } from '@/i18n';
 
 export default function StatementsScreen() {
   const router = useRouter();
+  const t = useT();
+  const sysName = useSystemName();
   const accounts = useMangoStore((s) => s.accounts);
   const categories = useMangoStore((s) => s.categories);
   const transactions = useMangoStore((s) => s.transactions);
@@ -84,7 +87,7 @@ export default function StatementsScreen() {
         confidence: row.confidence,
         isUncertainAmount: row.isUncertainAmount,
         isDuplicate: dup.isDuplicate,
-        duplicateReason: dup.reason,
+        duplicateReason: dup.reasonKey ? t(dup.reasonKey, dup.reasonParams) : dup.reason,
         isSelfTransfer: transfer.isSelfTransfer,
         transferTargetAccountId: transfer.targetAccountId,
         selected: !dup.isDuplicate,
@@ -129,10 +132,7 @@ export default function StatementsScreen() {
             : parseCsvStatement(content);
 
         if (parsed.rows.length === 0) {
-          Alert.alert(
-            'No Transactions Found',
-            'Could not find valid transaction rows in this file. Verify it is a standard CSV or OFX/QFX statement.'
-          );
+          Alert.alert(t('stm.noRowsTitle'), t('stm.noRowsBody'));
           return;
         }
         buildDraftRowsAndNavigate(parsed.rows);
@@ -156,6 +156,14 @@ export default function StatementsScreen() {
         );
 
         if (error) {
+          const status = (error as { context?: { status?: number } }).context?.status;
+          if (status === 402) {
+            Alert.alert(t('scan.limitTitleShort'), t('scan.limitBodyShort'), [
+              { text: t('common.notNow'), style: 'cancel' },
+              { text: t('scan.viewPlans'), onPress: () => router.push('/paywall') },
+            ]);
+            return;
+          }
           throw new Error(error.message);
         }
 
@@ -170,16 +178,16 @@ export default function StatementsScreen() {
           | undefined;
 
         if (cloudTxList && cloudTxList.length > 0) {
-          const mappedRows: ParsedStatementRow[] = cloudTxList.map((t) => ({
+          const mappedRows: ParsedStatementRow[] = cloudTxList.map((c) => ({
             externalId: null,
-            transactionDate: t.date,
-            merchantName: t.description,
-            description: t.description,
-            amountCents: Math.abs(t.amountCents),
-            kind: t.amountCents < 0 ? 'expense' : 'income',
+            transactionDate: c.date,
+            merchantName: c.description,
+            description: c.description,
+            amountCents: Math.abs(c.amountCents),
+            kind: c.amountCents < 0 ? 'expense' : 'income',
             runningBalanceCents: null,
-            confidence: t.confidence ?? 0.92,
-            isUncertainAmount: Boolean(t.isUncertainAmount),
+            confidence: c.confidence ?? 0.92,
+            isUncertainAmount: Boolean(c.isUncertainAmount),
           }));
           buildDraftRowsAndNavigate(mappedRows);
           return;
@@ -194,13 +202,10 @@ export default function StatementsScreen() {
         return;
       }
 
-      Alert.alert(
-        'Cloud OCR Backend Required for Scanned PDFs',
-        'CSV and OFX/QFX statements are parsed directly on your phone. To read scanned PDF or photo statements with Gemini 2.5 Flash/Pro, connect your Supabase project and deploy the process-document Edge Function.'
-      );
+      Alert.alert(t('stm.cantReadTitle'), t('stm.cantReadBody'));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to read statement';
-      Alert.alert('Statement Import Error', msg);
+      const msg = err instanceof Error ? err.message : t('stm.errorFallback');
+      Alert.alert(t('stm.errorTitle'), msg);
     } finally {
       setIsReadingFile(false);
     }
@@ -215,11 +220,11 @@ export default function StatementsScreen() {
           color={MANGO_COLORS.incomeEmerald}
         />
         <Text style={styles.securityText}>
-          No Bank Passwords Required: Upload PDF, CSV, OFX/QFX, or photo statements directly. Self-transfers between your accounts are automatically paired so they never inflate income or spending.
+          {t('stm.banner')}
         </Text>
       </View>
 
-      <Text style={styles.label}>1. Select Destination Account</Text>
+      <Text style={styles.label}>{t('stm.selectAccount')}</Text>
       <View style={styles.accountChips}>
         {accounts.map((acc) => (
           <Pressable
@@ -236,7 +241,7 @@ export default function StatementsScreen() {
                 selectedAccountId === acc.id && styles.accountChipTextActive,
               ]}
             >
-              {acc.name}
+              {sysName(acc.name)}
             </Text>
           </Pressable>
         ))}
@@ -249,15 +254,15 @@ export default function StatementsScreen() {
           color={MANGO_COLORS.mangoAmber}
         />
         <Text style={styles.uploadTitle}>
-          Import Bank or Credit Card Statement
+          {t('stm.importTitle')}
         </Text>
         <Text style={styles.uploadDesc}>
-          Supports CSV and OFX/QFX (instant on-device parsing) as well as PDF and photo statements (native PDF text layer + Gemini 2.5 Flash/Pro OCR).
+          {t('stm.importDesc')}
         </Text>
         {isReadingFile ? (
           <View style={styles.readingRow}>
             <ActivityIndicator size="small" color={MANGO_COLORS.mangoAmber} />
-            <Text style={styles.readingText}>Parsing statement rows...</Text>
+            <Text style={styles.readingText}>{t('stm.parsing')}</Text>
           </View>
         ) : (
           <Pressable
@@ -272,7 +277,7 @@ export default function StatementsScreen() {
               color={MANGO_COLORS.bgPrimary}
             />
             <Text style={styles.uploadBtnText}>
-              Choose PDF, CSV, OFX, or Photo
+              {t('stm.choose')}
             </Text>
           </Pressable>
         )}

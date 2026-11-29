@@ -1,0 +1,6 @@
+{
+  "CFBundleDisplayName": "Mango",
+  "NSCameraUsageDescription": "Mango usa tu cámara para escanear recibos, facturas y estados de cuenta en papel, para que no tengas que capturar las transacciones a mano.",
+  "NSPhotoLibraryUsageDescription": "Mango accede a tu galería cuando decides importar fotos de recibos o imágenes de estados de cuenta.",
+  "NSFaceIDUsageDescription": "Mango usa Face ID para bloquear y proteger tus datos financieros cuando la app está en segundo plano."
+}

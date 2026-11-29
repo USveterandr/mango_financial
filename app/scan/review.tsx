@@ -15,9 +15,12 @@ import { useMangoStore } from '@/stores/useMangoStore';
 import { fromCents, toCents } from '@/core/money/money';
 import { detectDuplicateTransaction } from '@/core/deduplication/deduplication';
 import { MANGO_COLORS } from '@/constants/theme';
+import { useT, useSystemName } from '@/i18n';
 
 export default function ScanReviewScreen() {
   const router = useRouter();
+  const t = useT();
+  const sysName = useSystemName();
   const draft = useMangoStore((s) => s.activeScanDraft);
   const categories = useMangoStore((s) => s.categories);
   const accounts = useMangoStore((s) => s.accounts);
@@ -75,9 +78,9 @@ export default function ScanReviewScreen() {
   if (!draft) {
     return (
       <View style={styles.emptyState}>
-        <Text style={styles.emptyText}>No scanned document in review queue.</Text>
+        <Text style={styles.emptyText}>{t('rev.empty')}</Text>
         <Pressable style={styles.backBtn} onPress={() => router.back()}>
-          <Text style={styles.backBtnText}>Return to Scanner</Text>
+          <Text style={styles.backBtnText}>{t('rev.backToScanner')}</Text>
         </Pressable>
       </View>
     );
@@ -85,10 +88,7 @@ export default function ScanReviewScreen() {
 
   const handleConfirmAndSave = () => {
     if (hasUncertainAmount && !userConfirmedUncertainAmount) {
-      Alert.alert(
-        'Confirm Uncertain Amount',
-        'One or more digits in the total amount had low OCR confidence. Please verify the highlighted amount against the receipt and tap "I Confirm This Amount" before saving.'
-      );
+      Alert.alert(t('rev.confirmUncertainTitle'), t('rev.confirmUncertainBody'));
       return;
     }
 
@@ -107,7 +107,7 @@ export default function ScanReviewScreen() {
         tax_cents: taxCents,
         currency: draft.currency,
         merchant_name: merchantName.trim(),
-        description: `Scanned via ${draft.ocrLayerUsed}`,
+        description: t('rev.scannedVia', { layer: draft.ocrLayerUsed }),
         transaction_date: transactionDate,
         transfer_peer_tx_id: null,
         transfer_target_account_id: null,
@@ -125,11 +125,15 @@ export default function ScanReviewScreen() {
 
     if (duplicateCheck.isDuplicate) {
       Alert.alert(
-        'Duplicate Receipt Warning',
-        `${duplicateCheck.reason}. Save a second copy anyway?`,
+        t('rev.dupTitle'),
+        t('rev.dupAsk', {
+          reason: duplicateCheck.reasonKey
+            ? t(duplicateCheck.reasonKey, duplicateCheck.reasonParams)
+            : (duplicateCheck.reason ?? ''),
+        }),
         [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Save Duplicate', style: 'destructive', onPress: commitSave },
+          { text: t('common.cancel'), style: 'cancel' },
+          { text: t('rev.saveDuplicate'), style: 'destructive', onPress: commitSave },
         ]
       );
       return;
@@ -149,7 +153,7 @@ export default function ScanReviewScreen() {
               size={16}
               color={MANGO_COLORS.mangoAmber}
             />
-            <Text style={styles.paneHeaderTitle}>Original Document</Text>
+            <Text style={styles.paneHeaderTitle}>{t('rev.original')}</Text>
             <Text style={styles.layerBadge}>{draft.ocrLayerUsed}</Text>
           </View>
           <Image
@@ -164,8 +168,12 @@ export default function ScanReviewScreen() {
           <View style={styles.duplicateBanner}>
             <Ionicons name="copy-outline" size={20} color={MANGO_COLORS.expenseRose} />
             <View style={styles.bannerTextWrap}>
-              <Text style={styles.duplicateTitle}>Possible Duplicate Detected</Text>
-              <Text style={styles.duplicateDesc}>{duplicateCheck.reason}</Text>
+              <Text style={styles.duplicateTitle}>{t('dup.title')}</Text>
+              <Text style={styles.duplicateDesc}>
+                {duplicateCheck.reasonKey
+                  ? t(duplicateCheck.reasonKey, duplicateCheck.reasonParams)
+                  : duplicateCheck.reason}
+              </Text>
             </View>
           </View>
         )}
@@ -180,10 +188,10 @@ export default function ScanReviewScreen() {
             />
             <View style={styles.bannerTextWrap}>
               <Text style={styles.uncertainTitle}>
-                Uncertain Digit in Total Amount
+                {t('rev.uncertainTitle')}
               </Text>
               <Text style={styles.uncertainDesc}>
-                Mango never silently guesses an uncertain amount. Please check the receipt above and confirm the total below.
+                {t('rev.uncertainDesc')}
               </Text>
               <Pressable
                 style={[
@@ -205,8 +213,8 @@ export default function ScanReviewScreen() {
                 />
                 <Text style={styles.confirmUncertainText}>
                   {userConfirmedUncertainAmount
-                    ? 'Amount Confirmed by You'
-                    : 'I Confirm This Amount Is Correct'}
+                    ? t('rev.confirmed')
+                    : t('rev.confirmAmount')}
                 </Text>
               </Pressable>
             </View>
@@ -216,9 +224,9 @@ export default function ScanReviewScreen() {
         {/* Extracted Fields Pane */}
         <View style={styles.fieldsCard}>
           <View style={styles.fieldLabelRow}>
-            <Text style={styles.fieldLabel}>Merchant / Payee</Text>
+            <Text style={styles.fieldLabel}>{t('rev.merchant')}</Text>
             <Text style={styles.confidencePill}>
-              {Math.round((draft.fieldConfidences.merchant ?? 0.9) * 100)}% conf
+              {t('rev.conf', { pct: Math.round((draft.fieldConfidences.merchant ?? 0.9) * 100) })}
             </Text>
           </View>
           <TextInput
@@ -230,14 +238,14 @@ export default function ScanReviewScreen() {
           <View style={styles.twoCol}>
             <View style={styles.col}>
               <View style={styles.fieldLabelRow}>
-                <Text style={styles.fieldLabel}>Total Amount ($)</Text>
+                <Text style={styles.fieldLabel}>{t('rev.total')}</Text>
                 <Text
                   style={[
                     styles.confidencePill,
                     hasUncertainAmount && { color: MANGO_COLORS.warningAmber },
                   ]}
                 >
-                  {Math.round((draft.fieldConfidences.amount ?? 0.9) * 100)}% conf
+                  {t('rev.conf', { pct: Math.round((draft.fieldConfidences.amount ?? 0.9) * 100) })}
                 </Text>
               </View>
               <TextInput
@@ -258,9 +266,9 @@ export default function ScanReviewScreen() {
 
             <View style={styles.col}>
               <View style={styles.fieldLabelRow}>
-                <Text style={styles.fieldLabel}>Tax ($)</Text>
+                <Text style={styles.fieldLabel}>{t('dash.tax2')}</Text>
                 <Text style={styles.confidencePill}>
-                  {Math.round((draft.fieldConfidences.tax ?? 0.9) * 100)}% conf
+                  {t('rev.conf', { pct: Math.round((draft.fieldConfidences.tax ?? 0.9) * 100) })}
                 </Text>
               </View>
               <TextInput
@@ -273,9 +281,9 @@ export default function ScanReviewScreen() {
           </View>
 
           <View style={styles.fieldLabelRow}>
-            <Text style={styles.fieldLabel}>Date (YYYY-MM-DD)</Text>
+            <Text style={styles.fieldLabel}>{t('dash.date')}</Text>
             <Text style={styles.confidencePill}>
-              {Math.round((draft.fieldConfidences.date ?? 0.95) * 100)}% conf
+              {t('rev.conf', { pct: Math.round((draft.fieldConfidences.date ?? 0.95) * 100) })}
             </Text>
           </View>
           <TextInput
@@ -285,7 +293,7 @@ export default function ScanReviewScreen() {
           />
 
           <Text style={[styles.fieldLabel, { marginTop: 10 }]}>
-            1-Tap Category (Auto-learns for future scans)
+            {t('rev.category')}
           </Text>
           <View style={styles.chipWrap}>
             {categories
@@ -305,14 +313,14 @@ export default function ScanReviewScreen() {
                       categoryId === cat.id && styles.choiceChipTextActive,
                     ]}
                   >
-                    {cat.name}
+                    {sysName(cat.name)}
                   </Text>
                 </Pressable>
               ))}
           </View>
 
           <Text style={[styles.fieldLabel, { marginTop: 12 }]}>
-            File Under Account
+            {t('rev.fileUnder')}
           </Text>
           <View style={styles.chipWrap}>
             {accounts.map((acc) => (
@@ -330,7 +338,7 @@ export default function ScanReviewScreen() {
                     accountId === acc.id && styles.choiceChipTextActive,
                   ]}
                 >
-                  {acc.name}
+                  {sysName(acc.name)}
                 </Text>
               </Pressable>
             ))}
@@ -343,7 +351,7 @@ export default function ScanReviewScreen() {
               color={MANGO_COLORS.bgPrimary}
             />
             <Text style={styles.saveBtnText}>
-              Confirm & File Transaction
+              {t('rev.save')}
             </Text>
           </Pressable>
         </View>

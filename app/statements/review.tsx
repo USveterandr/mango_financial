@@ -12,9 +12,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useMangoStore } from '@/stores/useMangoStore';
 import { formatMoney } from '@/core/money/money';
 import { MANGO_COLORS } from '@/constants/theme';
+import { useT, useSystemName } from '@/i18n';
 
 export default function StatementBulkReviewScreen() {
   const router = useRouter();
+  const t = useT();
+  const sysName = useSystemName();
   const rows = useMangoStore((s) => s.activeStatementDrafts);
   const categories = useMangoStore((s) => s.categories);
   const toggleRow = useMangoStore((s) => s.toggleStatementDraftRow);
@@ -31,19 +34,19 @@ export default function StatementBulkReviewScreen() {
   const handleImportSelected = () => {
     if (unconfirmedUncertainRows.length > 0) {
       Alert.alert(
-        'Confirm Uncertain Amounts First',
-        `There ${
-          unconfirmedUncertainRows.length === 1 ? 'is 1 row' : `are ${unconfirmedUncertainRows.length} rows`
-        } with an ambiguous OCR digit highlighted in amber. Tap "Confirm Amount" on that row before importing.`
+        t('srev.needConfirmTitle'),
+        unconfirmedUncertainRows.length === 1
+          ? t('srev.needConfirmOne')
+          : t('srev.needConfirmMany', { count: unconfirmedUncertainRows.length })
       );
       return;
     }
 
     const imported = commitSelected();
     Alert.alert(
-      'Statement Imported',
-      `Filed ${imported} transactions into your ledger.`,
-      [{ text: 'View Dashboard', onPress: () => router.replace('/(tabs)') }]
+      t('srev.importedTitle'),
+      t('srev.importedBody', { count: imported }),
+      [{ text: t('srev.viewDashboard'), onPress: () => router.replace('/(tabs)') }]
     );
   };
 
@@ -52,20 +55,20 @@ export default function StatementBulkReviewScreen() {
       {/* Summary Header */}
       <View style={styles.summaryCard}>
         <Text style={styles.summaryTitle}>
-          {rows.length} Statement Rows Parsed
+          {t('srev.parsed', { count: rows.length })}
         </Text>
         <View style={styles.badgeRow}>
           <View style={styles.statPill}>
-            <Text style={styles.statPillText}>{selectedCount} Selected</Text>
+            <Text style={styles.statPillText}>{t('srev.selected', { count: selectedCount })}</Text>
           </View>
           <View style={[styles.statPill, { backgroundColor: MANGO_COLORS.expenseSoft }]}>
             <Text style={[styles.statPillText, { color: MANGO_COLORS.expenseRose }]}>
-              {duplicatesCount} Duplicates Auto-Skipped
+              {t('srev.duplicates', { count: duplicatesCount })}
             </Text>
           </View>
           <View style={[styles.statPill, { backgroundColor: MANGO_COLORS.transferSoft }]}>
             <Text style={[styles.statPillText, { color: MANGO_COLORS.transferBlue }]}>
-              {transfersCount} Self-Transfers Paired
+              {t('srev.transfers', { count: transfersCount })}
             </Text>
           </View>
         </View>
@@ -96,7 +99,7 @@ export default function StatementBulkReviewScreen() {
               <View style={styles.rowMain}>
                 <Text style={styles.rowMerchant}>{row.merchantName}</Text>
                 <Text style={styles.rowMeta}>
-                  {row.transactionDate} • {cat?.name ?? 'Category'}
+                  {row.transactionDate} • {cat ? sysName(cat.name) : t('srev.categoryFallback')}
                 </Text>
               </View>
               <Text
@@ -126,7 +129,7 @@ export default function StatementBulkReviewScreen() {
                   color={MANGO_COLORS.expenseRose}
                 />
                 <Text style={styles.inlineWarningText}>
-                  Duplicate skipped automatically ({row.duplicateReason})
+                  {t('srev.dupSkipped', { reason: row.duplicateReason ?? '' })}
                 </Text>
               </View>
             )}
@@ -140,7 +143,7 @@ export default function StatementBulkReviewScreen() {
                   color={MANGO_COLORS.transferBlue}
                 />
                 <Text style={styles.inlineTransferText}>
-                  Internal Transfer: Will not count as income or spending
+                  {t('srev.internal')}
                 </Text>
               </View>
             )}
@@ -160,7 +163,7 @@ export default function StatementBulkReviewScreen() {
                     })
                   }
                 >
-                  <Text style={styles.confirmInlineBtnText}>Confirm Amount</Text>
+                  <Text style={styles.confirmInlineBtnText}>{t('srev.confirmAmount')}</Text>
                 </Pressable>
               </View>
             )}
@@ -175,7 +178,7 @@ export default function StatementBulkReviewScreen() {
           color={MANGO_COLORS.bgPrimary}
         />
         <Text style={styles.commitBtnText}>
-          Import {selectedCount} Verified Transactions
+          {t('srev.importN', { count: selectedCount })}
         </Text>
       </Pressable>
     </ScrollView>
