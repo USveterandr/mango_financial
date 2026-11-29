@@ -127,7 +127,7 @@ const styles = StyleSheet.create({
     backgroundColor: MANGO_COLORS.bgPrimary,
   },
   privacyShield: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: MANGO_COLORS.bgPrimary,
     justifyContent: 'center',
     alignItems: 'center',

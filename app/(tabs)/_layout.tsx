@@ -27,7 +27,7 @@ export default function TabsLayout() {
         options={{
           title: 'Dashboard',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="pie-chart-outline" size={size} color={color} />
+            <Ionicons name="pie-chart-outline" size={size} color={color as string} />
           ),
         }}
       />
@@ -36,7 +36,7 @@ export default function TabsLayout() {
         options={{
           title: 'Scan & Read',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="scan-circle-outline" size={size + 2} color={color} />
+            <Ionicons name="scan-circle-outline" size={size + 2} color={color as string} />
           ),
         }}
       />
@@ -45,7 +45,7 @@ export default function TabsLayout() {
         options={{
           title: 'Statements',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="document-text-outline" size={size} color={color} />
+            <Ionicons name="document-text-outline" size={size} color={color as string} />
           ),
         }}
       />
@@ -54,7 +54,7 @@ export default function TabsLayout() {
         options={{
           title: 'Budgets',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="bar-chart-outline" size={size} color={color} />
+            <Ionicons name="bar-chart-outline" size={size} color={color as string} />
           ),
         }}
       />
@@ -63,7 +63,7 @@ export default function TabsLayout() {
         options={{
           title: 'Vault & Settings',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="shield-half-outline" size={size} color={color} />
+            <Ionicons name="shield-half-outline" size={size} color={color as string} />
           ),
         }}
       />

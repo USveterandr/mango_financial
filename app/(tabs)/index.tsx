@@ -555,7 +555,7 @@ export default function HomeDashboardScreen() {
 
               <Pressable
                 style={styles.saveModalBtn}
-                onPress={handleSubmit(onSubmitManualTransaction)}
+                onPress={() => handleSubmit(onSubmitManualTransaction)()}
               >
                 <Text style={styles.saveModalBtnText}>Save Transaction</Text>
               </Pressable>
