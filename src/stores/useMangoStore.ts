@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { canScan, effectiveTier } from '@/core/plans';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type {
   Account,
@@ -127,7 +128,7 @@ interface MangoAppState {
   setLocked: (locked: boolean) => void;
   setPrivacyShieldVisible: (visible: boolean) => void;
   recordBackgroundTimestamp: (ms: number | null) => void;
-  upgradeToPro: () => void;
+  refreshProfile: () => Promise<void>;
   incrementScanCount: () => boolean;
   deleteAllUserDataAndAccount: () => void;
 
@@ -245,6 +246,8 @@ function buildEmptyProfile(userId = '', email: string | null = null): Profile {
     email,
     default_currency: 'USD',
     subscription_tier: 'free',
+    subscription_expires_at: null,
+    subscription_is_trial: false,
     rc_app_user_id: null,
     monthly_scan_count: 0,
     scan_quota_reset_at: nextMonth.toISOString(),
@@ -362,42 +365,24 @@ export const useMangoStore = create<MangoAppState>()(
       recordBackgroundTimestamp: (ms: number | null) =>
         set({ lastBackgroundedAtMs: ms }),
 
-      upgradeToPro: () => {
+      // Plans are granted only by the server (RevenueCat webhook). This just re-reads the profile.
+      refreshProfile: async () => {
+        if (!isSupabaseConfigured) return;
         const { profile } = get();
-        set({
-          profile: {
-            ...profile,
-            subscription_tier: 'pro',
-            updated_at: new Date().toISOString(),
-          },
-        });
-        if (isSupabaseConfigured && profile.id) {
-          void supabase
-            .from('profiles')
-            .update({ subscription_tier: 'pro' })
-            .eq('id', profile.id);
-        }
+        if (!profile.id) return;
+        const { data } = await supabase.from('profiles').select('*').eq('id', profile.id).single();
+        if (data) set({ profile: data as Profile });
       },
 
+      // Optimistic local gate only. The process-document function is the real, atomic enforcer
+      // and the profile is refreshed from the server after every scan.
       incrementScanCount: () => {
         const { profile } = get();
-        if (profile.subscription_tier === 'free' && profile.monthly_scan_count >= 10) {
-          return false;
-        }
-        const nextCount = profile.monthly_scan_count + 1;
+        const tier = effectiveTier(profile.subscription_tier, profile.subscription_expires_at, Date.now());
+        if (!canScan(tier, profile.monthly_scan_count)) return false;
         set({
-          profile: {
-            ...profile,
-            monthly_scan_count: nextCount,
-            updated_at: new Date().toISOString(),
-          },
+          profile: { ...profile, monthly_scan_count: profile.monthly_scan_count + 1 },
         });
-        if (isSupabaseConfigured && profile.id) {
-          void supabase
-            .from('profiles')
-            .update({ monthly_scan_count: nextCount })
-            .eq('id', profile.id);
-        }
         return true;
       },
 

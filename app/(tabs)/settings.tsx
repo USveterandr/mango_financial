@@ -1,3 +1,4 @@
+import { effectiveTier, scanLimitFor } from '@/core/plans';
 import React from 'react';
 import {
   Alert,
@@ -17,6 +18,7 @@ import { MANGO_COLORS } from '@/constants/theme';
 export default function SettingsAndVaultScreen() {
   const router = useRouter();
   const profile = useMangoStore((s) => s.profile);
+  const tier = effectiveTier(profile.subscription_tier, profile.subscription_expires_at, Date.now());
   const transactions = useMangoStore((s) => s.transactions);
   const accounts = useMangoStore((s) => s.accounts);
   const signOutUser = useMangoStore((s) => s.signOutUser);
@@ -62,9 +64,9 @@ export default function SettingsAndVaultScreen() {
           <View style={styles.profileText}>
             <Text style={styles.email}>{profile.email}</Text>
             <Text style={styles.tierBadge}>
-              {profile.subscription_tier === 'pro'
-                ? 'MANGO PRO (UNLIMITED SCANS)'
-                : `FREE TIER (${profile.monthly_scan_count}/10 SCANS THIS MONTH)`}
+              {tier === 'free'
+                ? `FREE PLAN (${profile.monthly_scan_count}/${scanLimitFor('free')} SCANS THIS MONTH)`
+                : `${tier.toUpperCase()} PLAN${profile.subscription_is_trial ? ' · FREE TRIAL' : ''}`}
             </Text>
           </View>
         </View>
@@ -75,9 +77,7 @@ export default function SettingsAndVaultScreen() {
         >
           <Ionicons name="sparkles" size={18} color={MANGO_COLORS.bgPrimary} />
           <Text style={styles.proBtnText}>
-            {profile.subscription_tier === 'pro'
-              ? 'Manage Mango Pro Subscription'
-              : 'Upgrade to Mango Pro'}
+            {tier === 'free' ? 'View Plans & Start Free Trial' : 'Manage Subscription'}
           </Text>
         </Pressable>
       </View>

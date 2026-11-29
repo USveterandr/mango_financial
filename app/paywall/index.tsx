@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,47 +14,113 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useMangoStore } from '@/stores/useMangoStore';
 import { MANGO_COLORS } from '@/constants/theme';
+import { effectiveTier, SCAN_LIMITS, TRIAL_DAYS, type PaidTier } from '@/core/plans';
+import {
+  initPurchases,
+  loadOffers,
+  purchase,
+  purchasesAvailable,
+  restore,
+  type PlanOffer,
+} from '@/services/purchases';
+
+const TIER_NAMES: Record<PaidTier, string> = {
+  solo: 'Solo',
+  family: 'Family',
+  startup: 'Startup',
+  enterprise: 'Enterprise',
+};
+
+function scansText(tier: PaidTier): string {
+  const limit = SCAN_LIMITS[tier];
+  return limit === null ? 'Unlimited document scans' : `${limit} document scans / month`;
+}
 
 export default function PaywallScreen() {
   const router = useRouter();
   const profile = useMangoStore((s) => s.profile);
-  const upgradeToPro = useMangoStore((s) => s.upgradeToPro);
-  const [selectedPlan, setSelectedPlan] = useState<'annual' | 'monthly'>('annual');
+  const refreshProfile = useMangoStore((s) => s.refreshProfile);
+  const currentTier = effectiveTier(profile.subscription_tier, profile.subscription_expires_at, Date.now());
+
+  const [offers, setOffers] = useState<PlanOffer[]>([]);
+  const [selected, setSelected] = useState<PaidTier | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        if (profile.id) await initPurchases(profile.id);
+        const list = await loadOffers();
+        if (!alive) return;
+        setOffers(list);
+        setSelected(list[0]?.tier ?? null);
+      } catch {
+        // offers stay empty; screen shows the unavailable state
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [profile.id]);
+
+  // The webhook writes the plan a moment after the store confirms; poll briefly for it.
+  const waitForPlan = useCallback(async () => {
+    for (let i = 0; i < 6; i++) {
+      await refreshProfile();
+      const p = useMangoStore.getState().profile;
+      if (effectiveTier(p.subscription_tier, p.subscription_expires_at, Date.now()) !== 'free') return true;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    return false;
+  }, [refreshProfile]);
 
   const handlePurchase = async () => {
+    const offer = offers.find((o) => o.tier === selected);
+    if (!offer || busy) return;
+    setBusy(true);
     try {
-      // Attempt RevenueCat native purchase if configured with API key
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const Purchases = require('react-native-purchases').default;
-      if (Purchases && process.env.EXPO_PUBLIC_REVENUECAT_API_KEY) {
-        const offerings = await Purchases.getOfferings();
-        const pkg =
-          selectedPlan === 'annual'
-            ? offerings?.current?.annual
-            : offerings?.current?.monthly;
-        if (pkg) {
-          await Purchases.purchasePackage(pkg);
-        }
-      }
+      const result = await purchase(offer);
+      if (result === 'cancelled') return;
+      const ok = await waitForPlan();
+      Alert.alert(
+        ok ? 'You are all set' : 'Purchase received',
+        ok
+          ? `Your ${TIER_NAMES[offer.tier]} plan is active.`
+          : 'Your purchase is being confirmed. Your plan will appear shortly; if it does not, tap Restore Purchases.',
+        [{ text: 'Done', onPress: () => router.back() }]
+      );
     } catch {
-      // Continue to activate Mango Pro entitlement
+      Alert.alert('Purchase failed', 'The store could not complete the purchase. You have not been charged.');
+    } finally {
+      setBusy(false);
     }
-
-    upgradeToPro();
-    Alert.alert(
-      'Mango Pro Activated',
-      'Unlimited receipt, bill, and bank statement scans are now unlocked on your account.',
-      [{ text: 'Done', onPress: () => router.back() }]
-    );
   };
 
-  const handleRestorePurchases = () => {
-    upgradeToPro();
-    Alert.alert(
-      'Purchases Restored',
-      'Your Mango Pro subscription has been restored from your App Store / Google Play account.'
-    );
+  const handleRestore = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const found = await restore();
+      if (found) await waitForPlan();
+      Alert.alert(
+        found ? 'Purchases restored' : 'Nothing to restore',
+        found
+          ? 'Your subscription has been restored.'
+          : 'We did not find an active subscription on this App Store / Google Play account.'
+      );
+    } catch {
+      Alert.alert('Restore failed', 'Please try again in a moment.');
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const selectedOffer = offers.find((o) => o.tier === selected);
+  const storeName = Platform.OS === 'ios' ? 'Apple ID' : 'Google Play';
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -59,96 +128,103 @@ export default function PaywallScreen() {
         <View style={styles.iconCircle}>
           <Ionicons name="sparkles" size={34} color={MANGO_COLORS.bgPrimary} />
         </View>
-        <Text style={styles.title}>Upgrade to Mango Pro</Text>
+        <Text style={styles.title}>Choose your Mango plan</Text>
         <Text style={styles.subtitle}>
-          Point your camera at unlimited receipts, bills, invoices, and multi-page bank statements.
+          Start with a {TRIAL_DAYS}-day free trial. Cancel anytime in your {storeName} settings.
         </Text>
       </View>
 
-      <View style={styles.featureList}>
-        {[
-          {
-            title: 'Unlimited Receipt & Bill Scans',
-            desc: 'Free tier includes manual entry + 10 scans/month. Pro unlocks unlimited 3-layer OCR.',
-          },
-          {
-            title: 'Unlimited PDF, CSV & OFX Statement Imports',
-            desc: 'Bulk-import multi-page bank and credit card statements with automatic transfer detection.',
-          },
-          {
-            title: 'Zero Data Training Guarantee',
-            desc: 'All cloud scans run on enterprise paid Gemini / Vertex AI tiers — your documents are never used to train models.',
-          },
-        ].map((f) => (
-          <View key={f.title} style={styles.featureRow}>
-            <Ionicons
-              name="checkmark-circle"
-              size={22}
-              color={MANGO_COLORS.incomeEmerald}
-            />
-            <View style={styles.featureTextCol}>
-              <Text style={styles.featureTitle}>{f.title}</Text>
-              <Text style={styles.featureDesc}>{f.desc}</Text>
-            </View>
-          </View>
-        ))}
-      </View>
+      {loading ? (
+        <ActivityIndicator color={MANGO_COLORS.mangoAmber} style={{ marginVertical: 40 }} />
+      ) : offers.length === 0 ? (
+        <View style={styles.featureList}>
+          <Text style={styles.featureTitle}>Plans are not available right now</Text>
+          <Text style={styles.featureDesc}>
+            {purchasesAvailable()
+              ? 'Check your connection and try again. If you already subscribed, tap Restore Purchases below.'
+              : 'In-app purchases are not configured in this build.'}
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.plansColumn}>
+          {offers.map((o) => (
+            <Pressable
+              key={o.tier}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: selected === o.tier }}
+              style={[styles.planCard, selected === o.tier && styles.planCardActive]}
+              onPress={() => setSelected(o.tier)}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.planName}>{TIER_NAMES[o.tier]}</Text>
+                <Text style={styles.planSub}>{scansText(o.tier)}</Text>
+                {o.trialDays ? (
+                  <Text style={styles.saveTag}>{o.trialDays}-DAY FREE TRIAL</Text>
+                ) : null}
+              </View>
+              <Text style={styles.planPrice}>{o.priceString} / month</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
 
-      <View style={styles.plansRow}>
+      {offers.length > 0 && (
         <Pressable
-          style={[
-            styles.planCard,
-            selectedPlan === 'annual' && styles.planCardActive,
-          ]}
-          onPress={() => setSelectedPlan('annual')}
+          style={[styles.subscribeBtn, (busy || !selectedOffer) && { opacity: 0.6 }]}
+          disabled={busy || !selectedOffer}
+          onPress={() => {
+            void handlePurchase();
+          }}
         >
-          <Text style={styles.saveTag}>SAVE 37%</Text>
-          <Text style={styles.planName}>Annual Pro</Text>
-          <Text style={styles.planPrice}>$44.99 / year</Text>
-          <Text style={styles.planSub}>($3.75 / month, billed annually)</Text>
+          {busy ? (
+            <ActivityIndicator color={MANGO_COLORS.bgPrimary} />
+          ) : (
+            <Text style={styles.subscribeBtnText}>
+              {currentTier === selected
+                ? 'Current plan'
+                : selectedOffer?.trialDays
+                  ? `Start ${selectedOffer.trialDays}-day free trial`
+                  : 'Subscribe'}
+            </Text>
+          )}
         </Pressable>
-
-        <Pressable
-          style={[
-            styles.planCard,
-            selectedPlan === 'monthly' && styles.planCardActive,
-          ]}
-          onPress={() => setSelectedPlan('monthly')}
-        >
-          <Text style={styles.planName}>Monthly Pro</Text>
-          <Text style={styles.planPrice}>$5.99 / month</Text>
-          <Text style={styles.planSub}>Cancel anytime in Store settings</Text>
-        </Pressable>
-      </View>
-
-      <Pressable
-        style={styles.subscribeBtn}
-        onPress={() => {
-          void handlePurchase();
-        }}
-      >
-        <Text style={styles.subscribeBtnText}>
-          {profile.subscription_tier === 'pro'
-            ? 'Mango Pro Active'
-            : selectedPlan === 'annual'
-              ? 'Continue with Annual ($44.99/yr)'
-              : 'Continue with Monthly ($5.99/mo)'}
-        </Text>
-      </Pressable>
+      )}
 
       <View style={styles.footerLinks}>
-        <Pressable onPress={handleRestorePurchases}>
+        <Pressable onPress={() => void handleRestore()}>
           <Text style={styles.footerLinkText}>Restore Purchases</Text>
         </Pressable>
         <Text style={styles.dot}>•</Text>
         <Pressable onPress={() => router.push('/legal/privacy')}>
-          <Text style={styles.footerLinkText}>Terms & Privacy Policy</Text>
+          <Text style={styles.footerLinkText}>Privacy Policy</Text>
+        </Pressable>
+        <Text style={styles.dot}>•</Text>
+        <Pressable onPress={() => router.push('/legal/terms')}>
+          <Text style={styles.footerLinkText}>Terms</Text>
         </Pressable>
       </View>
 
       <Text style={styles.disclosure}>
-        Subscriptions auto-renew unless cancelled at least 24 hours before the end of the current period in your Apple ID or Google Play account settings.
+        {selectedOffer?.trialDays
+          ? `Free for ${selectedOffer.trialDays} days, then ${selectedOffer.priceString} per month. `
+          : ''}
+        Payment is charged to your {storeName} account at confirmation of purchase (after any free
+        trial). The subscription renews automatically unless cancelled at least 24 hours before the
+        end of the current period. Manage or cancel in your {storeName} account settings.
       </Text>
+      <Pressable
+        onPress={() => {
+          void Linking.openURL(
+            Platform.OS === 'ios'
+              ? 'https://apps.apple.com/account/subscriptions'
+              : 'https://play.google.com/store/account/subscriptions'
+          );
+        }}
+      >
+        <Text style={[styles.footerLinkText, { textAlign: 'center', marginTop: 8 }]}>
+          Manage subscription
+        </Text>
+      </Pressable>
     </ScrollView>
   );
 }
@@ -200,8 +276,12 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginTop: 2,
   },
-  plansRow: { gap: 12, marginBottom: 20 },
+  plansColumn: { gap: 12, marginBottom: 20 },
   planCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 64,
     backgroundColor: MANGO_COLORS.bgCard,
     borderRadius: 16,
     padding: 16,
@@ -230,7 +310,7 @@ const styles = StyleSheet.create({
   },
   planPrice: {
     color: MANGO_COLORS.mangoAmber,
-    fontSize: 22,
+    fontSize: 16,
     fontWeight: '900',
     marginTop: 4,
   },

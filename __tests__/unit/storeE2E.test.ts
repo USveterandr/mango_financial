@@ -171,7 +171,7 @@ describe('End-to-End Production Store & User Journey Integration', () => {
     );
   });
 
-  test('4. Free Tier 10-Scan Monthly Quota Enforcement & Mango Pro Upgrade', () => {
+  test('4. Free Tier 10-Scan Monthly Quota Enforcement & server-granted plan', () => {
     const store = useMangoStore.getState();
     store.signInUser('user@domain.com', 'usr-prod-1');
 
@@ -183,10 +183,26 @@ describe('End-to-End Production Store & User Journey Integration', () => {
     // 11th scan on Free Tier must be blocked
     expect(useMangoStore.getState().incrementScanCount()).toBe(false);
 
-    // Upgrading to Mango Pro unlocks unlimited scans
-    store.upgradeToPro();
-    expect(useMangoStore.getState().profile.subscription_tier).toBe('pro');
+    // The app cannot grant itself a plan; only a server-written profile (RevenueCat webhook) can.
+    expect((store as unknown as Record<string, unknown>).upgradeToPro).toBeUndefined();
+    const p = useMangoStore.getState().profile;
+    useMangoStore.setState({
+      profile: {
+        ...p,
+        subscription_tier: 'family',
+        subscription_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+    });
     expect(useMangoStore.getState().incrementScanCount()).toBe(true);
+
+    // An expired paid plan (past the grace period) is treated as free again.
+    useMangoStore.setState({
+      profile: {
+        ...useMangoStore.getState().profile,
+        subscription_expires_at: new Date(Date.now() - 10 * 86_400_000).toISOString(),
+      },
+    });
+    expect(useMangoStore.getState().incrementScanCount()).toBe(false);
   });
 
   test('5. In-App Account & Data Deletion Wipes All Financial Records', () => {

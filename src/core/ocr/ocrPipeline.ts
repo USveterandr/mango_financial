@@ -76,6 +76,8 @@ export async function runThreeLayerDocumentPipeline(
     });
 
     if (error) {
+      const status = (error as { context?: { status?: number } }).context?.status;
+      if (status === 402) throw new Error('SCAN_QUOTA_EXCEEDED');
       throw new Error(error.message || 'Cloud OCR service returned an error.');
     }
 

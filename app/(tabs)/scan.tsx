@@ -1,3 +1,4 @@
+import { effectiveTier, scanLimitFor } from '@/core/plans';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
@@ -23,6 +24,9 @@ export default function ScanScreen() {
   const accounts = useMangoStore((s) => s.accounts);
   const merchantRules = useMangoStore((s) => s.merchantRules);
   const incrementScanCount = useMangoStore((s) => s.incrementScanCount);
+  const refreshProfile = useMangoStore((s) => s.refreshProfile);
+  const tier = effectiveTier(profile.subscription_tier, profile.subscription_expires_at, Date.now());
+  const scanLimit = scanLimitFor(tier);
   const setActiveScanDraft = useMangoStore((s) => s.setActiveScanDraft);
 
   const [isProcessing, setIsProcessing] = useState(false);
@@ -31,11 +35,11 @@ export default function ScanScreen() {
     const allowed = incrementScanCount();
     if (!allowed) {
       Alert.alert(
-        'Free Scan Limit Reached (10/10)',
-        'Upgrade to Mango Pro for unlimited receipt, bill, and statement scans.',
+        `Monthly Scan Limit Reached (${scanLimit}/${scanLimit})`,
+        'Upgrade your plan for more receipt, bill, and statement scans.',
         [
           { text: 'Not Now', style: 'cancel' },
-          { text: 'View Mango Pro', onPress: () => router.push('/paywall') },
+          { text: 'View Plans', onPress: () => router.push('/paywall') },
         ]
       );
       return;
@@ -67,8 +71,17 @@ export default function ScanScreen() {
         rawText: scanResult.rawText,
       });
 
+      void refreshProfile();
       router.push('/scan/review');
     } catch (err) {
+      void refreshProfile(); // drop the optimistic count if the server refunded the scan
+      if (err instanceof Error && err.message === 'SCAN_QUOTA_EXCEEDED') {
+        Alert.alert('Monthly Scan Limit Reached', 'Upgrade your plan for more scans.', [
+          { text: 'Not Now', style: 'cancel' },
+          { text: 'View Plans', onPress: () => router.push('/paywall') },
+        ]);
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : 'Unable to process document';
       Alert.alert('Document Scan Error', msg);
@@ -143,12 +156,12 @@ export default function ScanScreen() {
             color={MANGO_COLORS.mangoAmber}
           />
           <Text style={styles.quotaText}>
-            {profile.subscription_tier === 'pro'
-              ? 'Mango Pro: Unlimited OCR Scans Active'
-              : `Free Tier: ${profile.monthly_scan_count} / 10 scans used this month`}
+            {scanLimit === null
+              ? 'Unlimited document scans on your plan'
+              : `${profile.monthly_scan_count} / ${scanLimit} scans used this month`}
           </Text>
         </View>
-        {profile.subscription_tier === 'free' && (
+        {tier === 'free' && (
           <Pressable onPress={() => router.push('/paywall')}>
             <Text style={styles.upgradeLink}>Upgrade</Text>
           </Pressable>

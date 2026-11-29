@@ -1,3 +1,4 @@
+import type { PlanTier } from '@/core/plans';
 import { z } from 'zod';
 
 export type AccountType = 'cash' | 'checking' | 'savings' | 'credit_card';
@@ -33,7 +34,9 @@ export interface Profile {
   id: string;
   email: string | null;
   default_currency: string;
-  subscription_tier: 'free' | 'pro';
+  subscription_tier: PlanTier;
+  subscription_expires_at: string | null;
+  subscription_is_trial: boolean;
   rc_app_user_id: string | null;
   monthly_scan_count: number;
   scan_quota_reset_at: string;

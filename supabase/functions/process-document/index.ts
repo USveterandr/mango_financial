@@ -5,10 +5,11 @@
 //   - Escalation: Google Gemini 2.5 Pro for low-confidence (< 0.85) or dense multi-page statements
 //   - Switchable Classic Fallback (`FALLBACK_OCR_PROVIDER=vision|textract`):
 //     Google Cloud Vision DOCUMENT_TEXT_DETECTION or AWS Textract AnalyzeExpense
-//   - Enforces free-tier scan quota (10 scans/month) vs Mango Pro (unlimited)
+//   - Enforces the monthly scan quota for the caller's plan (see _shared/plans.ts); atomic + refunded on failure
 // =============================================================================
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.46.1';
+import { effectiveTier, isPlanTier, scanLimitFor } from '../_shared/plans.ts';
 
 const GEMINI_STRICT_RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -144,6 +145,8 @@ async function callClassicFallbackOcr(
 }
 
 Deno.serve(async (req: Request) => {
+  // Set once a scan has been reserved; refunded if processing fails so users aren't charged for errors.
+  let refund: (() => Promise<void>) | null = null;
   try {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) {
@@ -166,26 +169,47 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
     }
 
-    // Check scan quota (Free tier: 10 scans/month; Pro tier: unlimited)
-    const { data: profile } = await supabase
+    // Entitlements are read with the service role: the user's own role cannot touch these columns.
+    const admin = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    );
+    const { data: profile } = await admin
       .from('profiles')
-      .select('subscription_tier, monthly_scan_count')
+      .select('subscription_tier, subscription_expires_at')
       .eq('id', user.id)
       .single();
 
-    if (
-      profile &&
-      profile.subscription_tier === 'free' &&
-      profile.monthly_scan_count >= 10
-    ) {
+    const tier = effectiveTier(
+      isPlanTier(profile?.subscription_tier) ? profile.subscription_tier : 'free',
+      profile?.subscription_expires_at,
+      Date.now()
+    );
+    const limit = scanLimitFor(tier);
+
+    // Reserve one scan atomically (also rolls the month over). Refunded below if OCR fails.
+    const { data: quota, error: quotaErr } = await admin.rpc('consume_scan_quota', {
+      p_user_id: user.id,
+      p_limit: limit,
+    });
+    if (quotaErr) {
+      return new Response(JSON.stringify({ error: 'Could not check scan quota' }), { status: 500 });
+    }
+    if (!quota?.[0]?.allowed) {
       return new Response(
         JSON.stringify({
-          error: 'FREE_QUOTA_EXCEEDED',
-          message: 'Free tier includes 10 document scans per month. Upgrade to Mango Pro for unlimited scans.',
+          error: 'SCAN_QUOTA_EXCEEDED',
+          tier,
+          limit,
+          message: `Your ${tier} plan includes ${limit} document scans per month. Upgrade for more.`,
         }),
         { status: 402 }
       );
     }
+
+    refund = async () => {
+      await admin.rpc('refund_scan_quota', { p_user_id: user.id });
+    };
 
     const body = await req.json();
     const geminiKey = Deno.env.get('GEMINI_API_KEY');
@@ -194,6 +218,7 @@ Deno.serve(async (req: Request) => {
       | 'textract';
 
     if (!geminiKey) {
+      await refund();
       return new Response(
         JSON.stringify({ error: 'Server GEMINI_API_KEY secret not set' }),
         { status: 500 }
@@ -224,14 +249,6 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Increment monthly scan counter
-    if (profile) {
-      await supabase
-        .from('profiles')
-        .update({ monthly_scan_count: profile.monthly_scan_count + 1 })
-        .eq('id', user.id);
-    }
-
     return new Response(
       JSON.stringify({
         layerUsed,
@@ -240,6 +257,7 @@ Deno.serve(async (req: Request) => {
       { headers: { 'Content-Type': 'application/json' } }
     );
   } catch (err) {
+    if (refund) await refund().catch(() => {});
     const message = err instanceof Error ? err.message : 'Internal OCR error';
     return new Response(JSON.stringify({ error: message }), { status: 500 });
   }

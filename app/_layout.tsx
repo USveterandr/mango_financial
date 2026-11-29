@@ -68,7 +68,14 @@ export default function RootLayout() {
           <Stack.Screen
             name="paywall/index"
             options={{
-              title: 'Mango Pro',
+              title: 'Plans',
+              presentation: 'modal',
+            }}
+          />
+          <Stack.Screen
+            name="legal/terms"
+            options={{
+              title: 'Terms of Service',
               presentation: 'modal',
             }}
           />
