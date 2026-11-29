@@ -1,9 +1,11 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
+import { useT } from '@/i18n';
 import { Ionicons } from '@expo/vector-icons';
 import { MANGO_COLORS } from '@/constants/theme';
 
 export default function TabsLayout() {
+  const t = useT();
   return (
     <Tabs
       screenOptions={{
@@ -25,7 +27,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Dashboard',
+          title: t('nav.dashboard'),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="pie-chart-outline" size={size} color={color as string} />
           ),
@@ -34,7 +36,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="scan"
         options={{
-          title: 'Scan & Read',
+          title: t('nav.scan'),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="scan-circle-outline" size={size + 2} color={color as string} />
           ),
@@ -43,7 +45,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="statements"
         options={{
-          title: 'Statements',
+          title: t('nav.statements'),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="document-text-outline" size={size} color={color as string} />
           ),
@@ -52,7 +54,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="budgets"
         options={{
-          title: 'Budgets',
+          title: t('nav.budgets'),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="bar-chart-outline" size={size} color={color as string} />
           ),
@@ -61,7 +63,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="settings"
         options={{
-          title: 'Vault & Settings',
+          title: t('nav.settings'),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="shield-half-outline" size={size} color={color as string} />
           ),

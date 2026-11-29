@@ -1,4 +1,3 @@
-import { effectiveTier, scanLimitFor } from '@/core/plans';
 import React from 'react';
 import {
   Alert,
@@ -14,9 +13,14 @@ import { useMangoStore } from '@/stores/useMangoStore';
 import { useBiometricAppLock } from '@/hooks/useBiometricAppLock';
 import { supabase, isSupabaseConfigured } from '@/services/supabase';
 import { MANGO_COLORS } from '@/constants/theme';
+import { effectiveTier, scanLimitFor } from '@/core/plans';
+import { useT } from '@/i18n';
+import { signOutPurchases } from '@/services/purchases';
+import { LanguageToggle } from '@/components/LanguageToggle';
 
 export default function SettingsAndVaultScreen() {
   const router = useRouter();
+  const t = useT();
   const profile = useMangoStore((s) => s.profile);
   const tier = effectiveTier(profile.subscription_tier, profile.subscription_expires_at, Date.now());
   const transactions = useMangoStore((s) => s.transactions);
@@ -29,22 +33,28 @@ export default function SettingsAndVaultScreen() {
 
   const handleDeleteAccountAndAllData = () => {
     Alert.alert(
-      'Delete My Account and All My Data?',
-      `This will permanently delete your account (${profile.email}), ${accounts.length} accounts, ${transactions.length} transactions, and all uploaded receipts and statements from private cloud storage. This cannot be undone.`,
+      t('settings.deleteTitle'),
+      t('settings.deleteBody', {
+        email: profile.email ?? '',
+        accounts: accounts.length,
+        transactions: transactions.length,
+      }),
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t('common.cancel'), style: 'cancel' },
         {
-          text: 'Permanently Delete Everything',
+          text: t('settings.deleteConfirm'),
           style: 'destructive',
           onPress: async () => {
             if (isSupabaseConfigured) {
-              try {
-                await supabase.functions.invoke('delete-user-account');
-                await supabase.auth.signOut();
-              } catch {
-                // Proceed to local wipe
+              // Only wipe the device after the server confirms the account is gone.
+              const { error } = await supabase.functions.invoke('delete-user-account');
+              if (error) {
+                Alert.alert(t('settings.deleteFailedTitle'), t('settings.deleteFailedBody'));
+                return;
               }
+              await supabase.auth.signOut().catch(() => {});
             }
+            await signOutPurchases();
             deleteAllUserDataAndAccount();
             router.replace('/(auth)/sign-in');
           },
@@ -65,8 +75,9 @@ export default function SettingsAndVaultScreen() {
             <Text style={styles.email}>{profile.email}</Text>
             <Text style={styles.tierBadge}>
               {tier === 'free'
-                ? `FREE PLAN (${profile.monthly_scan_count}/${scanLimitFor('free')} SCANS THIS MONTH)`
-                : `${tier.toUpperCase()} PLAN${profile.subscription_is_trial ? ' · FREE TRIAL' : ''}`}
+                ? t('settings.planFree', { used: profile.monthly_scan_count, limit: scanLimitFor('free') ?? 0 })
+                : t('settings.planPaid', { tier: tier.toUpperCase() }) +
+                  (profile.subscription_is_trial ? t('settings.planTrial') : '')}
             </Text>
           </View>
         </View>
@@ -77,13 +88,13 @@ export default function SettingsAndVaultScreen() {
         >
           <Ionicons name="sparkles" size={18} color={MANGO_COLORS.bgPrimary} />
           <Text style={styles.proBtnText}>
-            {tier === 'free' ? 'View Plans & Start Free Trial' : 'Manage Subscription'}
+            {tier === 'free' ? t('settings.viewPlans') : t('settings.manageSub')}
           </Text>
         </Pressable>
       </View>
 
       {/* Biometric & Privacy Controls */}
-      <Text style={styles.sectionTitle}>Security & Biometric Vault</Text>
+      <Text style={styles.sectionTitle}>{t('settings.securityTitle')}</Text>
       <View style={styles.card}>
         <View style={styles.settingRow}>
           <View style={styles.settingLeft}>
@@ -94,15 +105,15 @@ export default function SettingsAndVaultScreen() {
             />
             <View>
               <Text style={styles.settingName}>
-                Face ID / Biometric App Lock
+                {t('settings.biometricName')}
               </Text>
               <Text style={styles.settingDesc}>
-                Auto-locks after {profile.auto_lock_seconds}s in background & blurs app switcher
+                {t('settings.biometricDesc', { seconds: profile.auto_lock_seconds })}
               </Text>
             </View>
           </View>
           <Pressable style={styles.lockNowBtn} onPress={lockNow}>
-            <Text style={styles.lockNowText}>Lock Now</Text>
+            <Text style={styles.lockNowText}>{t('settings.lockNow')}</Text>
           </Pressable>
         </View>
 
@@ -117,26 +128,42 @@ export default function SettingsAndVaultScreen() {
             />
             <View>
               <Text style={styles.settingName}>
-                Private Storage & Row-Level Security
+                {t('settings.storageName')}
               </Text>
               <Text style={styles.settingDesc}>
-                Documents use 60-second signed URLs; zero PII in Sentry
+                {t('settings.storageDesc')}
               </Text>
             </View>
           </View>
         </View>
       </View>
 
-      {/* Legal & Store Compliance */}
-      <Text style={styles.sectionTitle}>Legal & Store Compliance</Text>
+      <Text style={styles.sectionTitle}>{t('settings.languageTitle')}</Text>
+      <View style={[styles.card, { alignItems: 'center' }]}>
+        <LanguageToggle />
+      </View>
+
+      <Text style={styles.sectionTitle}>{t('settings.legalTitle')}</Text>
       <View style={styles.card}>
         <Pressable
           style={styles.linkRow}
           onPress={() => router.push('/legal/privacy')}
         >
-          <Text style={styles.linkText}>
-            Privacy Policy & Terms of Service
-          </Text>
+          <Text style={styles.linkText}>{t('settings.privacy')}</Text>
+          <Ionicons
+            name="chevron-forward"
+            size={18}
+            color={MANGO_COLORS.textMuted}
+          />
+        </Pressable>
+
+        <View style={styles.divider} />
+
+        <Pressable
+          style={styles.linkRow}
+          onPress={() => router.push('/legal/terms')}
+        >
+          <Text style={styles.linkText}>{t('settings.terms')}</Text>
           <Ionicons
             name="chevron-forward"
             size={18}
@@ -149,11 +176,12 @@ export default function SettingsAndVaultScreen() {
         <Pressable
           style={styles.linkRow}
           onPress={() => {
+            void signOutPurchases();
             signOutUser();
             router.replace('/(auth)/sign-in');
           }}
         >
-          <Text style={styles.linkText}>Sign Out</Text>
+          <Text style={styles.linkText}>{t('settings.signOut')}</Text>
           <Ionicons
             name="log-out-outline"
             size={18}
@@ -163,14 +191,14 @@ export default function SettingsAndVaultScreen() {
       </View>
 
       {/* Mandatory Apple 5.1.1(v) & Google Play Account & Data Deletion */}
-      <Text style={styles.sectionTitle}>Data Ownership</Text>
+      <Text style={styles.sectionTitle}>{t('settings.dataTitle')}</Text>
       <Pressable
         style={styles.deleteAccountBtn}
         onPress={handleDeleteAccountAndAllData}
       >
         <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
         <Text style={styles.deleteAccountText}>
-          Delete My Account and All My Data
+          {t('settings.deleteBtn')}
         </Text>
       </Pressable>
     </ScrollView>

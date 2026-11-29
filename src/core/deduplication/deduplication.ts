@@ -52,6 +52,9 @@ export interface DuplicateCheckResult {
   matchType: 'exact_fingerprint' | 'fuzzy_date_merchant' | 'none';
   matchedTransactionId: string | null;
   reason: string | null;
+  /** i18n key + params for showing `reason` in the user's language. */
+  reasonKey?: 'dup.exact' | 'dup.fuzzy';
+  reasonParams?: Record<string, string>;
 }
 
 function daysBetween(dateA: string, dateB: string): number {
@@ -95,6 +98,8 @@ export function detectDuplicateTransaction(
         matchType: 'exact_fingerprint',
         matchedTransactionId: existing.id,
         reason: `Exact match found on ${existing.transaction_date} for ${candidate.merchantName}`,
+        reasonKey: 'dup.exact',
+        reasonParams: { date: existing.transaction_date, merchant: candidate.merchantName },
       };
     }
 
@@ -109,6 +114,8 @@ export function detectDuplicateTransaction(
         matchType: 'fuzzy_date_merchant',
         matchedTransactionId: existing.id,
         reason: `Same amount and merchant found within 2 days (${existing.transaction_date})`,
+        reasonKey: 'dup.fuzzy',
+        reasonParams: { date: existing.transaction_date },
       };
     }
   }

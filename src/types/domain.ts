@@ -150,24 +150,25 @@ export interface MerchantCategoryRule {
   updated_at: string;
 }
 
-// Validation Schemas (React Hook Form + Zod)
+// Validation Schemas (React Hook Form + Zod).
+// Error messages are i18n keys (see src/i18n); screens translate them with t(message).
 export const ManualTransactionSchema = z.object({
   kind: z.enum(['expense', 'income', 'transfer']),
   amountInput: z
     .string()
-    .min(1, 'Amount is required')
+    .min(1, 'val.amountRequired')
     .refine((val) => {
       const cleaned = val.replace(/[^0-9.,-]/g, '');
       const num = Number(cleaned.replace(',', '.'));
       return !Number.isNaN(num) && num > 0;
-    }, 'Enter a valid amount greater than zero'),
+    }, 'val.amountInvalid'),
   taxInput: z.string().optional(),
-  merchantName: z.string().trim().min(1, 'Merchant or payee is required').max(120),
+  merchantName: z.string().trim().min(1, 'val.merchantRequired').max(120),
   transactionDate: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
-  accountId: z.string().min(1, 'Select an account'),
-  categoryId: z.string().min(1, 'Select a category'),
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'val.dateFormat'),
+  accountId: z.string().min(1, 'val.accountRequired'),
+  categoryId: z.string().min(1, 'val.categoryRequired'),
   transferTargetAccountId: z.string().optional(),
   description: z.string().max(500).optional(),
 });
@@ -189,7 +190,7 @@ export const AccountFormSchema = z.object({
 export type AccountFormValues = z.infer<typeof AccountFormSchema>;
 
 export const BudgetFormSchema = z.object({
-  categoryId: z.string().min(1, 'Select a category'),
+  categoryId: z.string().min(1, 'val.categoryRequired'),
   monthDate: z.string().regex(/^\d{4}-\d{2}-01$/),
   limitInput: z
     .string()

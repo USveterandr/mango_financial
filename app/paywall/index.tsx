@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useMangoStore } from '@/stores/useMangoStore';
 import { MANGO_COLORS } from '@/constants/theme';
+import { useT } from '@/i18n';
 import { effectiveTier, SCAN_LIMITS, TRIAL_DAYS, type PaidTier } from '@/core/plans';
 import {
   initPurchases,
@@ -24,20 +25,20 @@ import {
   type PlanOffer,
 } from '@/services/purchases';
 
-const TIER_NAMES: Record<PaidTier, string> = {
-  solo: 'Solo',
-  family: 'Family',
-  startup: 'Startup',
-  enterprise: 'Enterprise',
-};
-
-function scansText(tier: PaidTier): string {
-  const limit = SCAN_LIMITS[tier];
-  return limit === null ? 'Unlimited document scans' : `${limit} document scans / month`;
-}
+const TIER_KEYS = {
+  solo: 'tier.solo',
+  family: 'tier.family',
+  startup: 'tier.startup',
+  enterprise: 'tier.enterprise',
+} as const;
 
 export default function PaywallScreen() {
   const router = useRouter();
+  const t = useT();
+  const scansText = (tier: PaidTier) => {
+    const limit = SCAN_LIMITS[tier];
+    return limit === null ? t('paywall.scansUnlimited') : t('paywall.scansLimited', { count: limit });
+  };
   const profile = useMangoStore((s) => s.profile);
   const refreshProfile = useMangoStore((s) => s.refreshProfile);
   const currentTier = effectiveTier(profile.subscription_tier, profile.subscription_expires_at, Date.now());
@@ -87,14 +88,12 @@ export default function PaywallScreen() {
       if (result === 'cancelled') return;
       const ok = await waitForPlan();
       Alert.alert(
-        ok ? 'You are all set' : 'Purchase received',
-        ok
-          ? `Your ${TIER_NAMES[offer.tier]} plan is active.`
-          : 'Your purchase is being confirmed. Your plan will appear shortly; if it does not, tap Restore Purchases.',
-        [{ text: 'Done', onPress: () => router.back() }]
+        ok ? t('paywall.allSet') : t('paywall.received'),
+        ok ? t('paywall.planActive', { tier: t(TIER_KEYS[offer.tier]) }) : t('paywall.confirming'),
+        [{ text: t('common.done'), onPress: () => router.back() }]
       );
     } catch {
-      Alert.alert('Purchase failed', 'The store could not complete the purchase. You have not been charged.');
+      Alert.alert(t('paywall.failedTitle'), t('paywall.failedBody'));
     } finally {
       setBusy(false);
     }
@@ -107,13 +106,11 @@ export default function PaywallScreen() {
       const found = await restore();
       if (found) await waitForPlan();
       Alert.alert(
-        found ? 'Purchases restored' : 'Nothing to restore',
-        found
-          ? 'Your subscription has been restored.'
-          : 'We did not find an active subscription on this App Store / Google Play account.'
+        found ? t('paywall.restoredTitle') : t('paywall.nothingTitle'),
+        found ? t('paywall.restoredBody') : t('paywall.nothingBody')
       );
     } catch {
-      Alert.alert('Restore failed', 'Please try again in a moment.');
+      Alert.alert(t('paywall.restoreFailedTitle'), t('paywall.restoreFailedBody'));
     } finally {
       setBusy(false);
     }
@@ -128,9 +125,9 @@ export default function PaywallScreen() {
         <View style={styles.iconCircle}>
           <Ionicons name="sparkles" size={34} color={MANGO_COLORS.bgPrimary} />
         </View>
-        <Text style={styles.title}>Choose your Mango plan</Text>
+        <Text style={styles.title}>{t('paywall.chooseTitle')}</Text>
         <Text style={styles.subtitle}>
-          Start with a {TRIAL_DAYS}-day free trial. Cancel anytime in your {storeName} settings.
+          {t('paywall.subtitle', { days: TRIAL_DAYS, store: storeName })}
         </Text>
       </View>
 
@@ -138,11 +135,11 @@ export default function PaywallScreen() {
         <ActivityIndicator color={MANGO_COLORS.mangoAmber} style={{ marginVertical: 40 }} />
       ) : offers.length === 0 ? (
         <View style={styles.featureList}>
-          <Text style={styles.featureTitle}>Plans are not available right now</Text>
+          <Text style={styles.featureTitle}>{t('paywall.unavailableTitle')}</Text>
           <Text style={styles.featureDesc}>
             {purchasesAvailable()
-              ? 'Check your connection and try again. If you already subscribed, tap Restore Purchases below.'
-              : 'In-app purchases are not configured in this build.'}
+              ? t('paywall.unavailableBody')
+              : t('paywall.notConfigured')}
           </Text>
         </View>
       ) : (
@@ -156,13 +153,13 @@ export default function PaywallScreen() {
               onPress={() => setSelected(o.tier)}
             >
               <View style={{ flex: 1 }}>
-                <Text style={styles.planName}>{TIER_NAMES[o.tier]}</Text>
+                <Text style={styles.planName}>{t(TIER_KEYS[o.tier])}</Text>
                 <Text style={styles.planSub}>{scansText(o.tier)}</Text>
                 {o.trialDays ? (
-                  <Text style={styles.saveTag}>{o.trialDays}-DAY FREE TRIAL</Text>
+                  <Text style={styles.saveTag}>{t('paywall.trialTag', { days: o.trialDays })}</Text>
                 ) : null}
               </View>
-              <Text style={styles.planPrice}>{o.priceString} / month</Text>
+              <Text style={styles.planPrice}>{t('paywall.perMonth', { price: o.priceString })}</Text>
             </Pressable>
           ))}
         </View>
@@ -181,10 +178,10 @@ export default function PaywallScreen() {
           ) : (
             <Text style={styles.subscribeBtnText}>
               {currentTier === selected
-                ? 'Current plan'
+                ? t('paywall.currentPlan')
                 : selectedOffer?.trialDays
-                  ? `Start ${selectedOffer.trialDays}-day free trial`
-                  : 'Subscribe'}
+                  ? t('paywall.startTrial', { days: selectedOffer.trialDays })
+                  : t('paywall.subscribe')}
             </Text>
           )}
         </Pressable>
@@ -192,25 +189,23 @@ export default function PaywallScreen() {
 
       <View style={styles.footerLinks}>
         <Pressable onPress={() => void handleRestore()}>
-          <Text style={styles.footerLinkText}>Restore Purchases</Text>
+          <Text style={styles.footerLinkText}>{t('paywall.restore')}</Text>
         </Pressable>
         <Text style={styles.dot}>•</Text>
         <Pressable onPress={() => router.push('/legal/privacy')}>
-          <Text style={styles.footerLinkText}>Privacy Policy</Text>
+          <Text style={styles.footerLinkText}>{t('paywall.privacy')}</Text>
         </Pressable>
         <Text style={styles.dot}>•</Text>
         <Pressable onPress={() => router.push('/legal/terms')}>
-          <Text style={styles.footerLinkText}>Terms</Text>
+          <Text style={styles.footerLinkText}>{t('paywall.terms')}</Text>
         </Pressable>
       </View>
 
       <Text style={styles.disclosure}>
         {selectedOffer?.trialDays
-          ? `Free for ${selectedOffer.trialDays} days, then ${selectedOffer.priceString} per month. `
+          ? t('paywall.trialLine', { days: selectedOffer.trialDays, price: selectedOffer.priceString })
           : ''}
-        Payment is charged to your {storeName} account at confirmation of purchase (after any free
-        trial). The subscription renews automatically unless cancelled at least 24 hours before the
-        end of the current period. Manage or cancel in your {storeName} account settings.
+        {t('paywall.disclosure', { store: storeName })}
       </Text>
       <Pressable
         onPress={() => {
@@ -222,7 +217,7 @@ export default function PaywallScreen() {
         }}
       >
         <Text style={[styles.footerLinkText, { textAlign: 'center', marginTop: 8 }]}>
-          Manage subscription
+          {t('paywall.manageSub')}
         </Text>
       </Pressable>
     </ScrollView>

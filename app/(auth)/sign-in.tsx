@@ -17,9 +17,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { supabase, isSupabaseConfigured } from '@/services/supabase';
 import { useMangoStore } from '@/stores/useMangoStore';
 import { MANGO_COLORS } from '@/constants/theme';
+import { useT } from '@/i18n';
+import { LanguageToggle } from '@/components/LanguageToggle';
 
 export default function SignInScreen() {
   const router = useRouter();
+  const t = useT();
   const signInUser = useMangoStore((s) => s.signInUser);
   const syncFromSupabase = useMangoStore((s) => s.syncFromSupabase);
 
@@ -31,14 +34,11 @@ export default function SignInScreen() {
   const handleEmailAuth = async () => {
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      Alert.alert('Valid Email Required', 'Please enter a valid email address.');
+      Alert.alert(t('auth.emailRequiredTitle'), t('auth.emailRequiredBody'));
       return;
     }
     if (password.length < 8) {
-      Alert.alert(
-        'Password Required',
-        'Please enter a password of at least 8 characters.'
-      );
+      Alert.alert(t('auth.passwordRequiredTitle'), t('auth.passwordRequiredBody'));
       return;
     }
 
@@ -68,8 +68,8 @@ export default function SignInScreen() {
       }
       router.replace('/(tabs)');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Authentication failed';
-      Alert.alert('Authentication Error', msg);
+      const msg = err instanceof Error ? err.message : t('auth.authFailed');
+      Alert.alert(t('auth.authErrorTitle'), msg);
     } finally {
       setLoading(false);
     }
@@ -87,15 +87,15 @@ export default function SignInScreen() {
         await syncFromSupabase();
       } else {
         Alert.alert(
-          'Cloud Auth Configuration Needed',
-          `To use Sign in with ${provider === 'apple' ? 'Apple' : 'Google'}, set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in your .env file.`
+          t('auth.oauthNeedsConfigTitle'),
+          t('auth.oauthNeedsConfigBody', { provider: provider === 'apple' ? 'Apple' : 'Google' })
         );
         return;
       }
       router.replace('/(tabs)');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'OAuth sign-in failed';
-      Alert.alert('Sign-In Error', msg);
+      const msg = err instanceof Error ? err.message : t('auth.oauthFailed');
+      Alert.alert(t('auth.signInErrorTitle'), msg);
     } finally {
       setLoading(false);
     }
@@ -119,7 +119,7 @@ export default function SignInScreen() {
             </View>
             <Text style={styles.brandName}>Mango</Text>
             <Text style={styles.tagline}>
-              Point your camera at any receipt, bill, or bank statement. Never type expenses by hand.
+              {t('auth.tagline')}
             </Text>
           </View>
 
@@ -135,7 +135,7 @@ export default function SignInScreen() {
                     mode === 'signin' && styles.modeTabTextActive,
                   ]}
                 >
-                  Sign In
+                  {t('auth.signIn')}
                 </Text>
               </Pressable>
               <Pressable
@@ -148,12 +148,12 @@ export default function SignInScreen() {
                     mode === 'signup' && styles.modeTabTextActive,
                   ]}
                 >
-                  Create Account
+                  {t('auth.createAccount')}
                 </Text>
               </Pressable>
             </View>
 
-            <Text style={styles.label}>Email Address</Text>
+            <Text style={styles.label}>{t('auth.emailLabel')}</Text>
             <TextInput
               value={email}
               onChangeText={setEmail}
@@ -164,12 +164,12 @@ export default function SignInScreen() {
               style={styles.input}
             />
 
-            <Text style={styles.label}>Password</Text>
+            <Text style={styles.label}>{t('auth.passwordLabel')}</Text>
             <TextInput
               value={password}
               onChangeText={setPassword}
               secureTextEntry
-              placeholder="Minimum 8 characters"
+              placeholder={t('auth.passwordPlaceholder')}
               placeholderTextColor={MANGO_COLORS.textMuted}
               style={styles.input}
             />
@@ -182,13 +182,13 @@ export default function SignInScreen() {
               }}
             >
               <Text style={styles.primaryButtonText}>
-                {mode === 'signin' ? 'Sign In with Email' : 'Create Mango Account'}
+                {mode === 'signin' ? t('auth.signInWithEmail') : t('auth.createMangoAccount')}
               </Text>
             </Pressable>
 
             <View style={styles.dividerRow}>
               <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>OR CONTINUE WITH</Text>
+              <Text style={styles.dividerText}>{t('auth.orContinueWith')}</Text>
               <View style={styles.dividerLine} />
             </View>
 
@@ -199,7 +199,7 @@ export default function SignInScreen() {
               }}
             >
               <Ionicons name="logo-apple" size={20} color="#FFFFFF" />
-              <Text style={styles.oauthTextApple}>Continue with Apple</Text>
+              <Text style={styles.oauthTextApple}>{t('auth.continueApple')}</Text>
             </Pressable>
 
             <Pressable
@@ -209,7 +209,7 @@ export default function SignInScreen() {
               }}
             >
               <Ionicons name="logo-google" size={18} color={MANGO_COLORS.textPrimary} />
-              <Text style={styles.oauthTextGoogle}>Continue with Google</Text>
+              <Text style={styles.oauthTextGoogle}>{t('auth.continueGoogle')}</Text>
             </Pressable>
           </View>
 
@@ -220,18 +220,23 @@ export default function SignInScreen() {
               color={MANGO_COLORS.incomeEmerald}
             />
             <Text style={styles.securityNoteText}>
-              Mango never asks for your bank username or password. Statements you upload are encrypted in private storage with Row-Level Security.
+              {t('auth.securityNote')}
             </Text>
           </View>
 
-          <Pressable
-            onPress={() => router.push('/legal/privacy')}
-            style={styles.legalLink}
-          >
-            <Text style={styles.legalLinkText}>
-              Privacy Policy & Terms of Service
-            </Text>
-          </Pressable>
+          <View style={styles.legalRow}>
+            <Pressable onPress={() => router.push('/legal/privacy')} style={styles.legalLink}>
+              <Text style={styles.legalLinkText}>{t('auth.legalPrivacy')}</Text>
+            </Pressable>
+            <Text style={styles.legalLinkText}>•</Text>
+            <Pressable onPress={() => router.push('/legal/terms')} style={styles.legalLink}>
+              <Text style={styles.legalLinkText}>{t('auth.legalTerms')}</Text>
+            </Pressable>
+          </View>
+
+          <View style={{ marginTop: 18 }}>
+            <LanguageToggle />
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -239,6 +244,7 @@ export default function SignInScreen() {
 }
 
 const styles = StyleSheet.create({
+  legalRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 },
   safe: { flex: 1, backgroundColor: MANGO_COLORS.bgPrimary },
   flex: { flex: 1 },
   container: { padding: 24, justifyContent: 'center', flexGrow: 1 },
@@ -369,7 +375,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-  legalLink: { marginTop: 16, alignItems: 'center' },
+  legalLink: { minHeight: 44, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   legalLinkText: {
     color: MANGO_COLORS.mangoAmber,
     fontSize: 13,

@@ -1,4 +1,5 @@
 import { effectiveTier, scanLimitFor } from '@/core/plans';
+import { useT } from '@/i18n';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,6 +20,7 @@ import { MANGO_COLORS } from '@/constants/theme';
 
 export default function ScanScreen() {
   const router = useRouter();
+  const t = useT();
   const profile = useMangoStore((s) => s.profile);
   const categories = useMangoStore((s) => s.categories);
   const accounts = useMangoStore((s) => s.accounts);
@@ -35,11 +37,11 @@ export default function ScanScreen() {
     const allowed = incrementScanCount();
     if (!allowed) {
       Alert.alert(
-        `Monthly Scan Limit Reached (${scanLimit}/${scanLimit})`,
-        'Upgrade your plan for more receipt, bill, and statement scans.',
+        t('scan.limitTitle', { used: scanLimit ?? 0, limit: scanLimit ?? 0 }),
+        t('scan.limitBody'),
         [
-          { text: 'Not Now', style: 'cancel' },
-          { text: 'View Plans', onPress: () => router.push('/paywall') },
+          { text: t('common.notNow'), style: 'cancel' },
+          { text: t('scan.viewPlans'), onPress: () => router.push('/paywall') },
         ]
       );
       return;
@@ -76,15 +78,15 @@ export default function ScanScreen() {
     } catch (err) {
       void refreshProfile(); // drop the optimistic count if the server refunded the scan
       if (err instanceof Error && err.message === 'SCAN_QUOTA_EXCEEDED') {
-        Alert.alert('Monthly Scan Limit Reached', 'Upgrade your plan for more scans.', [
-          { text: 'Not Now', style: 'cancel' },
-          { text: 'View Plans', onPress: () => router.push('/paywall') },
+        Alert.alert(t('scan.limitTitleShort'), t('scan.limitBodyShort'), [
+          { text: t('common.notNow'), style: 'cancel' },
+          { text: t('scan.viewPlans'), onPress: () => router.push('/paywall') },
         ]);
         return;
       }
       const msg =
-        err instanceof Error ? err.message : 'Unable to process document';
-      Alert.alert('Document Scan Error', msg);
+        err instanceof Error ? err.message : t('scan.errorFallback');
+      Alert.alert(t('scan.errorTitle'), msg);
     } finally {
       setIsProcessing(false);
     }
@@ -112,8 +114,8 @@ export default function ScanScreen() {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
       Alert.alert(
-        'Camera Permission Required',
-        'Please allow camera access in Settings to scan receipts, bills, and invoices.'
+        t('scan.cameraPermTitle'),
+        t('scan.cameraPermBody')
       );
       return;
     }
@@ -131,8 +133,8 @@ export default function ScanScreen() {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
       Alert.alert(
-        'Photos Permission Required',
-        'Please allow photo library access to import receipt or bill photos.'
+        t('scan.photosPermTitle'),
+        t('scan.photosPermBody')
       );
       return;
     }
@@ -157,13 +159,13 @@ export default function ScanScreen() {
           />
           <Text style={styles.quotaText}>
             {scanLimit === null
-              ? 'Unlimited document scans on your plan'
-              : `${profile.monthly_scan_count} / ${scanLimit} scans used this month`}
+              ? t('scan.quotaUnlimited')
+              : t('scan.quotaUsed', { used: profile.monthly_scan_count, limit: scanLimit })}
           </Text>
         </View>
         {tier === 'free' && (
           <Pressable onPress={() => router.push('/paywall')}>
-            <Text style={styles.upgradeLink}>Upgrade</Text>
+            <Text style={styles.upgradeLink}>{t('scan.upgrade')}</Text>
           </Pressable>
         )}
       </View>
@@ -176,10 +178,10 @@ export default function ScanScreen() {
             color={MANGO_COLORS.mangoAmber}
           />
           <Text style={styles.viewfinderTitle}>
-            Auto-Edge Document Scanner
+            {t('scan.heroTitle')}
           </Text>
           <Text style={styles.viewfinderDesc}>
-            Detects paper edges, corrects perspective skew, removes shadows, and extracts merchant, date, tax, and total through our 3-layer OCR pipeline.
+            {t('scan.heroDesc')}
           </Text>
         </View>
 
@@ -187,7 +189,7 @@ export default function ScanScreen() {
           <View style={styles.processingBox}>
             <ActivityIndicator size="large" color={MANGO_COLORS.mangoAmber} />
             <Text style={styles.processingText}>
-              Reading document & verifying math...
+              {t('scan.processing')}
             </Text>
           </View>
         ) : (
@@ -200,7 +202,7 @@ export default function ScanScreen() {
             >
               <Ionicons name="camera" size={22} color={MANGO_COLORS.bgPrimary} />
               <Text style={styles.primaryCameraText}>
-                Scan Receipt, Bill, or Invoice
+                {t('scan.scanBtn')}
               </Text>
             </Pressable>
 
@@ -216,7 +218,7 @@ export default function ScanScreen() {
                 color={MANGO_COLORS.textPrimary}
               />
               <Text style={styles.secondaryPhotoText}>
-                Import Receipt Photo from Library
+                {t('scan.importBtn')}
               </Text>
             </Pressable>
           </View>
@@ -224,7 +226,7 @@ export default function ScanScreen() {
       </View>
 
       <View style={styles.pipelineInfoCard}>
-        <Text style={styles.infoTitle}>How Mango Reads Your Documents</Text>
+        <Text style={styles.infoTitle}>{t('scan.howTitle')}</Text>
         <View style={styles.infoRow}>
           <Ionicons
             name="phone-portrait-outline"
@@ -232,7 +234,7 @@ export default function ScanScreen() {
             color={MANGO_COLORS.incomeEmerald}
           />
           <Text style={styles.infoText}>
-            Layer 1 (On-Device): Google ML Kit reads clear receipts directly on your phone — free, private, and offline.
+            {t('scan.layer1')}
           </Text>
         </View>
         <View style={styles.infoRow}>
@@ -242,7 +244,7 @@ export default function ScanScreen() {
             color={MANGO_COLORS.mangoAmber}
           />
           <Text style={styles.infoText}>
-            Layer 2 (Encrypted Cloud): Faded receipts and complex bills escalate to paid-tier Gemini 2.5 Flash/Pro with Cloud Vision / Textract fallback.
+            {t('scan.layer2')}
           </Text>
         </View>
         <View style={styles.infoRow}>
@@ -252,7 +254,7 @@ export default function ScanScreen() {
             color={MANGO_COLORS.transferBlue}
           />
           <Text style={styles.infoText}>
-            Layer 3 (Verification): Uncertain digits are highlighted in amber on the side-by-side review screen and never altered silently.
+            {t('scan.layer3')}
           </Text>
         </View>
       </View>

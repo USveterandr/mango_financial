@@ -26,9 +26,12 @@ import {
   type AccountType,
 } from '@/types/domain';
 import { MANGO_COLORS } from '@/constants/theme';
+import { useT, useSystemName, type TKey } from '@/i18n';
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
+  const t = useT();
+  const sysName = useSystemName();
   const accounts = useMangoStore((s) => s.accounts);
   const categories = useMangoStore((s) => s.categories);
   const transactions = useMangoStore((s) => s.transactions);
@@ -87,7 +90,7 @@ export default function HomeDashboardScreen() {
       tax_cents: taxCents,
       currency: profile.default_currency,
       merchant_name: values.merchantName,
-      description: values.description || 'Manual backup entry',
+      description: values.description || t('dash.manualBackup'),
       transaction_date: values.transactionDate,
       transfer_peer_tx_id: null,
       transfer_target_account_id: values.transferTargetAccountId ?? null,
@@ -119,13 +122,16 @@ export default function HomeDashboardScreen() {
     );
 
     if (dupCheck.isDuplicate) {
+      const reason = dupCheck.reasonKey
+        ? t(dupCheck.reasonKey, dupCheck.reasonParams)
+        : (dupCheck.reason ?? '');
       Alert.alert(
-        'Possible Duplicate Detected',
-        `${dupCheck.reason}. Do you still want to save this transaction?`,
+        t('dup.title'),
+        t('dup.ask', { reason }),
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: t('common.cancel'), style: 'cancel' },
           {
-            text: 'Save Anyway',
+            text: t('dup.saveAnyway'),
             style: 'destructive',
             onPress: () => saveCommittedTransaction(values),
           },
@@ -139,7 +145,7 @@ export default function HomeDashboardScreen() {
 
   const handleCreateAccount = () => {
     if (!newAccName.trim()) {
-      Alert.alert('Account Name Required', 'Enter a name for this account.');
+      Alert.alert(t('dash.accountNameTitle'), t('dash.accountNameBody'));
       return;
     }
     const initCents = toCents(newAccBalance || '0');
@@ -167,7 +173,7 @@ export default function HomeDashboardScreen() {
       <View style={styles.heroCard}>
         <View style={styles.heroTopRow}>
           <View>
-            <Text style={styles.heroLabel}>LEFT TO SPEND ({currentYearMonth})</Text>
+            <Text style={styles.heroLabel}>{t('dash.leftToSpend', { month: currentYearMonth })}</Text>
             <Text
               style={[
                 styles.heroAmount,
@@ -182,7 +188,7 @@ export default function HomeDashboardScreen() {
             onPress={() => router.push('/(tabs)/scan')}
           >
             <Ionicons name="camera" size={18} color={MANGO_COLORS.bgPrimary} />
-            <Text style={styles.scanCtaText}>Scan Receipt</Text>
+            <Text style={styles.scanCtaText}>{t('dash.scanReceipt')}</Text>
           </Pressable>
         </View>
 
@@ -194,7 +200,7 @@ export default function HomeDashboardScreen() {
                 size={16}
                 color={MANGO_COLORS.incomeEmerald}
               />
-              <Text style={styles.metricTitle}>Money In</Text>
+              <Text style={styles.metricTitle}>{t('dash.moneyIn')}</Text>
             </View>
             <Text style={[styles.metricValue, { color: MANGO_COLORS.incomeEmerald }]}>
               {formatMoney(summary.moneyInCents, profile.default_currency)}
@@ -208,7 +214,7 @@ export default function HomeDashboardScreen() {
                 size={16}
                 color={MANGO_COLORS.expenseRose}
               />
-              <Text style={styles.metricTitle}>Money Out</Text>
+              <Text style={styles.metricTitle}>{t('dash.moneyOut')}</Text>
             </View>
             <Text style={[styles.metricValue, { color: MANGO_COLORS.expenseRose }]}>
               {formatMoney(summary.moneyOutCents, profile.default_currency)}
@@ -217,15 +223,15 @@ export default function HomeDashboardScreen() {
         </View>
 
         <Text style={styles.heroFootnote}>
-          Monthly budget target: {formatMoney(summary.totalBudgetLimitCents)} • Self-transfers excluded automatically
+          {t('dash.footnote', { amount: formatMoney(summary.totalBudgetLimitCents) })}
         </Text>
       </View>
 
       {/* Accounts Strip */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Accounts</Text>
+        <Text style={styles.sectionTitle}>{t('dash.accounts')}</Text>
         <Pressable onPress={() => setShowAccountModal(true)}>
-          <Text style={styles.sectionAction}>+ Add Account</Text>
+          <Text style={styles.sectionAction}>{t('dash.addAccount')}</Text>
         </Pressable>
       </View>
 
@@ -249,11 +255,11 @@ export default function HomeDashboardScreen() {
                 color={MANGO_COLORS.mangoAmber}
               />
               <Text style={styles.accountBadge}>
-                {acc.account_type.replace('_', ' ').toUpperCase()}
+                {t(`acctype.${acc.account_type}` as TKey)}
               </Text>
             </View>
             <Text style={styles.accountName} numberOfLines={1}>
-              {acc.name}
+              {sysName(acc.name)}
             </Text>
             <Text style={styles.accountBalance}>
               {formatMoney(acc.current_balance_cents, acc.currency)}
@@ -273,8 +279,8 @@ export default function HomeDashboardScreen() {
         >
           <Ionicons name="scan-outline" size={20} color={MANGO_COLORS.bgPrimary} />
           <View>
-            <Text style={styles.primaryQuickTitle}>Scan Paper Document</Text>
-            <Text style={styles.primaryQuickSub}>Receipt, Bill, or Invoice</Text>
+            <Text style={styles.primaryQuickTitle}>{t('dash.scanPaper')}</Text>
+            <Text style={styles.primaryQuickSub}>{t('dash.scanPaperSub')}</Text>
           </View>
         </Pressable>
 
@@ -287,14 +293,14 @@ export default function HomeDashboardScreen() {
             size={20}
             color={MANGO_COLORS.textPrimary}
           />
-          <Text style={styles.secondaryQuickText}>Manual Entry</Text>
+          <Text style={styles.secondaryQuickText}>{t('dash.manualEntry')}</Text>
         </Pressable>
       </View>
 
       {/* Recent Transactions Ledger */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Recent Transactions</Text>
-        <Text style={styles.sectionSub}>{transactions.length} filed</Text>
+        <Text style={styles.sectionTitle}>{t('dash.recent')}</Text>
+        <Text style={styles.sectionSub}>{t('dash.filed', { count: transactions.length })}</Text>
       </View>
 
       {transactions.length === 0 ? (
@@ -304,9 +310,9 @@ export default function HomeDashboardScreen() {
             size={34}
             color={MANGO_COLORS.mangoAmber}
           />
-          <Text style={styles.emptyLedgerTitle}>No Transactions Yet</Text>
+          <Text style={styles.emptyLedgerTitle}>{t('dash.emptyTitle')}</Text>
           <Text style={styles.emptyLedgerDesc}>
-            Scan a paper receipt or bill with your camera, upload a bank/card statement (PDF, CSV, OFX), or add a manual transaction above.
+            {t('dash.emptyDesc')}
           </Text>
         </View>
       ) : (
@@ -337,12 +343,12 @@ export default function HomeDashboardScreen() {
                   </Text>
                   {isUncertain && (
                     <View style={styles.uncertainBadge}>
-                      <Text style={styles.uncertainBadgeText}>Verify</Text>
+                      <Text style={styles.uncertainBadgeText}>{t('dash.verify')}</Text>
                     </View>
                   )}
                 </View>
                 <Text style={styles.txMeta}>
-                  {cat?.name ?? 'Uncategorized'} • {acc?.name ?? 'Account'} •{' '}
+                  {cat ? sysName(cat.name) : t('dash.uncategorized')} • {acc ? sysName(acc.name) : t('dash.accountFallback')} •{' '}
                   {tx.transaction_date}
                 </Text>
               </View>
@@ -365,7 +371,7 @@ export default function HomeDashboardScreen() {
                 </Text>
                 {tx.tax_cents > 0 && (
                   <Text style={styles.txTax}>
-                    Tax {formatMoney(tx.tax_cents, tx.currency)}
+                    {t('dash.tax', { amount: formatMoney(tx.tax_cents, tx.currency) })}
                   </Text>
                 )}
               </View>
@@ -384,7 +390,7 @@ export default function HomeDashboardScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Manual Transaction (Backup)</Text>
+              <Text style={styles.modalTitle}>{t('dash.manualTitle')}</Text>
               <Pressable onPress={() => setShowManualModal(false)}>
                 <Ionicons name="close" size={24} color={MANGO_COLORS.textSecondary} />
               </Pressable>
@@ -411,7 +417,7 @@ export default function HomeDashboardScreen() {
                             value === k && styles.segmentTextActive,
                           ]}
                         >
-                          {k.toUpperCase()}
+                          {t(`kind.${k}` as TKey)}
                         </Text>
                       </Pressable>
                     ))}
@@ -419,7 +425,7 @@ export default function HomeDashboardScreen() {
                 )}
               />
 
-              <Text style={styles.inputLabel}>Merchant or Payee</Text>
+              <Text style={styles.inputLabel}>{t('dash.merchant')}</Text>
               <Controller
                 control={control}
                 name="merchantName"
@@ -427,19 +433,19 @@ export default function HomeDashboardScreen() {
                   <TextInput
                     value={value}
                     onChangeText={onChange}
-                    placeholder="e.g. Trader Joe's"
+                    placeholder={t('dash.merchantPlaceholder')}
                     placeholderTextColor={MANGO_COLORS.textMuted}
                     style={styles.input}
                   />
                 )}
               />
               {errors.merchantName && (
-                <Text style={styles.errorText}>{errors.merchantName.message}</Text>
+                <Text style={styles.errorText}>{t(errors.merchantName.message as TKey)}</Text>
               )}
 
               <View style={styles.twoCol}>
                 <View style={styles.col}>
-                  <Text style={styles.inputLabel}>Amount ($)</Text>
+                  <Text style={styles.inputLabel}>{t('dash.amount')}</Text>
                   <Controller
                     control={control}
                     name="amountInput"
@@ -455,12 +461,12 @@ export default function HomeDashboardScreen() {
                     )}
                   />
                   {errors.amountInput && (
-                    <Text style={styles.errorText}>{errors.amountInput.message}</Text>
+                    <Text style={styles.errorText}>{t(errors.amountInput.message as TKey)}</Text>
                   )}
                 </View>
 
                 <View style={styles.col}>
-                  <Text style={styles.inputLabel}>Tax ($)</Text>
+                  <Text style={styles.inputLabel}>{t('dash.tax2')}</Text>
                   <Controller
                     control={control}
                     name="taxInput"
@@ -478,7 +484,7 @@ export default function HomeDashboardScreen() {
                 </View>
               </View>
 
-              <Text style={styles.inputLabel}>Date (YYYY-MM-DD)</Text>
+              <Text style={styles.inputLabel}>{t('dash.date')}</Text>
               <Controller
                 control={control}
                 name="transactionDate"
@@ -493,7 +499,7 @@ export default function HomeDashboardScreen() {
                 )}
               />
 
-              <Text style={styles.inputLabel}>Account</Text>
+              <Text style={styles.inputLabel}>{t('dash.account')}</Text>
               <Controller
                 control={control}
                 name="accountId"
@@ -514,7 +520,7 @@ export default function HomeDashboardScreen() {
                             value === acc.id && styles.choiceChipTextActive,
                           ]}
                         >
-                          {acc.name}
+                          {sysName(acc.name)}
                         </Text>
                       </Pressable>
                     ))}
@@ -522,7 +528,7 @@ export default function HomeDashboardScreen() {
                 )}
               />
 
-              <Text style={styles.inputLabel}>Category</Text>
+              <Text style={styles.inputLabel}>{t('dash.category')}</Text>
               <Controller
                 control={control}
                 name="categoryId"
@@ -545,7 +551,7 @@ export default function HomeDashboardScreen() {
                               value === cat.id && styles.choiceChipTextActive,
                             ]}
                           >
-                            {cat.name}
+                            {sysName(cat.name)}
                           </Text>
                         </Pressable>
                       ))}
@@ -557,7 +563,7 @@ export default function HomeDashboardScreen() {
                 style={styles.saveModalBtn}
                 onPress={() => handleSubmit(onSubmitManualTransaction)()}
               >
-                <Text style={styles.saveModalBtnText}>Save Transaction</Text>
+                <Text style={styles.saveModalBtnText}>{t('dash.saveTx')}</Text>
               </Pressable>
             </ScrollView>
           </View>
@@ -574,40 +580,40 @@ export default function HomeDashboardScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add Account</Text>
+              <Text style={styles.modalTitle}>{t('dash.addAccountTitle')}</Text>
               <Pressable onPress={() => setShowAccountModal(false)}>
                 <Ionicons name="close" size={24} color={MANGO_COLORS.textSecondary} />
               </Pressable>
             </View>
 
-            <Text style={styles.inputLabel}>Account Name</Text>
+            <Text style={styles.inputLabel}>{t('dash.accountName')}</Text>
             <TextInput
               value={newAccName}
               onChangeText={setNewAccName}
-              placeholder="e.g. Amex Gold or High-Yield Savings"
+              placeholder={t('dash.accountNamePlaceholder')}
               placeholderTextColor={MANGO_COLORS.textMuted}
               style={styles.input}
             />
 
-            <Text style={styles.inputLabel}>Account Type</Text>
+            <Text style={styles.inputLabel}>{t('dash.accountType')}</Text>
             <View style={styles.chipWrap}>
               {(['checking', 'savings', 'credit_card', 'cash'] as const).map(
-                (t) => (
+                (ty) => (
                   <Pressable
-                    key={t}
+                    key={ty}
                     style={[
                       styles.choiceChip,
-                      newAccType === t && styles.choiceChipActive,
+                      newAccType === ty && styles.choiceChipActive,
                     ]}
-                    onPress={() => setNewAccType(t)}
+                    onPress={() => setNewAccType(ty)}
                   >
                     <Text
                       style={[
                         styles.choiceChipText,
-                        newAccType === t && styles.choiceChipTextActive,
+                        newAccType === ty && styles.choiceChipTextActive,
                       ]}
                     >
-                      {t.replace('_', ' ').toUpperCase()}
+                      {t(`acctype.${ty}` as TKey)}
                     </Text>
                   </Pressable>
                 )
@@ -616,7 +622,7 @@ export default function HomeDashboardScreen() {
 
             <View style={styles.twoCol}>
               <View style={styles.col}>
-                <Text style={styles.inputLabel}>Current Balance ($)</Text>
+                <Text style={styles.inputLabel}>{t('dash.balance')}</Text>
                 <TextInput
                   value={newAccBalance}
                   onChangeText={setNewAccBalance}
@@ -627,7 +633,7 @@ export default function HomeDashboardScreen() {
                 />
               </View>
               <View style={styles.col}>
-                <Text style={styles.inputLabel}>Last 4 Digits (Optional)</Text>
+                <Text style={styles.inputLabel}>{t('dash.lastFour')}</Text>
                 <TextInput
                   value={newAccLastFour}
                   onChangeText={setNewAccLastFour}
@@ -641,7 +647,7 @@ export default function HomeDashboardScreen() {
             </View>
 
             <Pressable style={styles.saveModalBtn} onPress={handleCreateAccount}>
-              <Text style={styles.saveModalBtnText}>Create Account</Text>
+              <Text style={styles.saveModalBtnText}>{t('dash.createAccount')}</Text>
             </Pressable>
           </View>
         </View>

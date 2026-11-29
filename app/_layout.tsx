@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useMangoStore } from '@/stores/useMangoStore';
 import { useBiometricAppLock } from '@/hooks/useBiometricAppLock';
 import { MANGO_COLORS } from '@/constants/theme';
+import { useT, useLanguageStore } from '@/i18n';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -20,6 +21,11 @@ const queryClient = new QueryClient({
 
 export default function RootLayout() {
   const router = useRouter();
+  const t = useT();
+  const hydrateLanguage = useLanguageStore((s) => s.hydrate);
+  useEffect(() => {
+    void hydrateLanguage();
+  }, [hydrateLanguage]);
   const segments = useSegments();
   const navigationState = useRootNavigationState();
   const isAuthenticated = useMangoStore((s) => s.isAuthenticated);
@@ -54,35 +60,35 @@ export default function RootLayout() {
           <Stack.Screen
             name="scan/review"
             options={{
-              title: 'Verify Scanned Document',
+              title: t('nav.verifyScan'),
               presentation: 'modal',
             }}
           />
           <Stack.Screen
             name="statements/review"
             options={{
-              title: 'Bulk Statement Review',
+              title: t('nav.bulkReview'),
               presentation: 'modal',
             }}
           />
           <Stack.Screen
             name="paywall/index"
             options={{
-              title: 'Plans',
+              title: t('nav.plans'),
               presentation: 'modal',
             }}
           />
           <Stack.Screen
             name="legal/terms"
             options={{
-              title: 'Terms of Service',
+              title: t('nav.terms'),
               presentation: 'modal',
             }}
           />
           <Stack.Screen
             name="legal/privacy"
             options={{
-              title: 'Privacy Policy & Terms',
+              title: t('nav.privacyOnly'),
               presentation: 'modal',
             }}
           />
@@ -97,11 +103,11 @@ export default function RootLayout() {
                 color={MANGO_COLORS.mangoAmber}
               />
             </View>
-            <Text style={styles.shieldTitle}>Mango Financial Vault</Text>
+            <Text style={styles.shieldTitle}>{t('shield.title')}</Text>
             <Text style={styles.shieldSubtitle}>
               {isLocked
-                ? 'Locked after background inactivity to protect your financial records.'
-                : 'Privacy shield active while in app switcher.'}
+                ? t('shield.locked')
+                : t('shield.active')}
             </Text>
             {isLocked && (
               <Pressable
@@ -116,7 +122,7 @@ export default function RootLayout() {
                   color={MANGO_COLORS.bgPrimary}
                 />
                 <Text style={styles.unlockButtonText}>
-                  Unlock with Face ID / Biometrics
+                  {t('shield.unlock')}
                 </Text>
               </Pressable>
             )}
