@@ -45,3 +45,9 @@ eas submit --profile production --platform ios       # after ascAppId is set in 
 eas submit --profile production --platform android   # needs google-play-service-account.json (gitignored)
 ```
 First Play release must be uploaded to a testing track before production; new personal Play accounts need 12 testers for 14 days before production access.
+
+## Verifying the edge functions locally
+```bash
+deno check supabase/functions/*/index.ts        # type-check (needs internet for jsr/esm.sh)
+supabase functions serve --env-file .env.functions   # run locally, then curl them
+```
