@@ -341,7 +341,7 @@ table thead {
     width: 100%;
     max-width: 100%;
     margin: 0 auto;
-    padding: 0 24px;
+    padding: 0 92px 6rem 92px;
     min-height: 100vh;
   }
   

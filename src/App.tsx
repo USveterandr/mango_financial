@@ -1116,7 +1116,15 @@ function AppContent() {
         await Promise.all(defaults.map(cat => db.insertCategory(cat)));
         formattedCats = defaults.map(c => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }));
       } else {
-        formattedCats = cats.map((c: any) => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }));
+        const seenCatNames = new Set<string>();
+        formattedCats = cats
+          .map((c: any) => ({ id: c.id, name: c.name, color: c.color, budget: c.budget }))
+          .filter((c: Category) => {
+            const key = c.name.trim().toLowerCase();
+            if (seenCatNames.has(key)) return false;
+            seenCatNames.add(key);
+            return true;
+          });
       }
       setCategories(formattedCats);
       localStorage.setItem(`categories_${user.id}`, JSON.stringify(formattedCats));
@@ -2447,9 +2455,9 @@ function AppContent() {
                     <Flame size={18} className="fill-current" />
                     {t.financialStatus}
                   </div>
-                  <h2 className="text-4xl sm:text-5xl font-black tracking-tighter text-slate-900 dark:text-white">
-                    {totalBalance >= 0 ? '+' : '-'}{formatCurrency(Math.abs(totalIncome - totalExpenses))} 
-                    <span className="text-slate-400 text-xl font-light ml-3">
+                  <h2 className="text-4xl sm:text-5xl font-black tracking-tighter tabular-nums text-slate-900 dark:text-white">
+                    {totalBalance >= 0 ? '+' : '-'}{formatCurrency(Math.abs(totalIncome - totalExpenses))}
+                    <span className="text-slate-400 text-xl font-light ml-3 tracking-normal">
                       {totalIncome > totalExpenses ? t.ahead : t.behind}
                     </span>
                   </h2>
@@ -2461,7 +2469,27 @@ function AppContent() {
                     <Sparkles size={20} className="text-emerald-500 shrink-0" />
                     <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300 leading-relaxed">
                       <span className="font-black uppercase mr-2">Oracle Intelligence:</span>
-                      You've spent 22% more on <span className="text-rose-500 font-bold underline decoration-rose-500/30">Food</span>. Cutting one takeout per week saves you <span className="font-bold text-emerald-600">{formatCurrency(120)}/mo</span>.
+                      {(() => {
+                        const entries = Object.entries(currentMonthSpendingByCategory);
+                        const fallbackEntries = entries.length > 0 ? entries : Object.entries(
+                          filteredTransactions.reduce<Record<string, number>>((acc, tx) => {
+                            if (tx.category !== 'Income' && tx.category !== 'Ingresos') {
+                              acc[tx.category] = (acc[tx.category] || 0) + (typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0);
+                            }
+                            return acc;
+                          }, {})
+                        );
+                        if (fallbackEntries.length === 0) {
+                          return language === 'es'
+                            ? 'Aún no hay gastos registrados. Agrega uno o escanea un recibo para ver tu análisis.'
+                            : 'No expenses logged yet — add one or scan a receipt for live insights.';
+                        }
+                        const [topCat, topAmt] = fallbackEntries.sort((a, b) => b[1] - a[1])[0];
+                        const catLabel = (t.categories_list as any)[topCat] || topCat;
+                        return language === 'es'
+                          ? (<>Tu mayor gasto es <span className="text-rose-500 font-bold underline decoration-rose-500/30">{catLabel}</span> ({formatCurrency(topAmt)}). {totalIncome >= totalExpenses ? `Vas adelante por ${formatCurrency(totalIncome - totalExpenses)}.` : `Revisa ${catLabel} para equilibrar tu presupuesto.`}</>)
+                          : (<>Top spending is <span className="text-rose-500 font-bold underline decoration-rose-500/30">{catLabel}</span> ({formatCurrency(topAmt)}). {totalIncome >= totalExpenses ? `You're pacing ahead by ${formatCurrency(totalIncome - totalExpenses)}.` : `Trimming ${catLabel} helps close your ${formatCurrency(totalExpenses - totalIncome)} gap.`}</>);
+                      })()}
                     </p>
                   </motion.div>
                 </div>
