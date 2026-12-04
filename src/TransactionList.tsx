@@ -34,7 +34,7 @@ interface TransactionListProps {
   sortConfig: { key: keyof Transaction; direction: 'asc' | 'desc' };
   setSortConfig: (config: { key: keyof Transaction; direction: 'asc' | 'desc' }) => void;
   currentPage: number;
-  setCurrentPage: (p: number) => void;
+  setCurrentPage: React.Dispatch<React.SetStateAction<number>>;
   totalPages: number;
   formatCurrency: (amount: number | string) => string;
   setEditingTransaction: (tx: Transaction | null) => void;
@@ -360,14 +360,16 @@ export const TransactionList: React.FC<TransactionListProps> = (props) => {
             <button
               disabled={currentPage === 1}
               onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-              className="p-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+              aria-label="Previous page"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
             >
               <ChevronRight size={18} className="rotate-180" />
             </button>
             <button
               disabled={currentPage === totalPages}
               onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-              className="p-2 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+              aria-label="Next page"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-gray-500 hover:bg-gray-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
             >
               <ChevronRight size={18} />
             </button>

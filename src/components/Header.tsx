@@ -55,14 +55,14 @@ export function Header({
   onAvatarClick,
 }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-gray-100 dark:border-slate-800">
+    <header className="sticky top-0 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border-b border-gray-100 dark:border-slate-800 pt-[env(safe-area-inset-top,0px)]">
       <div className="w-full mx-auto px-3 sm:px-4 md:px-6">
         <div className="flex items-center justify-between h-16">
           {/* Left: Menu + Logo */}
           <div className="flex items-center gap-3">
             <button
               onClick={onMenuClick}
-              className="lg:hidden p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
               aria-label="Open menu"
             >
               <Menu size={20} className="text-gray-600 dark:text-gray-300" />
@@ -103,7 +103,7 @@ export function Header({
             {/* Theme Toggle */}
             <button
               onClick={() => setThemeMode(themeMode === 'light' ? 'dark' : 'light')}
-              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
               aria-label="Toggle theme"
             >
               {themeMode === 'light' ? (
@@ -116,7 +116,7 @@ export function Header({
             {/* Currency & region */}
             <button
               onClick={onPreferencesClick}
-              className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors"
               title={language === 'es' ? 'Moneda y región' : 'Currency & region'}
               aria-label={language === 'es' ? 'Moneda y región' : 'Currency & region'}
             >
@@ -164,18 +164,18 @@ export function Header({
             {/* Pricing */}
             <button
               onClick={onPricingClick}
-              className={cn("hidden sm:flex p-2 rounded-xl transition-all relative", theme.bg, theme.text)}
+              className={cn("hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center rounded-xl transition-all relative", theme.bg, theme.text)}
             >
               <CreditCard size={18} />
               {userProfile?.subscription === 'free' && promoAvailable && (
-                <span className="absolute -top-1 -right-1 w-3 h-3 bg-rose-500 rounded-full" />
+                <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-rose-500 rounded-full" />
               )}
             </button>
 
             {/* Categories */}
             <button
               onClick={onCategoryClick}
-              className={cn("hidden sm:flex p-2 rounded-xl transition-all", theme.bg, theme.text)}
+              className={cn("hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center rounded-xl transition-all", theme.bg, theme.text)}
               title={t.manageCategories}
             >
               <Tag size={18} />
@@ -184,7 +184,7 @@ export function Header({
             {/* Help */}
             <button
               onClick={onHelpClick}
-              className="hidden md:flex p-2 text-gray-400 hover:text-emerald-600 transition-colors"
+              className="hidden md:flex min-w-[44px] min-h-[44px] items-center justify-center text-gray-400 hover:text-emerald-600 transition-colors"
               title="Help Center"
             >
               <HelpCircle size={18} />
@@ -193,7 +193,7 @@ export function Header({
             {/* Sign Out */}
             <button
               onClick={onSignOut}
-              className="hidden md:flex p-2 text-gray-400 hover:text-rose-600 transition-colors"
+              className="hidden md:flex min-w-[44px] min-h-[44px] items-center justify-center text-gray-400 hover:text-rose-600 transition-colors"
               title={t.signOut}
             >
               <LogOut size={18} />
@@ -203,15 +203,17 @@ export function Header({
             <button
               type="button"
               onClick={onAvatarClick}
-              className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center ml-1 ring-2 ring-transparent hover:ring-emerald-300 focus-visible:ring-emerald-400 transition-all"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full ml-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 transition-all"
               title="Change profile photo"
               aria-label="Change profile photo"
             >
-              {avatarUrl ? (
-                <img src={avatarUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-              ) : (
-                <User size={16} className="text-white" />
-              )}
+              <span className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center ring-2 ring-transparent hover:ring-emerald-300 transition-all">
+                {avatarUrl ? (
+                  <img src={avatarUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                ) : (
+                  <User size={16} className="text-white" />
+                )}
+              </span>
             </button>
           </div>
         </div>

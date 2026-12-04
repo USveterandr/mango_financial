@@ -70,38 +70,38 @@ interface MenuItemProps {
   planRequired?: string;
 }
 
-function MenuItem({ icon: Icon, label, description, badge, badgeColor = 'bg-amber-100 text-amber-700', onClick, isNew, locked, planRequired }: MenuItemProps) {
+function MenuItem({ icon: Icon, label, description, badge, badgeColor = 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300', onClick, isNew, locked, planRequired }: MenuItemProps) {
   return (
     <button
       onClick={onClick}
       className={cn(
-        "w-full flex items-center gap-4 p-4 rounded-2xl transition-all duration-200",
+        "w-full flex items-center gap-4 p-4 rounded-2xl transition-all duration-200 min-h-[44px]",
         locked 
           ? "opacity-50 hover:opacity-70" 
-          : "hover:bg-gradient-to-r hover:from-amber-50/50 hover:to-orange-50/50 active:scale-[0.98]"
+          : "hover:bg-gradient-to-r hover:from-amber-50/50 hover:to-orange-50/50 dark:hover:from-slate-800/70 dark:hover:to-slate-800/50 active:scale-[0.98]"
       )}
     >
       <div className={cn(
         "w-12 h-12 rounded-xl flex items-center justify-center shrink-0",
-        locked ? "bg-gray-100" : "bg-gradient-to-br from-amber-100 to-orange-100"
+        locked ? "bg-gray-100 dark:bg-slate-800" : "bg-gradient-to-br from-amber-100 to-orange-100 dark:from-amber-900/40 dark:to-orange-900/40"
       )}>
-        <Icon size={20} className={locked ? "text-gray-400" : "text-amber-600"} />
+        <Icon size={20} className={locked ? "text-gray-400 dark:text-slate-500" : "text-amber-600 dark:text-amber-400"} />
       </div>
       <div className="flex-1 text-left">
         <div className="flex items-center gap-2">
           <span className={cn(
             "font-semibold",
-            locked ? "text-gray-400" : "text-gray-900"
+            locked ? "text-gray-400 dark:text-slate-500" : "text-gray-900 dark:text-slate-100"
           )}>
             {label}
           </span>
           {isNew && (
-            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded-full uppercase tracking-wide">
+            <span className="px-2 py-0.5 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold rounded-full uppercase tracking-wide">
               New
             </span>
           )}
           {locked && planRequired && (
-            <span className="px-2 py-0.5 bg-gray-100 text-gray-500 text-[10px] font-medium rounded-full">
+            <span className="px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 text-[10px] font-medium rounded-full">
               {planRequired}
             </span>
           )}
@@ -109,7 +109,7 @@ function MenuItem({ icon: Icon, label, description, badge, badgeColor = 'bg-ambe
         {description && (
           <p className={cn(
             "text-sm mt-0.5",
-            locked ? "text-gray-300" : "text-gray-500"
+            locked ? "text-gray-300 dark:text-slate-600" : "text-gray-500 dark:text-slate-400"
           )}>
             {description}
           </p>
@@ -120,7 +120,7 @@ function MenuItem({ icon: Icon, label, description, badge, badgeColor = 'bg-ambe
           {badge}
         </span>
       )}
-      {!locked && <ChevronRight size={18} className="text-gray-300" />}
+      {!locked && <ChevronRight size={18} className="text-gray-300 dark:text-slate-600" />}
     </button>
   );
 }
@@ -335,13 +335,15 @@ export function LuxuryMenu({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-            className="fixed top-0 right-0 bottom-0 w-full max-w-md bg-gradient-to-b from-white via-white to-amber-50/30 z-[110] shadow-2xl overflow-hidden flex flex-col"
+            className="fixed top-0 right-0 bottom-0 w-full max-w-md bg-gradient-to-b from-white via-white to-amber-50/30 dark:from-slate-900 dark:via-slate-900 dark:to-slate-950 z-[110] shadow-2xl overflow-hidden flex flex-col"
+            style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
           >
             {/* Header */}
-            <div className="relative p-6 bg-gradient-to-r from-amber-50 via-white to-orange-50 border-b border-amber-100/50">
+            <div className="relative p-6 bg-gradient-to-r from-amber-50 via-white to-orange-50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800/80 border-b border-amber-100/50 dark:border-slate-800">
               <button
                 onClick={onClose}
-                className="absolute top-4 right-4 w-12 h-12 rounded-full bg-white/80 backdrop-blur-sm flex items-center justify-center text-gray-500 hover:text-gray-700 hover:bg-white transition-all shadow-lg"
+                aria-label="Close menu"
+                className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/80 dark:bg-slate-800/90 backdrop-blur-sm flex items-center justify-center text-gray-500 dark:text-slate-300 hover:text-gray-700 dark:hover:text-white hover:bg-white dark:hover:bg-slate-700 transition-all shadow-lg"
               >
                 <X size={20} />
               </button>
@@ -350,7 +352,7 @@ export function LuxuryMenu({
                 <button
                   type="button"
                   onClick={onAvatarClick}
-                  className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-400 to-amber-500 flex items-center justify-center shadow-xl ring-4 ring-amber-100 hover:ring-amber-200 transition-all"
+                  className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-400 to-amber-500 flex items-center justify-center shadow-xl ring-4 ring-amber-100 dark:ring-amber-900/40 hover:ring-amber-200 transition-all"
                   title="Change profile photo"
                   aria-label="Change profile photo"
                 >
@@ -366,10 +368,10 @@ export function LuxuryMenu({
                   )}
                 </button>
                 <div>
-                  <p className="font-bold text-gray-900 text-lg">
+                  <p className="font-bold text-gray-900 dark:text-white text-lg">
                     {user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Welcome'}
                   </p>
-                  <p className="text-sm text-gray-500 truncate max-w-[180px]">{user?.email}</p>
+                  <p className="text-sm text-gray-500 dark:text-slate-400 truncate max-w-[180px]">{user?.email}</p>
                   <div className="mt-2">
                     <PlanBadge plan={userProfile?.subscription || 'free'} />
                   </div>
@@ -397,12 +399,12 @@ export function LuxuryMenu({
 
             {/* Usage Stats */}
             {plan.maxTransactions !== -1 && (
-              <div className="px-6 py-4 bg-white/50 border-b border-gray-100">
+              <div className="px-6 py-4 bg-white/50 dark:bg-slate-900/50 border-b border-gray-100 dark:border-slate-800">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Monthly Usage</span>
-                  <span className="text-xs font-bold text-gray-700">{Math.round(usagePercent)}%</span>
+                  <span className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Monthly Usage</span>
+                  <span className="text-xs font-bold text-gray-700 dark:text-slate-200 tabular-nums">{Math.round(usagePercent)}%</span>
                 </div>
-                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                <div className="h-2 bg-gray-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <motion.div
                     initial={{ width: 0 }}
                     animate={{ width: `${usagePercent}%` }}
@@ -410,7 +412,7 @@ export function LuxuryMenu({
                     className="h-full bg-gradient-to-r from-amber-400 to-orange-500 rounded-full"
                   />
                 </div>
-                <p className="text-xs text-gray-400 mt-1.5">
+                <p className="text-xs text-gray-400 dark:text-slate-500 mt-1.5 tabular-nums">
                   {userProfile?.transactionCount || 0} / {plan.maxTransactions} transactions
                 </p>
               </div>
@@ -536,16 +538,16 @@ export function LuxuryMenu({
             </div>
 
             {/* Footer Actions */}
-            <div className="p-4 border-t border-gray-100 bg-white/50">
+            <div className="p-4 border-t border-gray-100 dark:border-slate-800 bg-white/50 dark:bg-slate-900/80">
               {/* Section Switcher */}
               <div className="flex gap-2 mb-4">
                 <button
                   onClick={() => setActiveSection('features')}
                   className={cn(
-                    "flex-1 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all",
+                    "flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold transition-all",
                     activeSection === 'features'
                       ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg"
-                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                      : "bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300 hover:bg-gray-200 dark:hover:bg-slate-700"
                   )}
                 >
                   Features
@@ -553,10 +555,10 @@ export function LuxuryMenu({
                 <button
                   onClick={() => setActiveSection('settings')}
                   className={cn(
-                    "flex-1 py-2.5 px-4 rounded-xl text-sm font-semibold transition-all",
+                    "flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold transition-all",
                     activeSection === 'settings'
                       ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-lg"
-                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                      : "bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300 hover:bg-gray-200 dark:hover:bg-slate-700"
                   )}
                 >
                   Settings
@@ -567,7 +569,7 @@ export function LuxuryMenu({
               <div className="flex gap-3">
                 <a
                   href="mailto:isaac@isaac-trinidad.com"
-                  className="flex-1 flex items-center justify-center gap-2 py-3 bg-gray-100 hover:bg-gray-200 rounded-xl text-gray-700 font-semibold text-sm transition-all"
+                  className="flex-1 min-h-[44px] flex items-center justify-center gap-2 py-3 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 rounded-xl text-gray-700 dark:text-slate-200 font-semibold text-sm transition-all"
                 >
                   <Mail size={16} />
                   Support

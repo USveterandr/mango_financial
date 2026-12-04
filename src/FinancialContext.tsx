@@ -52,8 +52,12 @@ export interface Goal {
   name: string;
   targetAmount: number;
   currentAmount: number;
-  deadline: string;
-  completed: boolean;
+  deadline?: string;
+  completed?: boolean;
+  target_amount?: number;
+  current_amount?: number;
+  type?: 'emergency' | 'debt' | 'savings';
+  is_celebrated?: boolean;
 }
 
 interface FinancialContextType {

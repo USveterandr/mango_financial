@@ -44,7 +44,7 @@ export default defineConfig(() => {
         theme_color: '#059669',
         background_color: '#F8F9FA',
         display: 'standalone',
-        orientation: 'portrait-primary',
+        orientation: 'any',
         scope: '/',
         start_url: '/',
         categories: ['finance', 'productivity', 'utilities'],

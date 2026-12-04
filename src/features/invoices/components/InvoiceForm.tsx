@@ -134,7 +134,7 @@ export function InvoiceForm({
   };
 
   const handleSave = (asDraft: boolean = true) => {
-    const invoiceData = {
+    const invoiceData: InvoiceFormData = {
       ...formData,
       status: asDraft ? 'draft' : 'sent',
     };

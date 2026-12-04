@@ -792,9 +792,9 @@ function AppContent() {
   );
   const resolvedTheme: 'light' | 'dark' = themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
   const [goals, setGoals] = useState<Goal[]>([
-    { id: '1', name: 'Emergency Fund', target_amount: 10000, current_amount: 3200, type: 'emergency' },
-    { id: '2', name: 'House Down Payment', target_amount: 50000, current_amount: 15000, type: 'savings' },
-    { id: '3', name: 'Credit Card Debt', target_amount: 5000, current_amount: 2500, type: 'debt' },
+    { id: '1', name: 'Emergency Fund', targetAmount: 10000, currentAmount: 3200, target_amount: 10000, current_amount: 3200, type: 'emergency' },
+    { id: '2', name: 'House Down Payment', targetAmount: 50000, currentAmount: 15000, target_amount: 50000, current_amount: 15000, type: 'savings' },
+    { id: '3', name: 'Credit Card Debt', targetAmount: 5000, currentAmount: 2500, target_amount: 5000, current_amount: 2500, type: 'debt' },
   ]);
 
   const handleUpdateGoal = async (id: string, updates: Partial<Goal>) => {
@@ -2385,6 +2385,7 @@ function AppContent() {
           setIsMobileMenuOpen(false);
           handleOpenFeature(feature);
         }}
+        onSignOut={handleSignOut}
         activeTab={activeTab}
       />
 
@@ -4129,32 +4130,30 @@ function AppContent() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => {
-                setIsVerifyModalOpen(false);
-                setPendingOcrTransactions([]);
-              }}
+              onClick={() => setIsPricingModalOpen(false)}
               className="absolute inset-0 bg-black/40 backdrop-blur-sm"
             />
             <motion.div 
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-5xl bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
-              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))', fontFamily: "'New York', Georgia, 'Times New Roman', serif" }}
+              className="relative w-full max-w-5xl bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden flex flex-col max-h-[85dvh]"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
             >
-                <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+                <div className="p-6 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between bg-gray-50 dark:bg-slate-900">
                   <div className="flex items-center gap-3">
                     <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center text-white", theme.primary)}>
                       <CreditCard size={24} />
                     </div>
                     <div>
-                      <h2 className="text-xl font-bold text-gray-900">{t.pricing}</h2>
-                      <p className="text-sm text-gray-500">{t.currentPlan}: <span className={cn("font-bold uppercase", theme.text)}>{userProfile?.subscription}</span></p>
+                      <h2 className="text-xl font-bold text-gray-900 dark:text-white">{t.pricing}</h2>
+                      <p className="text-sm text-gray-500 dark:text-slate-400">{t.currentPlan}: <span className={cn("font-bold uppercase", theme.text)}>{userProfile?.subscription}</span></p>
                     </div>
                   </div>
                   <button 
                     onClick={() => setIsPricingModalOpen(false)}
-                    className="p-2 hover:bg-white rounded-xl transition-colors text-gray-400 hover:text-gray-600"
+                    aria-label="Close"
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-white dark:hover:bg-slate-800 rounded-xl transition-colors text-gray-400 hover:text-gray-600 dark:hover:text-slate-200"
                   >
                     <X size={24} />
                   </button>

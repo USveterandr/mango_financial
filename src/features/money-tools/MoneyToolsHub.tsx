@@ -56,19 +56,23 @@ export function MoneyToolsHub({ onClose, initialTool, ...props }: MoneyToolProps
         role="dialog"
         aria-modal="true"
         aria-label={tool ? tool.name : 'Money Tools'}
-        className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[92vh] overflow-y-auto"
+        className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[92dvh] overflow-y-auto"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         onClick={e => e.stopPropagation()}
       >
-        <div className="sticky top-0 z-10 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center gap-2">
+        <div className="sticky top-0 z-10 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 px-4 pt-2 pb-3 sm:py-4">
+          <div className="sm:hidden w-9 h-1 rounded-full bg-gray-300 dark:bg-slate-700 mx-auto mb-2" aria-hidden="true" />
+          <div className="flex items-center gap-2">
           {tool && (
-            <button onClick={() => setActive(null)} aria-label="Back to all tools" className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full">
+            <button onClick={() => setActive(null)} aria-label="Back to all tools" className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full">
               <ArrowLeft size={20} />
             </button>
           )}
           <h2 className="flex-1 text-lg sm:text-xl font-bold text-gray-900 dark:text-slate-100">{tool ? tool.name : 'Money Tools'}</h2>
-          <button onClick={onClose} aria-label="Close" className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full">
+          <button onClick={onClose} aria-label="Close" className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full">
             <X size={20} />
           </button>
+          </div>
         </div>
 
         <div className="p-4 sm:p-6">

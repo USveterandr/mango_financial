@@ -124,7 +124,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
         <div className="bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm flex items-center justify-between sm:col-span-2 lg:col-span-1">
           <div>
-            <p className="text-[10px] sm:text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">{t.expenses}</p>
+            <p className="text-[10px] sm:text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">{t.monthlyExpenses}</p>
             <h2 className="text-xl sm:text-2xl font-black text-rose-600">
               {formatCurrency(totalExpenses)}
             </h2>
@@ -220,7 +220,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {/* Goals Bento */}
         <div className="bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm order-2">
           <FinancialGoals 
-            goals={goals} 
+            goals={goals.map(g => ({
+              id: g.id,
+              name: g.name,
+              target_amount: g.target_amount ?? g.targetAmount,
+              current_amount: g.current_amount ?? g.currentAmount,
+              type: g.type ?? 'savings',
+              is_celebrated: g.is_celebrated,
+            }))} 
             onUpdateGoal={handleUpdateGoal} 
             t={t} 
             currencySymbol={currencySymbol} 
@@ -275,7 +282,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             currencySymbol={currencySymbol} 
             t={t} 
             isAutoInvest={userProfile?.autoInvest || false} 
-            onToggleAutoInvest={handleToggleAutoInvest} 
+            onToggleAutoInvest={(val) => { void handleToggleAutoInvest?.(val); }} 
             totalLifetimeSavings={145.20} 
           />
           

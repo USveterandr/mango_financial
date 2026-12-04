@@ -677,7 +677,7 @@ export function EmployeeList({ employees, onEdit, onDelete, formatCurrency, them
           className="bg-white rounded-2xl border border-gray-200 overflow-hidden hover:shadow-md transition-shadow"
         >
           <button
-            onClick={() => setExpandedId(expandedId === emp.id ? null : emp.id)}
+            onClick={() => setExpandedId(expandedId === emp.id ? null : (emp.id ?? null))}
             className="w-full px-6 py-4 flex items-center justify-between hover:bg-gray-50 transition-colors"
           >
             <div className="flex items-center gap-4">

@@ -44,8 +44,12 @@ export interface Goal {
   name: string;
   targetAmount: number;
   currentAmount: number;
-  deadline: string;
-  category: string;
+  deadline?: string;
+  category?: string;
+  target_amount?: number;
+  current_amount?: number;
+  type?: 'emergency' | 'debt' | 'savings';
+  is_celebrated?: boolean;
 }
 
 export interface Message {

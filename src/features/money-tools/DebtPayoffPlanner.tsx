@@ -112,7 +112,7 @@ export function DebtPayoffPlanner({ currencySymbol }: MoneyToolProps) {
                   <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                   <XAxis dataKey="month" tick={{ fontSize: 11 }} label={{ value: 'Months', position: 'insideBottomRight', offset: -2, fontSize: 11 }} />
                   <YAxis tick={{ fontSize: 11 }} width={60} tickFormatter={v => money(currencySymbol, v)} />
-                  <Tooltip formatter={(v: number) => money(currencySymbol, v)} labelFormatter={l => `Month ${l}`} />
+                  <Tooltip formatter={(v) => money(currencySymbol, Number(v ?? 0))} labelFormatter={l => `Month ${l}`} />
                   <Legend />
                   {STRATEGIES.map(s => (
                     <Line key={s.id} type="monotone" dataKey={s.id} name={s.name} stroke={COLORS[s.id]} dot={false} strokeWidth={2} />

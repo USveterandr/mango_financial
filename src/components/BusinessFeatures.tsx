@@ -11,6 +11,7 @@ function cn(...inputs: ClassValue[]) {
 
 export interface Employee {
   id: string;
+  name?: string;
   first_name: string;
   last_name: string;
   email?: string;
@@ -21,12 +22,27 @@ export interface Employee {
   salary?: number;
 }
 
+export interface InvoiceLineItem {
+  description: string;
+  quantity: number;
+  unit_price: number;
+  amount: number;
+  tax_rate: number;
+  sort_order?: number;
+}
+
 export interface Invoice {
   id: string;
   client_name: string;
   amount: number;
   status: string;
   due_date: string;
+  invoice_number?: string;
+  issue_date?: string;
+  subtotal?: number;
+  tax_amount?: number;
+  total_amount?: number;
+  items?: InvoiceLineItem[];
 }
 
 export function EmployeesTab({ user, theme, t, formatCurrency }: any) {
@@ -49,7 +65,9 @@ export function EmployeesTab({ user, theme, t, formatCurrency }: any) {
     
     const employeeData = {
       ...formData,
-      user_id: user.id,
+      first_name: formData.first_name || '',
+      last_name: formData.last_name || '',
+      user_id: user.id as string,
     };
     
     if (formData.id) {
@@ -241,15 +259,16 @@ export function InvoicesTab({ user, theme, t, formatCurrency }: any) {
     
     const invoiceData = {
       ...formData,
+      invoice_number: formData.invoice_number || `INV-${Date.now()}`,
       subtotal: calculateSubtotal(),
       tax_amount: calculateTax(),
       total_amount: calculateTotal(),
-      user_id: user.id,
+      user_id: user.id as string,
     };
     
     if (formData.id) {
-      const { id, ...updates } = invoiceData;
-      await db.updateInvoice(id, updates);
+      const { id: _id, ...updates } = invoiceData;
+      await db.updateInvoice(formData.id, updates);
     } else {
       await db.insertInvoice(invoiceData);
     }
@@ -270,12 +289,12 @@ export function InvoicesTab({ user, theme, t, formatCurrency }: any) {
       invoice_number: formData.invoice_number || `INV-${Date.now()}`,
       issue_date: formData.issue_date || new Date().toISOString().split('T')[0],
       due_date: formData.due_date || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-      user_id: user.id,
+      user_id: user.id as string,
     };
     
     if (formData.id) {
-      const { id, ...updates } = invoiceData;
-      await db.updateInvoice(id, updates);
+      const { id: _id, ...updates } = invoiceData;
+      await db.updateInvoice(formData.id, updates);
     } else {
       await db.insertInvoice(invoiceData);
     }
@@ -625,7 +644,7 @@ export function PayrollTab({ user, theme, t, formatCurrency }: any) {
             {employees.map(emp => (
               <tr key={emp.id} className="hover:bg-gray-50 transition-colors">
                 <td className="px-6 py-4">
-                  <p className="font-bold text-gray-900">{emp.name}</p>
+                  <p className="font-bold text-gray-900">{emp.name || `${emp.first_name} ${emp.last_name}`.trim()}</p>
                 </td>
                 <td className="px-6 py-4">
                   <p className="text-sm text-gray-600">{emp.email || emp.phone || '-'}</p>

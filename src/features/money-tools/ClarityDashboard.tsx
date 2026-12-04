@@ -79,7 +79,7 @@ export function ClarityDashboard({ transactions, categories, goals, currencySymb
                     <Pie data={pie} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="90%" paddingAngle={2}>
                       {pie.map(p => <Cell key={p.name} fill={p.color} />)}
                     </Pie>
-                    <Tooltip formatter={(v: number) => money(currencySymbol, v)} />
+                    <Tooltip formatter={(v) => money(currencySymbol, Number(v ?? 0))} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
@@ -105,7 +105,7 @@ export function ClarityDashboard({ transactions, categories, goals, currencySymb
                 <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                 <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} width={60} tickFormatter={v => money(currencySymbol, v)} />
-                <Tooltip formatter={(v: number) => money(currencySymbol, v)} />
+                <Tooltip formatter={(v) => money(currencySymbol, Number(v ?? 0))} />
                 <Legend />
                 <Area type="monotone" dataKey="income" name="Income" stroke="#059669" fill="#059669" fillOpacity={0.15} strokeWidth={2} />
                 <Area type="monotone" dataKey="expenses" name="Spending" stroke="#F97316" fill="#F97316" fillOpacity={0.15} strokeWidth={2} />
