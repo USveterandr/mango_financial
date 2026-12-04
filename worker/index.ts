@@ -371,70 +371,61 @@ function geminiErrorMessage(status: number, data: any): string {
   return 'The AI service did not answer. Please try again.';
 }
 
-async function handleGemini(request: Request, env: Env, userId: string): Promise<Response> {
-  if (!env.GEMINI_API_KEY) return json({ error: 'The AI coach is not set up yet.' }, 503);
-  if (!(await allowed(env.AI_LIMITER, userId))) {
-    return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
-  }
-
-  const body = await readJson(request);
-  const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
-  const systemPrompt = typeof body?.systemPrompt === 'string' ? body.systemPrompt : '';
-  const multimodal = body?.multimodal;
-  if (!prompt) return json({ error: 'prompt is required' }, 400);
-  if (prompt.length + systemPrompt.length > MAX_PROMPT_CHARS) return json({ error: 'The request is too long.' }, 413);
-
-  const parts: any[] = [];
-  if (multimodal) {
-    const data = typeof multimodal.data === 'string' ? multimodal.data : '';
-    const mimeType = typeof multimodal.mimeType === 'string' ? multimodal.mimeType : '';
-    if (!data || !/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(mimeType)) {
-      return json({ error: 'Only JPEG, PNG, WebP, HEIC images or PDF files are supported.' }, 400);
-    }
-    if (data.length > MAX_IMAGE_BASE64_CHARS) return json({ error: 'The image is too large.' }, 413);
-    parts.push({ inlineData: { mimeType, data } });
-  }
-  parts.push({ text: prompt });
-
-  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const upstream = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-        generationConfig: multimodal
-          ? { temperature: 0.1, maxOutputTokens: 4096, responseMimeType: 'application/json' }
-          : { temperature: 0.7, maxOutputTokens: 2048 },
-      }),
-    },
-  );
-
-  const data: any = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) {
-    console.error('Gemini error', upstream.status, data?.error?.status, data?.error?.message);
-    return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
-  }
-  const text = (data?.candidates?.[0]?.content?.parts || [])
-    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('');
-  return json({ text });
+interface AiRequestPayload {
+  prompt: string;
+  systemPrompt: string;
+  multimodal?: { data: string; mimeType: string };
+  scan?: boolean;
 }
 
-async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
-  if (!env.OPENROUTER_API_KEY) return json({ error: 'The backup AI service is not set up yet.' }, 503);
-  if (!(await allowed(env.AI_LIMITER, userId))) {
-    return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
-  }
-
-  const body = await readJson(request);
+function parseAiPayload(body: any): { payload?: AiRequestPayload; error?: Response } {
   const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
   const systemPrompt = typeof body?.systemPrompt === 'string' ? body.systemPrompt : '';
-  if (!prompt) return json({ error: 'prompt is required' }, 400);
-  if (prompt.length + systemPrompt.length > MAX_PROMPT_CHARS) return json({ error: 'The request is too long.' }, 413);
+  const scan = body?.scan === true;
+  if (!prompt) return { error: json({ error: 'prompt is required' }, 400) };
+  if (prompt.length + systemPrompt.length > MAX_PROMPT_CHARS) {
+    return { error: json({ error: 'The request is too long.' }, 413) };
+  }
 
+  let multimodal: { data: string; mimeType: string } | undefined;
+  if (body?.multimodal) {
+    const data = typeof body.multimodal.data === 'string' ? body.multimodal.data : '';
+    const mimeType = typeof body.multimodal.mimeType === 'string' ? body.multimodal.mimeType : '';
+    if (!data || !/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(mimeType)) {
+      return { error: json({ error: 'Only JPEG, PNG, WebP, HEIC images or PDF files are supported.' }, 400) };
+    }
+    if (data.length > MAX_IMAGE_BASE64_CHARS) {
+      return { error: json({ error: 'The image is too large.' }, 413) };
+    }
+    multimodal = { data, mimeType };
+  }
+
+  return { payload: { prompt, systemPrompt, multimodal, scan } };
+}
+
+async function callOpenRouter(request: Request, env: Env, payload: AiRequestPayload): Promise<Response> {
+  if (!env.OPENROUTER_API_KEY) return json({ error: 'The backup AI service is not set up yet.' }, 503);
+
+  const { prompt, systemPrompt, multimodal, scan } = payload;
+  const userContent: any = multimodal
+    ? [
+        { type: 'text', text: prompt },
+        multimodal.mimeType === 'application/pdf'
+          ? {
+              type: 'file',
+              file: {
+                filename: 'document.pdf',
+                file_data: `data:application/pdf;base64,${multimodal.data}`,
+              },
+            }
+          : {
+              type: 'image_url',
+              image_url: { url: `data:${multimodal.mimeType};base64,${multimodal.data}` },
+            },
+      ]
+    : prompt;
+
+  const isStructured = Boolean(multimodal || scan);
   const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -447,9 +438,10 @@ async function handleOpenRouter(request: Request, env: Env, userId: string): Pro
       model: env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL,
       messages: [
         ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-        { role: 'user', content: prompt },
+        { role: 'user', content: userContent },
       ],
-      max_tokens: 1000,
+      max_tokens: isStructured ? 4096 : 1000,
+      ...(multimodal ? { temperature: 0.1, response_format: { type: 'json_object' } } : {}),
     }),
   });
 
@@ -458,7 +450,96 @@ async function handleOpenRouter(request: Request, env: Env, userId: string): Pro
     console.error('OpenRouter error', upstream.status, data?.error?.message);
     return json({ error: 'The AI service did not answer. Please try again.' }, 502);
   }
-  return json({ text: data?.choices?.[0]?.message?.content || '' });
+  const choice = data?.choices?.[0];
+  const rawContent = choice?.message?.content;
+  const text = Array.isArray(rawContent)
+    ? rawContent.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('')
+    : typeof rawContent === 'string'
+      ? rawContent
+      : '';
+  return json({ text, truncated: choice?.finish_reason === 'length' });
+}
+
+async function handleGemini(request: Request, env: Env, userId: string): Promise<Response> {
+  if (!env.GEMINI_API_KEY && !env.OPENROUTER_API_KEY) {
+    return json({ error: 'The AI coach is not set up yet.' }, 503);
+  }
+  if (!(await allowed(env.AI_LIMITER, userId))) {
+    return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
+  }
+
+  const parsed = parseAiPayload(await readJson(request));
+  if (parsed.error || !parsed.payload) return parsed.error!;
+  const payload = parsed.payload;
+
+  // If Gemini is not configured, go straight to OpenRouter.
+  if (!env.GEMINI_API_KEY) {
+    return await callOpenRouter(request, env, payload);
+  }
+
+  const { prompt, systemPrompt, multimodal, scan } = payload;
+  const parts: any[] = [];
+  if (multimodal) {
+    parts.push({ inlineData: { mimeType: multimodal.mimeType, data: multimodal.data } });
+  }
+  parts.push({ text: prompt });
+
+  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  let upstream: Response;
+  try {
+    upstream = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+          generationConfig: multimodal
+            ? { temperature: 0.1, maxOutputTokens: 4096, responseMimeType: 'application/json' }
+            : scan
+              ? { temperature: 0.1, maxOutputTokens: 4096 }
+              : { temperature: 0.7, maxOutputTokens: 2048 },
+        }),
+      },
+    );
+  } catch (err: any) {
+    console.error('Gemini fetch error', err?.message);
+    if (env.OPENROUTER_API_KEY) {
+      console.warn('Falling back to OpenRouter after Gemini network error');
+      return await callOpenRouter(request, env, payload);
+    }
+    return json({ error: 'The AI service did not answer. Please try again.' }, 502);
+  }
+
+  const data: any = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) {
+    console.error('Gemini error', upstream.status, data?.error?.status, data?.error?.message);
+    const shouldFallback =
+      Boolean(env.OPENROUTER_API_KEY) &&
+      (upstream.status === 429 || upstream.status === 403 || upstream.status === 404 || upstream.status >= 500);
+    if (shouldFallback) {
+      console.warn('Falling back to OpenRouter after Gemini status', upstream.status);
+      return await callOpenRouter(request, env, payload);
+    }
+    return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
+  }
+  const candidate = data?.candidates?.[0];
+  const text = (candidate?.content?.parts || [])
+    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+    .join('');
+  return json({ text, truncated: candidate?.finishReason === 'MAX_TOKENS' });
+}
+
+async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
+  if (!env.OPENROUTER_API_KEY) return json({ error: 'The backup AI service is not set up yet.' }, 503);
+  if (!(await allowed(env.AI_LIMITER, userId))) {
+    return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
+  }
+
+  const parsed = parseAiPayload(await readJson(request));
+  if (parsed.error || !parsed.payload) return parsed.error!;
+  return await callOpenRouter(request, env, parsed.payload);
 }
 
 // ---------- Stripe ----------
