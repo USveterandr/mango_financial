@@ -106,18 +106,28 @@ export async function insertTransaction(tx: {
   category: string;
   date: string;
   user_id: string;
+  payment_method?: 'cash' | 'credit' | 'loan';
   currency?: string;
 }) {
   if (!supabase) throw new Error('Database not connected');
-  const { currency, ...base } = tx;
+  const { currency, payment_method, ...base } = tx;
+  const fullPayload = {
+    ...base,
+    ...(currency ? { currency } : {}),
+    ...(payment_method ? { payment_method } : {}),
+  };
   let { data, error } = await supabase
     .from('transactions')
-    .insert(currency ? { ...base, currency } : base)
+    .insert(fullPayload)
     .select()
     .single();
-  // Until the currency column exists, save the row without it rather than fail.
-  if (error && currency && error.code === 'PGRST204' && /currency/i.test(error.message || '')) {
-    ({ data, error } = await supabase.from('transactions').insert(base).select().single());
+  // Until optional columns (currency / payment_method) exist in Supabase, fall back cleanly.
+  if (error && error.code === 'PGRST204' && /(currency|payment_method)/i.test(error.message || '')) {
+    const withoutPayment = currency ? { ...base, currency } : base;
+    ({ data, error } = await supabase.from('transactions').insert(withoutPayment).select().single());
+    if (error && error.code === 'PGRST204' && /currency/i.test(error.message || '')) {
+      ({ data, error } = await supabase.from('transactions').insert(base).select().single());
+    }
   }
   // Surface the failure so the app can tell the person it wasn't saved
   if (error) throw error;
@@ -132,29 +142,51 @@ export async function insertTransactions(
     category: string;
     date: string;
     user_id: string;
+    payment_method?: 'cash' | 'credit' | 'loan';
     currency?: string;
   }>
 ) {
   if (!supabase) throw new Error('Database not connected');
   if (txs.length === 0) return [];
-  const rows = txs.map(({ currency, ...base }) => (currency ? { ...base, currency } : base));
+  const rows = txs.map(({ currency, payment_method, ...base }) => ({
+    ...base,
+    ...(currency ? { currency } : {}),
+    ...(payment_method ? { payment_method } : {}),
+  }));
   let { data, error } = await supabase.from('transactions').insert(rows).select();
-  if (error && error.code === 'PGRST204' && /currency/i.test(error.message || '')) {
-    const baseRows = txs.map(({ currency: _c, ...base }) => base);
-    ({ data, error } = await supabase.from('transactions').insert(baseRows).select());
+  if (error && error.code === 'PGRST204' && /(currency|payment_method)/i.test(error.message || '')) {
+    const withoutPayment = txs.map(({ currency, payment_method: _pm, ...base }) => (currency ? { ...base, currency } : base));
+    ({ data, error } = await supabase.from('transactions').insert(withoutPayment).select());
+    if (error && error.code === 'PGRST204' && /currency/i.test(error.message || '')) {
+      const baseRows = txs.map(({ currency: _c, payment_method: _pm, ...base }) => base);
+      ({ data, error } = await supabase.from('transactions').insert(baseRows).select());
+    }
   }
   if (error) throw error;
   return data || [];
 }
 
-export async function updateTransaction(id: string, updates: { amount?: number; description?: string; category?: string }) {
+export async function updateTransaction(
+  id: string,
+  updates: {
+    amount?: number;
+    description?: string;
+    category?: string;
+    date?: string;
+    payment_method?: 'cash' | 'credit' | 'loan';
+  }
+) {
   if (!supabase) return null;
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('transactions')
     .update(updates)
     .eq('id', id)
     .select()
     .single();
+  if (error && updates.payment_method && error.code === 'PGRST204' && /payment_method/i.test(error.message || '')) {
+    const { payment_method: _pm, ...rest } = updates;
+    ({ data, error } = await supabase.from('transactions').update(rest).eq('id', id).select().single());
+  }
   if (error) throw error;
   return data || null;
 }

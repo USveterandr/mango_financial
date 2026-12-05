@@ -9,24 +9,35 @@ export interface ScannedEntry {
   amount: number;
   category: string;
   date: string;
+  paymentMethod?: 'cash' | 'credit' | 'loan';
   tax?: number;
   currency?: string;
 }
 
 // The JSON shape every scan prompt asks for. Shared so all prompts agree.
 export const SCAN_JSON_SPEC = `Respond ONLY with one valid JSON object in this exact shape:
-{"documentType":"receipt","merchant":"Store or Bank name","date":"YYYY-MM-DD","currency":"USD or DOP","category":"...","subtotal":0.00,"tax":0.00,"tip":0.00,"total":0.00,"entries":[]}
+{"documentType":"receipt","merchant":"Store or Bank name","date":"YYYY-MM-DD","paymentMethod":"cash","currency":"USD or DOP","category":"...","subtotal":0.00,"tax":0.00,"tip":0.00,"total":0.00,"entries":[]}
 
 Rules:
 - documentType is "receipt" for a store or restaurant receipt, "invoice" for a bill or invoice, "statement" for a bank account statement, credit card statement (including Dominican Republic banks like Banreservas, Banco Popular Dominicano, BHD León, Scotiabank, etc.) with multiple transactions, or "other".
+- "paymentMethod" MUST be one of "cash", "credit", or "loan" (use "credit" for credit/debit card purchases or card statements, "loan" for loan/financing payments, and "cash" for cash or when unclear).
 - For bank statements (extract ALL debit and credit transaction rows): put every transaction row in "entries" as:
-  {"description":"Vendor or transaction detail","amount":0.00,"category":"Food/Transport/Utilities/Income/Other","date":"YYYY-MM-DD"}
+  {"description":"Vendor or transaction detail","amount":0.00,"category":"Food/Transport/Utilities/Income/Other","date":"YYYY-MM-DD","paymentMethod":"cash | credit | loan"}
   Use each row's own debit (withdrawal) or credit (deposit) amount. Never use the running balance column.
   Skip opening balance, closing balance, balance forward, available balance and total or summary lines. They are not transactions.
   Deposits, transfers in, payroll and interest paid to the account get category "Income". Withdrawals, fees, taxes withheld and other debits get a spending category.
 - "currency" is "DOP" when amounts are in Dominican pesos (RD$), and "USD" for US dollars. Never convert amounts between currencies.
 - For a single receipt or invoice, "total" MUST be the final amount paid or due. Leave "entries" empty.
 - Amounts are plain positive numbers without currency symbols or thousands separators, with a dot for decimals (e.g. 126190.50).`;
+
+export function normalizePaymentMethod(value: unknown, fallback: 'cash' | 'credit' | 'loan' = 'cash'): 'cash' | 'credit' | 'loan' {
+  const raw = String(value ?? '').toLowerCase().trim();
+  if (!raw) return fallback;
+  if (/(loan|pr[eé]stamo|financ|mortgage|hipoteca|cuota)/i.test(raw)) return 'loan';
+  if (/(credit|cr[eé]dito|card|tarjeta|visa|mastercard|amex|debit|d[eé]bito)/i.test(raw)) return 'credit';
+  if (/(cash|efectivo)/i.test(raw)) return 'cash';
+  return fallback;
+}
 
 function num(v: unknown): number | null {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -95,7 +106,13 @@ function salvageEntries(text: string): any {
   return { documentType: 'statement', entries: rows, ...(currency ? { currency: currency[1] } : {}) };
 }
 
-function toEntry(e: any, fallbackDate: string, fallbackCategory: string, defaultCurrency?: string): ScannedEntry | null {
+function toEntry(
+  e: any,
+  fallbackDate: string,
+  fallbackCategory: string,
+  defaultCurrency?: string,
+  defaultPaymentMethod: 'cash' | 'credit' | 'loan' = 'cash'
+): ScannedEntry | null {
   const amount = num(e?.amount);
   if (amount === null) return null;
   const raw = e?.currency ? String(e.currency).toUpperCase().trim() : undefined;
@@ -105,6 +122,7 @@ function toEntry(e: any, fallbackDate: string, fallbackCategory: string, default
     amount: Math.abs(amount),
     category: String(e?.category || fallbackCategory),
     date: normalizeDate(e?.date, fallbackDate, curr === 'DOP'),
+    paymentMethod: normalizePaymentMethod(e?.paymentMethod ?? e?.payment_method, defaultPaymentMethod),
     ...(curr ? { currency: curr } : {}),
   };
 }
@@ -124,11 +142,15 @@ export function parseScanResult(text: string, today = new Date().toISOString().s
 
   const date = normalizeDate(data.date, today, docCurrency === 'DOP');
   const category = String(data.category || 'Other');
+  const type = String(data.documentType || '').toLowerCase();
+  const docPaymentMethod = normalizePaymentMethod(
+    data.paymentMethod ?? data.payment_method,
+    type === 'statement' ? 'credit' : 'cash'
+  );
   const entries: ScannedEntry[] = (Array.isArray(data.entries) ? data.entries : [])
-    .map((e: any) => toEntry(e, date, category, docCurrency))
+    .map((e: any) => toEntry(e, date, category, docCurrency, docPaymentMethod))
     .filter((e: ScannedEntry | null): e is ScannedEntry => !!e && e.amount > 0 && !isBalanceLine(e.description));
 
-  const type = String(data.documentType || '').toLowerCase();
   // If there are multiple entries found, treat it as a statement or itemized document even if documentType was mislabeled
   if ((type === 'statement' || entries.length > 1) && entries.length > 0) return entries;
 
@@ -151,6 +173,7 @@ export function parseScanResult(text: string, today = new Date().toISOString().s
       amount: round2(Math.abs(total)),
       category: data.category ? category : (entries[0]?.category || category),
       date,
+      paymentMethod: docPaymentMethod,
       ...(tax && tax > 0 ? { tax: round2(tax) } : {}),
       ...(docCurrency ? { currency: docCurrency } : {}),
     }];

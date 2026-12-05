@@ -118,8 +118,8 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-import type { Transaction, Category, UserProfile, Goal, MonthlySummary } from './types';
-export type { Transaction, Category, UserProfile, Goal, MonthlySummary };
+import type { Transaction, Category, UserProfile, Goal, MonthlySummary, PaymentMethod } from './types';
+export type { Transaction, Category, UserProfile, Goal, MonthlySummary, PaymentMethod };
 interface Message {
   role: 'user' | 'model';
   text: string;
@@ -672,6 +672,7 @@ function AppContent() {
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [transactionDate, setTransactionDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [transactionCategory, setTransactionCategory] = useState('');
   const [isRecurring, setIsRecurring] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -1165,6 +1166,7 @@ function AppContent() {
                 description: tx.description,
                 category: tx.category,
                 date: tx.date || new Date().toISOString(),
+                payment_method: tx.paymentMethod || tx.payment_method || 'cash',
                 user_id: user.id,
                 ...(tx.currency ? { currency: tx.currency } : {}),
               }))
@@ -1189,6 +1191,7 @@ function AppContent() {
           description: doc.description,
           category: doc.category,
           date: doc.date,
+          paymentMethod: (doc.payment_method || doc.paymentMethod || 'cash') as PaymentMethod,
           ...(doc.currency ? { currency: doc.currency } : {}),
         }));
       setTransactions(txs);
@@ -1423,7 +1426,12 @@ function AppContent() {
     options: { allowDuplicate?: boolean } = {}
   ): Promise<boolean> => {
     e?.preventDefault();
-    if (!amount || !description || !user) return false;
+    if (!user) return false;
+    const parsedAmount = parseFloat(amount);
+    if (!description.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !transactionDate || !paymentMethod) {
+      setLimitWarning(t.txValidationRequired);
+      return false;
+    }
 
     // Ask first when this looks like an entry that's already saved.
     if (!options.allowDuplicate) {
@@ -1485,12 +1493,13 @@ function AppContent() {
       const finalCategory = transactionCategory || category;
       const finalDate = transactionDate ? new Date(transactionDate).toISOString() : new Date().toISOString();
 
-      const newTx = {
+      const newTx: Transaction = {
         id: crypto.randomUUID(),
-        amount: parseFloat(amount),
-        description,
+        amount: parsedAmount,
+        description: description.trim(),
         category: finalCategory,
         date: finalDate,
+        paymentMethod,
       };
 
       // Optimistic update
@@ -1507,6 +1516,7 @@ function AppContent() {
           description: newTx.description,
           category: newTx.category,
           date: newTx.date,
+          payment_method: paymentMethod,
           user_id: user.id
         });
       } catch (saveError) {
@@ -1542,6 +1552,7 @@ function AppContent() {
       setAmount('');
       setDescription('');
       setTransactionDate(new Date().toISOString().split('T')[0]);
+      setPaymentMethod('cash');
       setTransactionCategory('');
       setIsRecurring(false);
       return true;
@@ -1630,6 +1641,7 @@ function AppContent() {
         translations[language].other
       ).category,
       date: item.date || new Date().toISOString().split('T')[0],
+      paymentMethod: item.paymentMethod || 'cash',
       ...(item.currency ? { currency: item.currency } : { currency }),
     }));
 
@@ -1668,6 +1680,7 @@ function AppContent() {
     await db.insertTransactions(
       newTxs.map(tx => ({
         ...tx,
+        payment_method: tx.paymentMethod || 'cash',
         user_id: uid,
       }))
     );
@@ -1897,12 +1910,20 @@ function AppContent() {
       return;
     }
     setOcrDuplicatePrompt(false);
-    const toSave: Transaction[] = mode === 'skipDuplicates'
+    const toSave: Transaction[] = (mode === 'skipDuplicates'
       ? pendingOcrTransactions.filter(tx => !ocrDuplicates.has(tx.id))
-      : pendingOcrTransactions;
+      : pendingOcrTransactions).map(tx => ({
+        ...tx,
+        paymentMethod: tx.paymentMethod || 'cash',
+      }));
     if (toSave.length === 0) {
       setIsVerifyModalOpen(false);
       setPendingOcrTransactions([]);
+      return;
+    }
+    const hasInvalid = toSave.some(tx => !tx.description?.trim() || !Number.isFinite(tx.amount) || tx.amount <= 0 || !tx.date || !tx.paymentMethod);
+    if (hasInvalid) {
+      setLimitWarning(t.txValidationRequired);
       return;
     }
     
@@ -1917,6 +1938,7 @@ function AppContent() {
       await db.insertTransactions(
         toSave.map(tx => ({
           ...tx,
+          payment_method: tx.paymentMethod || 'cash',
           user_id: user.id
         }))
       );
@@ -1941,19 +1963,37 @@ function AppContent() {
   const handleUpdateTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTransaction || !user) return;
+    const pm: PaymentMethod = editingTransaction.paymentMethod || 'cash';
+    if (
+      !editingTransaction.description?.trim() ||
+      !Number.isFinite(editingTransaction.amount) ||
+      editingTransaction.amount <= 0 ||
+      !editingTransaction.date ||
+      !pm
+    ) {
+      setLimitWarning(t.txValidationRequired);
+      return;
+    }
+    const normalizedTx: Transaction = {
+      ...editingTransaction,
+      description: editingTransaction.description.trim(),
+      paymentMethod: pm,
+    };
 
     setIsLoading(true);
     try {
       // Optimistic update
       setTransactions(prev => {
-        const updated = prev.map(t => t.id === editingTransaction.id ? editingTransaction : t);
+        const updated = prev.map(t => t.id === normalizedTx.id ? normalizedTx : t);
         localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
         return updated;
       });
-      await db.updateTransaction(editingTransaction.id, {
-        amount: editingTransaction.amount,
-        description: editingTransaction.description,
-        category: editingTransaction.category
+      await db.updateTransaction(normalizedTx.id, {
+        amount: normalizedTx.amount,
+        description: normalizedTx.description,
+        category: normalizedTx.category,
+        date: normalizedTx.date,
+        payment_method: pm,
       });
       setEditingTransaction(null);
     } catch (error) {
@@ -2223,6 +2263,7 @@ function AppContent() {
         const matchesDate = (!start || date >= start) && (!end || date <= end);
         const matchesSearch = tx.description.toLowerCase().includes(query) || 
                              tx.category.toLowerCase().includes(query) ||
+                             (tx.paymentMethod || '').toLowerCase().includes(query) ||
                              tx.amount.toString().includes(query);
         const matchesCategory = selectedCategory === 'All' || tx.category === selectedCategory;
         return matchesDate && matchesSearch && matchesCategory;
@@ -3067,10 +3108,47 @@ function AppContent() {
                       type="number" 
                       inputMode="decimal"
                       step="any"
+                      min="0.01"
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
                       placeholder="0.00"
                       className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 tabular-nums focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {t.paymentMethod}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label={t.paymentMethod}>
+                      {(['cash', 'credit', 'loan'] as const).map((method) => (
+                        <button
+                          key={method}
+                          type="button"
+                          onClick={() => setPaymentMethod(method)}
+                          className={cn(
+                            "min-h-[44px] px-2 py-2 rounded-xl text-xs font-bold border transition-all",
+                            paymentMethod === method
+                              ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                              : "bg-gray-50 dark:bg-slate-800 text-gray-600 dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:bg-gray-100 dark:hover:bg-slate-700"
+                          )}
+                        >
+                          {t.paymentMethods[method]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {t.purchasedDate}
+                    </label>
+                    <input
+                      type="date"
+                      value={transactionDate}
+                      onChange={(e) => setTransactionDate(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                       required
                     />
                   </div>
@@ -3415,10 +3493,20 @@ function AppContent() {
                         </div>
                         <div className="min-w-0 flex-1">
                           <h4 className="font-bold text-sm sm:text-base text-gray-900 dark:text-slate-100 truncate">{tx.description}</h4>
-                          <div className="flex items-center gap-2 overflow-hidden">
+                          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                             <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 rounded-full truncate max-w-[80px] sm:max-w-[120px]">
                               {(t.categories_list as any)[tx.category] || tx.category}
                             </span>
+                            {tx.paymentMethod && (
+                              <span className={cn(
+                                "text-[10px] sm:text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap",
+                                tx.paymentMethod === 'cash' && "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300",
+                                tx.paymentMethod === 'credit' && "bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300",
+                                tx.paymentMethod === 'loan' && "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                              )}>
+                                {t.paymentMethods[tx.paymentMethod]}
+                              </span>
+                            )}
                             <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
                               {new Date(tx.date).toLocaleDateString(displayLocale || undefined)}
                             </span>
@@ -3812,6 +3900,7 @@ function AppContent() {
                         type="number" 
                         inputMode="decimal"
                         step="any"
+                        min="0.01"
                         value={amount}
                         onChange={(e) => setAmount(e.target.value)}
                         placeholder="0.00"
@@ -3821,21 +3910,45 @@ function AppContent() {
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {t.paymentMethod}
+                    </label>
+                    <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t.paymentMethod}>
+                      {(['cash', 'credit', 'loan'] as const).map((method) => (
+                        <button
+                          key={method}
+                          type="button"
+                          onClick={() => setPaymentMethod(method)}
+                          className={cn(
+                            "min-h-[44px] px-3 py-2 rounded-xl text-sm font-bold border transition-all",
+                            paymentMethod === method
+                              ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                              : "bg-gray-50 dark:bg-slate-800 text-gray-600 dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:bg-gray-100 dark:hover:bg-slate-700"
+                          )}
+                        >
+                          {t.paymentMethods[method]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
-                        Date
+                        {t.purchasedDate}
                       </label>
                       <input 
                         type="date" 
                         value={transactionDate}
                         onChange={(e) => setTransactionDate(e.target.value)}
-                        className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                        className="w-full min-h-[44px] px-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                        required
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
-                        Category
+                        {t.category}
                       </label>
                       <select
                         value={transactionCategory}
@@ -4014,9 +4127,49 @@ function AppContent() {
                         type="number" 
                         inputMode="decimal"
                         step="any"
+                        min="0.01"
                         value={editingTransaction.amount}
                         onChange={(e) => setEditingTransaction({ ...editingTransaction, amount: parseFloat(e.target.value) || 0 })}
                         className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white tabular-nums focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                        {t.paymentMethod}
+                      </label>
+                      <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label={t.paymentMethod}>
+                        {(['cash', 'credit', 'loan'] as const).map((method) => {
+                          const activeMethod = editingTransaction.paymentMethod || 'cash';
+                          return (
+                            <button
+                              key={method}
+                              type="button"
+                              onClick={() => setEditingTransaction({ ...editingTransaction, paymentMethod: method })}
+                              className={cn(
+                                "min-h-[44px] px-2 py-2 rounded-xl text-xs font-bold border transition-all",
+                                activeMethod === method
+                                  ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                                  : "bg-gray-50 dark:bg-slate-800 text-gray-600 dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:bg-gray-100 dark:hover:bg-slate-700"
+                              )}
+                            >
+                              {t.paymentMethods[method]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                        {t.purchasedDate}
+                      </label>
+                      <input 
+                        type="date" 
+                        value={editingTransaction.date ? editingTransaction.date.split('T')[0] : ''}
+                        onChange={(e) => setEditingTransaction({ ...editingTransaction, date: e.target.value })}
+                        className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                         required
                       />
                     </div>
@@ -4213,38 +4366,74 @@ function AppContent() {
 
               <div className="flex-1 overflow-y-auto space-y-3 pr-2 custom-scrollbar">
                 {pendingOcrTransactions.map((tx, idx) => (
-                  <div key={tx.id} className="p-3 sm:p-4 bg-gray-50 rounded-2xl border border-gray-100 grid grid-cols-1 sm:grid-cols-11 gap-2 sm:gap-4 items-center">
-                    <div className="sm:col-span-5 min-w-0">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">Description</label>
+                  <div key={tx.id} className="p-3 sm:p-4 bg-gray-50 dark:bg-slate-800/70 rounded-2xl border border-gray-100 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-3 items-center">
+                    <div className="sm:col-span-3 min-w-0">
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">{t.description}</label>
                       <input 
                         type="text" 
+                        required
                         value={tx.description}
                         onChange={(e) => {
                           const updated = [...pendingOcrTransactions];
                           updated[idx] = { ...tx, description: e.target.value };
                           setPendingOcrTransactions(updated);
                         }}
-                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
+                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
                       />
                     </div>
                     <div className="sm:col-span-2 min-w-0">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">Amount</label>
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">{t.amount}</label>
                       <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">$</span>
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">{currencySymbol}</span>
                         <input 
                           type="number" 
+                          inputMode="decimal"
+                          step="any"
+                          min="0.01"
+                          required
                           value={tx.amount}
                           onChange={(e) => {
                             const updated = [...pendingOcrTransactions];
                             updated[idx] = { ...tx, amount: parseFloat(e.target.value) || 0 };
                             setPendingOcrTransactions(updated);
                           }}
-                          className="w-full pl-6 pr-2 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
+                          className="w-full pl-6 pr-2 py-2 text-sm rounded-xl border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
                         />
                       </div>
                     </div>
-                    <div className="sm:col-span-3 min-w-0">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">Category</label>
+                    <div className="sm:col-span-2 min-w-0">
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">{t.paymentMethod}</label>
+                      <select
+                        required
+                        value={tx.paymentMethod || 'cash'}
+                        onChange={(e) => {
+                          const updated = [...pendingOcrTransactions];
+                          updated[idx] = { ...tx, paymentMethod: e.target.value as PaymentMethod };
+                          setPendingOcrTransactions(updated);
+                        }}
+                        className="w-full px-2.5 py-2 text-sm rounded-xl border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
+                      >
+                        <option value="cash">{t.paymentMethods.cash}</option>
+                        <option value="credit">{t.paymentMethods.credit}</option>
+                        <option value="loan">{t.paymentMethods.loan}</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2 min-w-0">
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">{t.purchasedDate}</label>
+                      <input
+                        type="date"
+                        required
+                        value={tx.date ? tx.date.split('T')[0] : ''}
+                        onChange={(e) => {
+                          const updated = [...pendingOcrTransactions];
+                          updated[idx] = { ...tx, date: e.target.value };
+                          setPendingOcrTransactions(updated);
+                        }}
+                        className="w-full px-2.5 py-2 text-sm rounded-xl border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 outline-none min-w-0"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 min-w-0">
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1">{t.category}</label>
                       <select 
                         value={tx.category}
                         onChange={(e) => {
@@ -4252,7 +4441,7 @@ function AppContent() {
                           updated[idx] = { ...tx, category: e.target.value };
                           setPendingOcrTransactions(updated);
                         }}
-                        className="w-full px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-emerald-500/20 outline-none appearance-none min-w-0"
+                        className="w-full px-2.5 py-2 text-sm rounded-xl border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 outline-none appearance-none min-w-0"
                       >
                         {categories.map(c => <option key={c.id} value={c.name}>{(t.categories_list as any)[c.name] || c.name}</option>)}
                       </select>

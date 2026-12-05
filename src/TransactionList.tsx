@@ -305,10 +305,22 @@ export const TransactionList: React.FC<TransactionListProps> = (props) => {
                     </div>
                     <div className="min-w-0 flex-1">
                       <h4 className="font-bold text-sm sm:text-base text-gray-900 dark:text-slate-100 truncate">{tx.description}</h4>
-                      <div className="flex items-center gap-2 overflow-hidden">
+                      <div className="flex flex-wrap items-center gap-1.5 overflow-hidden">
                         <span className="text-[10px] sm:text-xs font-medium px-2 py-0.5 bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400 rounded-full truncate max-w-[80px] sm:max-w-[120px]">
                           {(t.categories_list as any)[tx.category] || tx.category}
                         </span>
+                        {tx.paymentMethod && (
+                          <span className={cn(
+                            "text-[10px] sm:text-xs font-semibold px-2 py-0.5 rounded-full uppercase tracking-wide",
+                            tx.paymentMethod === 'cash'
+                              ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+                              : tx.paymentMethod === 'credit'
+                              ? "bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300"
+                              : "bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300"
+                          )}>
+                            {t.paymentMethods?.[tx.paymentMethod] || tx.paymentMethod}
+                          </span>
+                        )}
                         <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
                           {new Date(tx.date).toLocaleDateString()}
                         </span>

@@ -18,6 +18,7 @@ interface Transaction {
   description: string;
   category: string;
   date: string;
+  paymentMethod?: 'cash' | 'credit' | 'loan';
 }
 
 function cn(...inputs: ClassValue[]) {
@@ -148,6 +149,7 @@ export function ReceiptScanner({
               description: tx.description || 'Scanned Item',
               category: tx.category || 'Other',
               date: tx.date || new Date().toISOString().split('T')[0],
+              paymentMethod: tx.paymentMethod || 'cash',
             });
           }
         }
@@ -326,10 +328,11 @@ export function ReceiptScanner({
                       </div>
 
                       <div>
-                        <label className="text-xs text-gray-500">Description</label>
+                        <label className="text-xs text-gray-500">Business Name</label>
                         {isEditing ? (
                           <input
                             type="text"
+                            required
                             value={tx.description}
                             onChange={(e) => updateEditedTransaction(tx.id, { description: e.target.value })}
                             className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm"
@@ -345,7 +348,10 @@ export function ReceiptScanner({
                           {isEditing ? (
                             <input
                               type="number"
-                              step="0.01"
+                              inputMode="decimal"
+                              step="any"
+                              min="0.01"
+                              required
                               value={tx.amount}
                               onChange={(e) => updateEditedTransaction(tx.id, { amount: parseFloat(e.target.value) || 0 })}
                               className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm"
@@ -355,10 +361,11 @@ export function ReceiptScanner({
                           )}
                         </div>
                         <div>
-                          <label className="text-xs text-gray-500">Date</label>
+                          <label className="text-xs text-gray-500">Purchased Date</label>
                           {isEditing ? (
                             <input
                               type="date"
+                              required
                               value={tx.date}
                               onChange={(e) => updateEditedTransaction(tx.id, { date: e.target.value })}
                               className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm"
@@ -369,21 +376,40 @@ export function ReceiptScanner({
                         </div>
                       </div>
 
-                      <div>
-                        <label className="text-xs text-gray-500">Category</label>
-                        {isEditing ? (
-                          <select
-                            value={tx.category}
-                            onChange={(e) => updateEditedTransaction(tx.id, { category: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm"
-                          >
-                            {CATEGORIES.map(cat => (
-                              <option key={cat} value={cat}>{cat}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          <p className="font-semibold">{tx.category}</p>
-                        )}
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="text-xs text-gray-500">Payment Method</label>
+                          {isEditing ? (
+                            <select
+                              required
+                              value={tx.paymentMethod || 'cash'}
+                              onChange={(e) => updateEditedTransaction(tx.id, { paymentMethod: e.target.value as 'cash' | 'credit' | 'loan' })}
+                              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm capitalize"
+                            >
+                              <option value="cash">Cash</option>
+                              <option value="credit">Credit</option>
+                              <option value="loan">Loan</option>
+                            </select>
+                          ) : (
+                            <p className="font-semibold capitalize">{tx.paymentMethod || 'cash'}</p>
+                          )}
+                        </div>
+                        <div>
+                          <label className="text-xs text-gray-500">Category</label>
+                          {isEditing ? (
+                            <select
+                              value={tx.category}
+                              onChange={(e) => updateEditedTransaction(tx.id, { category: e.target.value })}
+                              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm"
+                            >
+                              {CATEGORIES.map(cat => (
+                                <option key={cat} value={cat}>{cat}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <p className="font-semibold">{tx.category}</p>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))}

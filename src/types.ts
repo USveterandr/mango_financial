@@ -1,9 +1,12 @@
+export type PaymentMethod = 'cash' | 'credit' | 'loan';
+
 export interface Transaction {
   id: string;
   amount: number;
   description: string;
   category: string;
   date: string;
+  paymentMethod?: PaymentMethod;
   currency?: string;
 }
 
@@ -55,9 +58,4 @@ export interface Goal {
 export interface Message {
   role: 'user' | 'model';
   text: string;
-}
-export interface MonthlySummary {
-  month: string;
-  income: number;
-  expenses: number;
 }
