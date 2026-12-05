@@ -495,8 +495,8 @@ function AuthModal() {
   };
 
   return (
-    <div className="bg-white rounded-2xl shadow-xl border border-gray-100 p-6">
-      <h2 className="text-xl font-bold mb-4 text-center">
+    <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-xl border border-gray-100 dark:border-slate-800 p-6">
+      <h2 className="text-xl font-bold mb-4 text-center text-gray-900 dark:text-white">
         {mode === 'reset' ? 'Reset Password' : isSignUp ? 'Create Account' : 'Sign In'}
       </h2>
 
@@ -505,7 +505,7 @@ function AuthModal() {
         type="button"
         onClick={handleGoogleSignIn}
         disabled={isLoading}
-        className="w-full flex items-center justify-center gap-3 bg-white border border-gray-300 text-gray-700 py-2 rounded-xl font-medium hover:bg-gray-50 disabled:opacity-50 mb-4"
+        className="w-full min-h-[44px] flex items-center justify-center gap-3 bg-white dark:bg-slate-800 border border-gray-300 dark:border-slate-700 text-gray-700 dark:text-slate-100 py-2.5 rounded-xl font-medium hover:bg-gray-50 dark:hover:bg-slate-700 disabled:opacity-50 mb-4 transition-colors"
       >
         <svg className="w-5 h-5" viewBox="0 0 24 24">
           <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -518,10 +518,10 @@ function AuthModal() {
 
       <div className="relative mb-4">
         <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-gray-300"></div>
+          <div className="w-full border-t border-gray-300 dark:border-slate-700"></div>
         </div>
         <div className="relative flex justify-center text-sm">
-          <span className="px-2 bg-white text-gray-500">or</span>
+          <span className="px-2 bg-white dark:bg-slate-900 text-gray-500 dark:text-slate-400">or</span>
         </div>
       </div>
       </>)}
@@ -3753,13 +3753,16 @@ function AppContent() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-md bg-white rounded-3xl p-8 shadow-2xl"
+              className="relative w-full max-w-md bg-white dark:bg-slate-900 dark:border dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl max-h-[92dvh] overflow-y-auto ios-scroll"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
             >
+              <div className="sm:hidden w-10 h-1 bg-gray-300 dark:bg-slate-700 rounded-full mx-auto mb-4" />
               <div className="flex items-center justify-between mb-6">
-                <h3 className="text-xl font-bold">{t.editTransaction}</h3>
+                <h3 className="text-xl font-bold text-gray-900 dark:text-white">{t.editTransaction}</h3>
                 <button 
                   onClick={() => setEditingTransaction(null)}
-                  className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+                  aria-label="Close"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full transition-colors text-gray-500 dark:text-slate-400"
                 >
                   <X size={20} />
                 </button>
@@ -3775,7 +3778,7 @@ function AppContent() {
                       type="text" 
                       value={editingTransaction.description}
                       onChange={(e) => setEditingTransaction({ ...editingTransaction, description: e.target.value })}
-                      className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      className="w-full px-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                       required
                     />
                   </div>
@@ -3787,9 +3790,11 @@ function AppContent() {
                       <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">{currencySymbol}</span>
                       <input 
                         type="number" 
+                        inputMode="decimal"
+                        step="any"
                         value={editingTransaction.amount}
                         onChange={(e) => setEditingTransaction({ ...editingTransaction, amount: parseFloat(e.target.value) || 0 })}
-                        className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                        className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white tabular-nums focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                         required
                       />
                     </div>
@@ -3801,7 +3806,7 @@ function AppContent() {
                     <select 
                       value={editingTransaction.category}
                       onChange={(e) => setEditingTransaction({ ...editingTransaction, category: e.target.value })}
-                      className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all appearance-none"
+                      className="w-full px-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all appearance-none"
                     >
                       {categories.map(cat => (
                         <option key={cat.id} value={cat.name}>{(t.categories_list as any)[cat.name] || cat.name}</option>
@@ -3814,14 +3819,14 @@ function AppContent() {
                   <button 
                     type="button"
                     onClick={() => setEditingTransaction(null)}
-                    className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold rounded-xl transition-all"
+                    className="flex-1 min-h-[44px] py-3 bg-gray-100 hover:bg-gray-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-gray-600 dark:text-slate-200 font-bold rounded-xl transition-all"
                   >
                     {t.cancel}
                   </button>
                   <button 
                     type="submit"
                     disabled={isLoading}
-                    className={cn("flex-1 py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2", theme.primary, theme.shadow, theme.hover)}
+                    className={cn("flex-1 min-h-[44px] py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2", theme.primary, theme.shadow, theme.hover)}
                   >
                     {isLoading ? <Loader2 size={18} className="animate-spin" /> : t.saveChanges}
                   </button>
@@ -3847,19 +3852,22 @@ function AppContent() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-md bg-white rounded-3xl p-8 shadow-2xl overflow-hidden"
+              className="relative w-full max-w-md bg-white dark:bg-slate-900 dark:border dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
             >
-              <div className="flex items-center justify-between mb-6">
-                <h3 className="text-xl font-bold">{t.manageCategories}</h3>
+              <div className="sm:hidden w-10 h-1 bg-gray-300 dark:bg-slate-700 rounded-full mx-auto mb-4 shrink-0" />
+              <div className="flex items-center justify-between mb-6 shrink-0">
+                <h3 className="text-xl font-bold text-gray-900 dark:text-white">{t.manageCategories}</h3>
                 <button 
                   onClick={() => setIsCategoryModalOpen(false)}
-                  className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+                  aria-label="Close"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full transition-colors text-gray-500 dark:text-slate-400"
                 >
                   <X size={20} />
                 </button>
               </div>
 
-              <div className="space-y-6">
+              <div className="space-y-6 overflow-y-auto ios-scroll">
                 <form onSubmit={handleAddCategory} className="space-y-3">
                   <div className="flex gap-2">
                     <input 
@@ -3867,14 +3875,15 @@ function AppContent() {
                       value={newCategoryName}
                       onChange={(e) => setNewCategoryName(e.target.value)}
                       placeholder={t.newCategoryName}
-                      className="flex-1 px-4 py-2 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                       required
                     />
                     <input 
                       type="color" 
+                      aria-label="Category color"
                       value={newCategoryColor}
                       onChange={(e) => setNewCategoryColor(e.target.value)}
-                      className="w-10 h-10 p-1 rounded-xl border border-gray-100 bg-gray-50 cursor-pointer"
+                      className="w-11 h-11 p-1 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 cursor-pointer shrink-0"
                     />
                   </div>
                   <div className="flex gap-2">
@@ -3882,15 +3891,17 @@ function AppContent() {
                       <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm">{currencySymbol}</span>
                       <input 
                         type="number" 
+                        inputMode="decimal"
+                        step="any"
                         value={newCategoryBudget}
                         onChange={(e) => setNewCategoryBudget(e.target.value)}
                         placeholder={t.monthlyBudget}
-                        className="w-full pl-8 pr-4 py-2 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                        className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white tabular-nums focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                       />
                     </div>
                     <button 
                       type="submit"
-                      className={cn("px-4 py-2 text-white rounded-xl transition-colors flex items-center gap-2", theme.primary, theme.hover)}
+                      className={cn("min-h-[44px] px-4 py-2 text-white rounded-xl transition-colors flex items-center gap-2", theme.primary, theme.hover)}
                     >
                       <Plus size={20} />
                       <span className="text-sm font-bold">{t.addTransaction}</span>
