@@ -8,6 +8,7 @@ import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferred
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
+import { localTodayISO, toLocalNoonISO, toDateKey, formatTxDate } from './lib/date';
 import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
@@ -671,7 +672,7 @@ function AppContent() {
   const [isGeneratingInsight, setIsGeneratingInsight] = useState(false);
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
-  const [transactionDate, setTransactionDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [transactionDate, setTransactionDate] = useState(() => localTodayISO());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [transactionCategory, setTransactionCategory] = useState('');
   const [isRecurring, setIsRecurring] = useState(false);
@@ -1491,7 +1492,7 @@ function AppContent() {
 
       // Use manually selected category if provided, otherwise use AI categorized one
       const finalCategory = transactionCategory || category;
-      const finalDate = transactionDate ? new Date(transactionDate).toISOString() : new Date().toISOString();
+      const finalDate = toLocalNoonISO(transactionDate);
 
       const newTx: Transaction = {
         id: crypto.randomUUID(),
@@ -1551,7 +1552,7 @@ function AppContent() {
 
       setAmount('');
       setDescription('');
-      setTransactionDate(new Date().toISOString().split('T')[0]);
+      setTransactionDate(localTodayISO());
       setPaymentMethod('cash');
       setTransactionCategory('');
       setIsRecurring(false);
@@ -1640,7 +1641,7 @@ function AppContent() {
         item.category,
         translations[language].other
       ).category,
-      date: item.date || new Date().toISOString().split('T')[0],
+      date: item.date || localTodayISO(),
       paymentMethod: item.paymentMethod || 'cash',
       ...(item.currency ? { currency: item.currency } : { currency }),
     }));
@@ -1977,8 +1978,10 @@ function AppContent() {
     const normalizedTx: Transaction = {
       ...editingTransaction,
       description: editingTransaction.description.trim(),
+      date: toLocalNoonISO(editingTransaction.date),
       paymentMethod: pm,
     };
+    const previousTx = transactions.find(t => t.id === normalizedTx.id) || null;
 
     setIsLoading(true);
     try {
@@ -1998,6 +2001,13 @@ function AppContent() {
       setEditingTransaction(null);
     } catch (error) {
       console.error('Error updating transaction:', error);
+      if (previousTx) {
+        setTransactions(prev => {
+          const rolledBack = prev.map(t => t.id === previousTx.id ? previousTx : t);
+          localStorage.setItem(`transactions_${user.id}`, JSON.stringify(rolledBack));
+          return rolledBack;
+        });
+      }
       setLimitWarning(
         language === 'es'
           ? 'No se pudo guardar el cambio. Inténtalo de nuevo.'
@@ -2257,10 +2267,8 @@ function AppContent() {
     const query = searchQuery.toLowerCase();
     return transactions
       .filter(tx => {
-        const date = new Date(tx.date);
-        const start = startDate ? new Date(startDate) : null;
-        const end = endDate ? new Date(endDate) : null;
-        const matchesDate = (!start || date >= start) && (!end || date <= end);
+        const dateKey = toDateKey(tx.date);
+        const matchesDate = (!startDate || (dateKey && dateKey >= startDate)) && (!endDate || (dateKey && dateKey <= endDate));
         const matchesSearch = tx.description.toLowerCase().includes(query) || 
                              tx.category.toLowerCase().includes(query) ||
                              (tx.paymentMethod || '').toLowerCase().includes(query) ||
@@ -3508,7 +3516,7 @@ function AppContent() {
                               </span>
                             )}
                             <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
-                              {new Date(tx.date).toLocaleDateString(displayLocale || undefined)}
+                              {formatTxDate(tx.date, displayLocale)}
                             </span>
                           </div>
                         </div>

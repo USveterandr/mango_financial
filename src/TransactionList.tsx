@@ -5,6 +5,7 @@ import {
   ArrowUpRight, ArrowDownLeft, ChevronRight, CalendarRange
 } from 'lucide-react';
 import { Transaction, Category } from './App';
+import { formatTxDate } from './lib/date';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -322,7 +323,7 @@ export const TransactionList: React.FC<TransactionListProps> = (props) => {
                           </span>
                         )}
                         <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
-                          {new Date(tx.date).toLocaleDateString()}
+                          {formatTxDate(tx.date)}
                         </span>
                       </div>
                     </div>
