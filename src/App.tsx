@@ -11,6 +11,7 @@ import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { parseScanResult } from './lib/receipt-parse';
+import { classifyTransaction } from './lib/categorize';
 import { referralCodeFor, referralLinkFor, type ReferralStats } from './lib/referral';
 import { getReferralMilestone } from './lib/gamification';
 import { GamificationPanel } from './features/universal/components/GamificationPanel';
@@ -1412,29 +1413,27 @@ function AppContent() {
 
     setIsLoading(true);
     try {
-      // AI Categorization via server proxy (skipped when a category was picked)
+      // Instant local merchant-history + bilingual rule classification, with AI fallback
       let category = translations[language].other;
-      
-      if (!transactionCategory) try {
-        const categoryNames = categories.map(c => c.name).join(", ");
-        // Never let a slow or missing AI service hold up saving the expense
-        const rawAiCategory = await Promise.race([
-          aiGenerate(
-            translations[language].categorizePrompt(description, amount, categoryNames, currencySymbol)
-          ),
-          new Promise<string>((_, reject) => setTimeout(() => reject(new Error('AI categorization timed out')), 8000)),
-        ]);
-        
-        const matchedCategory = categories.find(c => 
-          c.name.toLowerCase() === rawAiCategory.trim().toLowerCase() ||
-          rawAiCategory.trim().toLowerCase().includes(c.name.toLowerCase())
-        );
-        
-        if (matchedCategory) {
-          category = matchedCategory.name;
+
+      if (!transactionCategory) {
+        const localGuess = classifyTransaction(description, categories, transactions, undefined, translations[language].other);
+        category = localGuess.category;
+        if (!localGuess.matchedLocally) {
+          try {
+            const categoryNames = categories.map(c => c.name).join(', ');
+            // Never let a slow or missing AI service hold up saving the expense
+            const rawAiCategory = await Promise.race([
+              aiGenerate(
+                translations[language].categorizePrompt(description, amount, categoryNames, currencySymbol)
+              ),
+              new Promise<string>((_, reject) => setTimeout(() => reject(new Error('AI categorization timed out')), 8000)),
+            ]);
+            category = classifyTransaction(description, categories, transactions, rawAiCategory, translations[language].other).category;
+          } catch (e) {
+            console.error('AI Categorization failed', e);
+          }
         }
-      } catch (e) {
-        console.error("AI Categorization failed", e);
       }
 
       // Use manually selected category if provided, otherwise use AI categorized one
@@ -1578,9 +1577,13 @@ function AppContent() {
       id: crypto.randomUUID(),
       amount: Math.abs(Number(item.amount)) || 0,
       description: item.description || 'Scanned Item',
-      category: activeCategories.some(c => c.name === item.category)
-        ? item.category
-        : translations[language].other,
+      category: classifyTransaction(
+        item.description || 'Scanned Item',
+        activeCategories,
+        transactions,
+        item.category,
+        translations[language].other
+      ).category,
       date: item.date || new Date().toISOString().split('T')[0],
       ...(item.currency ? { currency: item.currency } : { currency }),
     }));
@@ -1734,38 +1737,55 @@ function AppContent() {
     const categoryNames = categories.map(c => c.name).join(', ');
     const allScannedTxs: Transaction[] = [];
     let completed = 0;
+    let succeededFiles = 0;
+    let lastError: unknown = null;
 
     try {
       await runWithConcurrency(validFiles, 3, async (file) => {
-        // Compress & encode locally first, then run AI OCR before background archival
-        const { data: base64Data, mimeType } = await prepareReceiptImage(file);
-        const entries = await extractEntriesFromPayload(base64Data, mimeType, categoryNames);
-        if (entries.length > 0) {
-          allScannedTxs.push(...mapEntriesToTransactions(entries, categories));
+        try {
+          // Compress & encode locally first, then run AI OCR before background archival
+          const { data: base64Data, mimeType } = await prepareReceiptImage(file);
+          const entries = await extractEntriesFromPayload(base64Data, mimeType, categoryNames);
+          if (entries.length > 0) {
+            allScannedTxs.push(...mapEntriesToTransactions(entries, categories));
+            succeededFiles++;
+          }
+
+          // Background archive so upload bandwidth never delays OCR speed
+          const docId = crypto.randomUUID();
+          markDocsScanned(user.id, [docId]);
+          db.insertDocument({
+            id: docId,
+            user_id: user.id,
+            file_name: file.name,
+            file_type: mimeType,
+            file_data: `data:${mimeType};base64,${base64Data}`,
+            uploaded_at: new Date().toISOString(),
+          })
+            .then(saved => { if (saved) setUploadedDocuments(prev => [...prev, docId]); })
+            .catch(err => console.error('Error storing document:', err));
+        } catch (fileErr) {
+          console.error('Error auto-scanning file:', file.name, fileErr);
+          lastError = fileErr;
+        } finally {
+          completed++;
+          setOcrProgress(Math.min(95, Math.round(15 + (completed / validFiles.length) * 80)));
         }
-
-        // Background archive so upload bandwidth never delays OCR speed
-        const docId = crypto.randomUUID();
-        markDocsScanned(user.id, [docId]);
-        db.insertDocument({
-          id: docId,
-          user_id: user.id,
-          file_name: file.name,
-          file_type: mimeType,
-          file_data: `data:${mimeType};base64,${base64Data}`,
-          uploaded_at: new Date().toISOString(),
-        })
-          .then(saved => { if (saved) setUploadedDocuments(prev => [...prev, docId]); })
-          .catch(err => console.error('Error storing document:', err));
-
-        completed++;
-        setOcrProgress(Math.min(95, Math.round(15 + (completed / validFiles.length) * 80)));
       });
 
       if (allScannedTxs.length > 0) {
         setOcrProgress(100);
-        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + validFiles.length }));
-        await persistAutoScannedTransactions(user.id, allScannedTxs, transactions, validFiles.length, false);
+        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + Math.max(1, succeededFiles) }));
+        await persistAutoScannedTransactions(user.id, allScannedTxs, transactions, succeededFiles, false);
+        if (succeededFiles < validFiles.length) {
+          setLimitWarning(
+            language === 'es'
+              ? `Se leyeron ${succeededFiles} de ${validFiles.length} archivos.`
+              : `Scanned ${succeededFiles} of ${validFiles.length} files (${validFiles.length - succeededFiles} could not be read).`
+          );
+        }
+      } else if (lastError) {
+        throw lastError;
       } else {
         setLimitWarning(
           language === 'en'
@@ -2494,6 +2514,44 @@ function AppContent() {
                       {totalIncome > totalExpenses ? t.ahead : t.behind}
                     </span>
                   </h2>
+                  {(() => {
+                    const totalMonthlyBudget = categories
+                      .filter((c) => c.name !== 'Income' && c.name !== 'Ingresos' && c.budget > 0)
+                      .reduce((sum, c) => sum + c.budget, 0);
+                    const totalMonthlySpent = Object.values(currentMonthSpendingByCategory).reduce((s, v) => s + v, 0);
+                    const today = new Date();
+                    const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+                    const daysLeft = Math.max(1, daysInMonth - today.getDate() + 1);
+                    const safeDaily = (totalMonthlyBudget - totalMonthlySpent) / daysLeft;
+                    const savingsRate = totalIncome > 0 ? Math.round(((totalIncome - totalExpenses) / totalIncome) * 100) : null;
+                    return (totalMonthlyBudget > 0 || savingsRate !== null) ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {totalMonthlyBudget > 0 && (
+                          <span className={cn(
+                            'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tabular-nums',
+                            safeDaily >= 0
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          )}>
+                            {language === 'es' ? 'Seguro gastar hoy:' : 'Safe to spend today:'}{' '}
+                            {safeDaily >= 0 ? formatCurrency(safeDaily) : formatCurrency(0)}
+                          </span>
+                        )}
+                        {savingsRate !== null && (
+                          <span className={cn(
+                            'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tabular-nums',
+                            savingsRate >= 20
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : savingsRate >= 0
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          )}>
+                            {language === 'es' ? 'Tasa de ahorro:' : 'Savings rate:'} {savingsRate}%
+                          </span>
+                        )}
+                      </div>
+                    ) : null;
+                  })()}
                   <motion.div 
                     initial={{ opacity: 0 }} 
                     animate={{ opacity: 1 }} 

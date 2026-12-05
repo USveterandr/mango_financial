@@ -62,6 +62,17 @@ export function MangoLogo({ size = 24, className, title }: MangoLogoProps) {
         d="M 188 148 C 118 148, 66 196, 66 266 C 66 348, 146 416, 224 456 C 282 486, 356 488, 396 446 C 436 404, 424 326, 384 262 C 344 198, 268 148, 188 148 Z"
         fill={`url(#mango-grad-${uid})`}
       />
+
+      {/* Apple-style specular gloss highlight */}
+      <ellipse
+        cx="166"
+        cy="232"
+        rx="48"
+        ry="24"
+        transform="rotate(-28 166 232)"
+        fill="white"
+        fillOpacity="0.22"
+      />
     </svg>
   );
 }
