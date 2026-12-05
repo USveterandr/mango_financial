@@ -3,6 +3,7 @@ import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
+import { getProfessionConfig } from './config/professions';
 import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferredLocale, getCurrencySymbol, formatCurrencyValue } from './config/currency';
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
@@ -987,10 +988,16 @@ function AppContent() {
     if (updates.numberFormat !== undefined) setNumberFormat(updates.numberFormat);
     if (updates.language !== undefined) setLanguage(updates.language);
     if (updates.themeMode !== undefined) setThemeMode(updates.themeMode);
+    const profileUpdates: Partial<UserProfile> = {};
     if (updates.currency !== undefined && updates.currency !== currency) {
       setCurrency(updates.currency);
-      // Saved to the profile so it follows the account to other devices.
-      updateProfile({ currency: updates.currency });
+      profileUpdates.currency = updates.currency;
+    }
+    if (updates.profession !== undefined && updates.profession !== userProfile?.profession) {
+      profileUpdates.profession = updates.profession;
+    }
+    if (Object.keys(profileUpdates).length > 0) {
+      updateProfile(profileUpdates);
     }
   };
 
@@ -1095,12 +1102,17 @@ function AppContent() {
         };
         setUserProfile(profile);
         localStorage.setItem(`profile_${user.id}`, JSON.stringify(profile));
-        
-        // Check localStorage for tutorial completion
-        const tutorialDismissed = localStorage.getItem(`tutorial_completed_${user.id}`);
-        if (tutorialDismissed !== 'true' && !hasTriggeredTutorialRef.current) {
-          hasTriggeredTutorialRef.current = true;
-          setIsTutorialOpen(true);
+
+        // Show WelcomeOnboarding (role/profession, currency, goal) on first-time signup
+        const onboardingDone = localStorage.getItem(`onboarding_completed_${user.id}`);
+        if (onboardingDone !== 'true') {
+          setShowWelcomeOnboarding(true);
+        } else {
+          const tutorialDismissed = localStorage.getItem(`tutorial_completed_${user.id}`);
+          if (tutorialDismissed !== 'true' && !hasTriggeredTutorialRef.current) {
+            hasTriggeredTutorialRef.current = true;
+            setIsTutorialOpen(true);
+          }
         }
       }
 
@@ -1235,12 +1247,14 @@ function AppContent() {
       const txSummary = filteredTx.slice(0, 30).map(t => `${t.description?.substring(0, 30)}:${formatCurrency(t.amount)}:${t.category?.substring(0, 15)}`).join("|");
       const prompt = translations[language].aiInsightPrompt(txSummary, dateRangeStr);
       
+      const profConfig = getProfessionConfig(userProfile?.profession);
+      const advisorSystem = `You are a financial advisor for a ${profConfig.labelEn} user. ${profConfig.aiFocus} Provide concise, actionable insights.`;
       let insightText = '';
       try {
-        insightText = await aiGenerate(prompt, 'You are a financial advisor. Provide concise insights.');
+        insightText = await aiGenerate(prompt, advisorSystem);
       } catch (geminiError) {
         console.warn('Gemini failed, trying OpenRouter fallback...');
-        insightText = await aiOpenRouter(prompt, 'You are a financial advisor. Provide concise insights.');
+        insightText = await aiOpenRouter(prompt, advisorSystem);
       }
       
       setInsight(insightText || translations[language].aiInsightEmpty);
@@ -1274,6 +1288,37 @@ function AppContent() {
       }
     } catch (error) {
       console.error('Error updating profile:', error);
+    }
+  };
+
+  const applyProfessionBudgetPresets = async (profId: string) => {
+    if (!user) return;
+    const presets = getProfessionConfig(profId).categories;
+    const existingNames = new Set(categories.map((c) => c.name.trim().toLowerCase()));
+    const toAdd = presets
+      .filter((p) => !existingNames.has(p.name.trim().toLowerCase()))
+      .map((p) => ({ id: crypto.randomUUID(), name: p.name, color: p.color, budget: p.budget }));
+    if (toAdd.length === 0) return;
+    setCategories((prev) => {
+      const updated = [...prev, ...toAdd];
+      try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
+      return updated;
+    });
+    await Promise.all(toAdd.map((cat) => db.insertCategory({ ...cat, user_id: user.id })));
+  };
+
+  const handleCompleteOnboarding = async (data: OnboardingData) => {
+    setShowWelcomeOnboarding(false);
+    if (!user) return;
+    localStorage.setItem(`onboarding_completed_${user.id}`, 'true');
+    const chosenProf = data.profession || 'eco';
+    const chosenCurrency = data.currency || currency;
+    await updateProfile({ profession: chosenProf, currency: chosenCurrency });
+    await applyProfessionBudgetPresets(chosenProf);
+    const tutorialDismissed = localStorage.getItem(`tutorial_completed_${user.id}`);
+    if (tutorialDismissed !== 'true' && !hasTriggeredTutorialRef.current) {
+      hasTriggeredTutorialRef.current = true;
+      setIsTutorialOpen(true);
     }
   };
 
@@ -2045,7 +2090,8 @@ function AppContent() {
         dt: tx.date?.substring(0, 10)
       }));
       const catNames = categories.slice(0, 15).map(c => c.name);
-      const systemPrompt = t.chatSystemInstruction + `\n\nRecent transactions (last 10): ${JSON.stringify(recentTx)}\nCategories: ${catNames.join(', ')}`;
+      const profConfig = getProfessionConfig(userProfile?.profession);
+      const systemPrompt = t.chatSystemInstruction + `\n\nUser profession: ${profConfig.labelEn}. ${profConfig.aiFocus}\nRecent transactions (last 10): ${JSON.stringify(recentTx)}\nCategories: ${catNames.join(', ')}`;
       
       let responseText = '';
       
@@ -2477,6 +2523,83 @@ function AppContent() {
       <main className="app-container w-full max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8 space-y-4 sm:space-y-6 pb-safe">
         {activeTab === 'dashboard' && (
           <>
+            {/* Live FOMO / Urgency Banner (Free & Trialing users) */}
+            {(userProfile?.subscription === 'free' || (subscriptionInfo?.status === 'trialing' && trialCountdown)) && (
+              <button
+                type="button"
+                onClick={() => setIsPricingModalOpen(true)}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white shadow-lg shadow-orange-500/20 flex items-center justify-between gap-3 text-left transition-transform active:scale-[0.99]"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Sparkles size={16} className="shrink-0 animate-pulse" />
+                  <span className="text-xs sm:text-sm font-bold truncate">
+                    {subscriptionInfo?.status === 'trialing' && trialCountdown
+                      ? (language === 'es'
+                          ? `Tu prueba termina en ${trialCountdown} — Reclama MANGO5 (5 meses gratis) antes de que cierre`
+                          : `Free trial ends in ${trialCountdown} — Claim MANGO5 (5 months free) before your window closes`)
+                      : (language === 'es'
+                          ? `Plan gratis: ${Math.max(0, 9 - transactions.filter((tx) => { const d = new Date(tx.date); const n = new Date(); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth(); }).length)} de 9 gastos este mes · Desbloquea escaneo con IA (MANGO12)`
+                          : `Free plan: ${Math.max(0, 9 - transactions.filter((tx) => { const d = new Date(tx.date); const n = new Date(); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth(); }).length)} of 9 free entries left · Unlock AI scan (7-day free trial)`)}
+                  </span>
+                </div>
+                <span className="shrink-0 px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-black uppercase tracking-wider">
+                  {language === 'es' ? 'Ver oferta' : 'Claim'} →
+                </span>
+              </button>
+            )}
+
+            {/* One-Tap Quick Action Strip (Simple & Easy to Use) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsAddTransactionModalOpen(true)}
+                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
+              >
+                <span className={cn('w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0', theme.primary)}>
+                  <Plus size={16} />
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
+                  {t.addTransaction}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => document.getElementById('receipt-upload')?.click()}
+                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
+              >
+                <span className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                  <Camera size={16} />
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
+                  {t.scanReceipt}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsMoneyToolsOpen(true)}
+                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
+              >
+                <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <Wallet size={16} />
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
+                  Money Tools
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setIsSubscriptionsOpen(true); handleDetectSubscriptions(); }}
+                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
+              >
+                <span className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
+                  <CreditCard size={16} />
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
+                  {t.subscriptions.title}
+                </span>
+              </button>
+            </div>
+
             {/* 🧭 DAILY MONEY COMMAND CENTER */}
             <AnimatePresence mode="wait">
               {isFetching ? (
@@ -2712,11 +2835,25 @@ function AppContent() {
                   );
                 })}
               </div>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex items-center gap-2">
+              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex flex-wrap items-center gap-2">
                 {t.selectProfession}: 
                 <span className={cn("transition-colors duration-500", theme.text)}>
                   {t[userProfile?.profession as keyof typeof t] as string}
                 </span>
+                {(() => {
+                  const profPresets = getProfessionConfig(userProfile?.profession).categories;
+                  const existing = new Set(categories.map((c) => c.name.trim().toLowerCase()));
+                  const hasMissing = profPresets.some((p) => !existing.has(p.name.trim().toLowerCase()));
+                  return hasMissing ? (
+                    <button
+                      type="button"
+                      onClick={() => applyProfessionBudgetPresets(userProfile?.profession || 'eco')}
+                      className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 normal-case tracking-normal font-semibold transition-colors"
+                    >
+                      {language === 'es' ? '+ Aplicar categorías' : '+ Apply preset budgets'}
+                    </button>
+                  ) : null;
+                })()}
                 {themeUpdateSuccess && (
                   <motion.span 
                     initial={{ opacity: 0, x: -5 }}
@@ -4220,11 +4357,21 @@ function AppContent() {
         </div>
       )}
 
-      {/* Currency, country, number style, language and appearance */}
+      {/* First-time signup onboarding (name, profession, currency, goal) */}
+      <WelcomeOnboarding
+        isOpen={showWelcomeOnboarding}
+        onComplete={handleCompleteOnboarding}
+        onSkip={() => {
+          setShowWelcomeOnboarding(false);
+          if (user) localStorage.setItem(`onboarding_completed_${user.id}`, 'true');
+        }}
+      />
+
+      {/* Profile, profession, currency, country, number style, language and appearance */}
       <AppPreferences
         isOpen={isPreferencesOpen}
         onClose={() => setIsPreferencesOpen(false)}
-        value={{ country, currency, numberFormat, language, themeMode }}
+        value={{ country, currency, numberFormat, language, themeMode, profession: userProfile?.profession || 'eco' }}
         onChange={handlePreferencesChange}
       />
 

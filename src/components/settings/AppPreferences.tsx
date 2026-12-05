@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { X, Globe, Check, Sun, Moon, Monitor, Download, Trash2, Loader2 } from 'lucide-react';
+import { X, Globe, Check, Sun, Moon, Monitor, Download, Trash2, Loader2, Briefcase } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -12,6 +12,7 @@ import {
   getCurrencySymbol,
   detectDeviceLocale,
 } from '../../config/currency';
+import { PROFESSION_LIST, type ProfessionId } from '../../config/professions';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -25,6 +26,7 @@ export interface AppPreferencesValue {
   numberFormat: NumberFormatMode;
   language: 'en' | 'es';
   themeMode: 'light' | 'dark' | 'system';
+  profession: string;
 }
 
 interface AppPreferencesProps {
@@ -52,6 +54,8 @@ const TEXT = {
     matchDevice: 'Match this device',
     preview: 'Preview',
     language: 'Language',
+    profession: 'Profession',
+    professionHint: 'Tailors your accent theme, AI insights, and suggested budget categories.',
     appearance: 'Appearance',
     light: 'Light',
     dark: 'Dark',
@@ -84,6 +88,8 @@ const TEXT = {
     matchDevice: 'Según este dispositivo',
     preview: 'Vista previa',
     language: 'Idioma',
+    profession: 'Profesión',
+    professionHint: 'Ajusta el tema, los análisis de IA y las categorías de presupuesto sugeridas.',
     appearance: 'Apariencia',
     light: 'Claro',
     dark: 'Oscuro',
@@ -301,6 +307,26 @@ export function AppPreferences({ isOpen, onClose, value, onChange, onExportData,
               <span className="text-gray-500 dark:text-slate-400">{tx.preview}</span>
               <span className="font-semibold text-gray-900 dark:text-white">{previewAmount} · {previewDate}</span>
             </div>
+          </div>
+
+          {/* Profession */}
+          <div className="space-y-2">
+            <label htmlFor="prefs-profession" className={cn(sectionLabel, 'flex items-center gap-1.5')}>
+              <Briefcase size={13} /> {tx.profession}
+            </label>
+            <select
+              id="prefs-profession"
+              value={value.profession || 'eco'}
+              onChange={(e) => onChange({ profession: e.target.value as ProfessionId })}
+              className={selectClass}
+            >
+              {PROFESSION_LIST.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {value.language === 'es' ? p.labelEs : p.labelEn}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-400 dark:text-slate-500">{tx.professionHint}</p>
           </div>
 
           {/* Language */}

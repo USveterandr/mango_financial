@@ -372,8 +372,13 @@ export function LuxuryMenu({
                     {user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Welcome'}
                   </p>
                   <p className="text-sm text-gray-500 dark:text-slate-400 truncate max-w-[180px]">{user?.email}</p>
-                  <div className="mt-2">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <PlanBadge plan={userProfile?.subscription || 'free'} />
+                    {userProfile?.profession && (
+                      <span className="px-2.5 py-1 text-[11px] font-semibold rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 capitalize">
+                        {userProfile.profession}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -500,8 +505,8 @@ export function LuxuryMenu({
                     <div className="space-y-1">
                       <MenuItem
                         icon={Globe}
-                        label="Currency & Region"
-                        description="Currency, language, look and your data"
+                        label="Profile & Preferences"
+                        description="Profession, currency, language & appearance"
                         onClick={() => onOpenPreferences?.()}
                       />
                       <MenuItem

@@ -2,8 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   X, ChevronRight, ChevronLeft, Check, Sparkles, ArrowRight,
-  Building2, Users, Briefcase, Heart, PiggyBank, TrendingUp,
-  Globe, Target, Crown, Rocket
+  Palette, Briefcase, Leaf, Cpu, Stethoscope, PiggyBank, TrendingUp,
+  Globe, Target, Crown
 } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -27,11 +27,11 @@ export interface OnboardingData {
 }
 
 const PROFESSIONS = [
-  { id: 'corporate', label: 'Corporate / Finance', icon: Building2, color: 'from-blue-500 to-blue-600', description: 'Track business expenses, investments, and corporate finances' },
-  { id: 'entrepreneur', label: 'Entrepreneur', icon: Rocket, color: 'from-violet-500 to-purple-600', description: 'Manage startups, vendors, and business growth' },
-  { id: 'family', label: 'Family', icon: Heart, color: 'from-pink-500 to-rose-500', description: 'Shared budgeting for households and families' },
-  { id: 'freelancer', label: 'Freelancer', icon: Briefcase, color: 'from-amber-500 to-orange-500', description: 'Track income, expenses, and client work' },
-  { id: 'investor', label: 'Investor', icon: TrendingUp, color: 'from-emerald-500 to-teal-500', description: 'Portfolio tracking and investment analytics' },
+  { id: 'creative', label: 'Creative / Designer', icon: Palette, color: 'from-violet-500 to-purple-600', description: 'Software subscriptions, studio gear & irregular freelance income' },
+  { id: 'corporate', label: 'Corporate / Finance', icon: Briefcase, color: 'from-blue-500 to-blue-600', description: 'Client dining, executive travel & long-term wealth pacing' },
+  { id: 'eco', label: 'Eco-Friendly / Sustainability', icon: Leaf, color: 'from-emerald-500 to-teal-500', description: 'Conscious groceries, clean transit & mindful home energy' },
+  { id: 'tech', label: 'Tech / Developer', icon: Cpu, color: 'from-cyan-500 to-sky-600', description: 'Cloud & AI tools, hardware upgrades & high-rate saving' },
+  { id: 'medical', label: 'Medical / Healthcare', icon: Stethoscope, color: 'from-rose-500 to-pink-600', description: 'CME & licensing, supplies & quarterly tax reserves' },
 ];
 
 // The ten most traded currencies plus the Dominican peso; more are in
