@@ -111,13 +111,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       removeAuthParamsFromUrl();
     };
 
+    let settled = false;
+    const authTimeout = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setIsLoading(false);
+        finishCallback(false);
+      }
+    }, 3500);
+
     supabase.auth.getSession()
       .then(({ data: { session } }) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(authTimeout);
         setUser(session?.user ?? null);
         setIsLoading(false);
         finishCallback(Boolean(session));
       })
       .catch((error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(authTimeout);
         console.error('Failed to get session:', error);
         setUser(null);
         setIsLoading(false);

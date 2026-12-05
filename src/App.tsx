@@ -1,4 +1,4 @@
-import React, { Component, useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import React, { Component, Suspense, lazy, useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { translations, Language } from './translations';
@@ -23,30 +23,30 @@ import { RoundUpWidget } from './features/universal/components/RoundUpWidget';
 import { RunwayDashboard } from './features/universal/components/RunwayDashboard';
 import { TaxVaultCard } from './features/universal/components/TaxVaultCard';
 import { DashboardRouter } from './features/universal/components/DashboardRouter';
-import { FamilyHarmonyHub } from './features/universal/components/FamilyHarmonyHub';
-import { TaxReportCenter } from './features/universal/components/TaxReportCenter';
-import { SubscriptionsDashboard } from './features/universal/components/SubscriptionsDashboard';
-import { ReportsView } from './features/universal/components/ReportsView';
-import { AdminPanel } from './features/universal/components/AdminPanel';
+const FamilyHarmonyHub = lazy(() => import('./features/universal/components/FamilyHarmonyHub').then(m => ({ default: m.FamilyHarmonyHub })));
+const TaxReportCenter = lazy(() => import('./features/universal/components/TaxReportCenter').then(m => ({ default: m.TaxReportCenter })));
+const SubscriptionsDashboard = lazy(() => import('./features/universal/components/SubscriptionsDashboard').then(m => ({ default: m.SubscriptionsDashboard })));
+const ReportsView = lazy(() => import('./features/universal/components/ReportsView').then(m => ({ default: m.ReportsView })));
+const AdminPanel = lazy(() => import('./features/universal/components/AdminPanel').then(m => ({ default: m.AdminPanel })));
 import { isAdminEmail } from './lib/admin';
 import { detectSubscriptions, nextBillingDate, monthlyCost, type DetectedSubscription, type TrackedSubscription } from './lib/subscriptions';
-import { HelpCenter } from './components/help/HelpCenter';
-import { TutorialWizard } from './components/onboarding/TutorialWizard';
+const HelpCenter = lazy(() => import('./components/help/HelpCenter').then(m => ({ default: m.HelpCenter })));
+const TutorialWizard = lazy(() => import('./components/onboarding/TutorialWizard').then(m => ({ default: m.TutorialWizard })));
 import { ContextualHelp } from './components/ui/ContextualHelp';
 import { LuxuryMenu } from './components/ui/LuxuryMenu';
 import { InstallAppButton } from './components/InstallAppButton';
 import { Header } from './components/Header';
 import { ProfileAvatarUpload } from './components/settings/ProfileAvatarUpload';
-import { VendorNegotiator } from './features/entrepreneur/components/VendorNegotiator';
-import { DepartmentalBuckets } from './features/enterprise/components/DepartmentalBuckets';
-import { ReceiptScanner } from './features/enterprise/components/ReceiptScanner';
-import { FridayFinanceMeeting } from './features/family/components/FridayFinanceMeeting';
-import { WelcomeOnboarding, type OnboardingData } from './components/onboarding/WelcomeOnboarding';
-import { TaxCalculator } from './features/universal/components/TaxCalculator';
-import { Generator1099 } from './features/universal/components/Generator1099';
-import { AuditPrep } from './features/universal/components/AuditPrep';
-import { FinancialGoals } from './features/universal/components/FinancialGoals';
-import { MoneyToolsHub, MONEY_TOOLS } from './features/money-tools/MoneyToolsHub';
+const VendorNegotiator = lazy(() => import('./features/entrepreneur/components/VendorNegotiator').then(m => ({ default: m.VendorNegotiator })));
+const DepartmentalBuckets = lazy(() => import('./features/enterprise/components/DepartmentalBuckets').then(m => ({ default: m.DepartmentalBuckets })));
+const ReceiptScanner = lazy(() => import('./features/enterprise/components/ReceiptScanner').then(m => ({ default: m.ReceiptScanner })));
+const FridayFinanceMeeting = lazy(() => import('./features/family/components/FridayFinanceMeeting').then(m => ({ default: m.FridayFinanceMeeting })));
+const WelcomeOnboarding = lazy(() => import('./components/onboarding/WelcomeOnboarding').then(m => ({ default: m.WelcomeOnboarding })));
+import type { OnboardingData } from './components/onboarding/WelcomeOnboarding';
+const TaxCalculator = lazy(() => import('./features/universal/components/TaxCalculator').then(m => ({ default: m.TaxCalculator })));
+const Generator1099 = lazy(() => import('./features/universal/components/Generator1099').then(m => ({ default: m.Generator1099 })));
+const AuditPrep = lazy(() => import('./features/universal/components/AuditPrep').then(m => ({ default: m.AuditPrep })));
+const MoneyToolsHub = lazy(() => import('./features/money-tools/MoneyToolsHub').then(m => ({ default: m.MoneyToolsHub })));
 
 
 import { 
@@ -96,23 +96,13 @@ import {
   AlertTriangle,
   BarChart3
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { TransactionList } from './TransactionList';
-import { EmployeesTab, InvoicesTab, PayrollTab } from './components/BusinessFeatures';
+const EmployeesTab = lazy(() => import('./components/BusinessFeatures').then(m => ({ default: m.EmployeesTab })));
+const InvoicesTab = lazy(() => import('./components/BusinessFeatures').then(m => ({ default: m.InvoicesTab })));
+const PayrollTab = lazy(() => import('./components/BusinessFeatures').then(m => ({ default: m.PayrollTab })));
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  Legend, 
-  ResponsiveContainer,
-  Cell
-} from 'recharts';
 
 
 function cn(...inputs: ClassValue[]) {
@@ -1538,12 +1528,14 @@ function AppContent() {
       // Award XP bounty and trigger confetti for completed Manual Mission quests
       if (description.includes('Manual Mission') && userProfile) {
         await updateProfile({ xp: (userProfile.xp || 0) + 15 });
-        confetti({
-          particleCount: 150,
-          spread: 70,
-          origin: { y: 0.6 },
-          colors: ['#10B981', '#06B6D4', '#3B82F6', '#F59E0B']
-        });
+        import('canvas-confetti').then((mod) => {
+          mod.default({
+            particleCount: 150,
+            spread: 70,
+            origin: { y: 0.6 },
+            colors: ['#10B981', '#06B6D4', '#3B82F6', '#F59E0B']
+          });
+        }).catch(() => {});
       }
 
       window.navigator.vibrate?.(10);
@@ -2777,7 +2769,7 @@ function AppContent() {
               <span className="w-12 h-12 shrink-0 rounded-2xl bg-emerald-600 text-white flex items-center justify-center"><Wallet size={22} /></span>
               <span className="flex-1 min-w-0">
                 <span className="block font-bold text-gray-900 dark:text-slate-100">Money Tools</span>
-                <span className="block text-xs text-gray-500 dark:text-slate-400 truncate">{MONEY_TOOLS.length} tools: debt payoff, leak detector, savings autopilot and more</span>
+                <span className="block text-xs text-gray-500 dark:text-slate-400 truncate">9 tools: debt payoff, leak detector, savings autopilot and more</span>
               </span>
               <ChevronRight size={20} className="text-gray-400 shrink-0" />
             </button>
@@ -3647,13 +3639,15 @@ function AppContent() {
 
               {(userProfile?.subscription === 'startup' || userProfile?.subscription === 'enterprise') && (
                 <div id="tutorial-tax-report" className="min-w-0">
-                  <TaxReportCenter
-                    transactions={transactions}
-                    totalIncome={totalIncome}
-                    totalExpenses={totalExpenses}
-                    currencySymbol={currencySymbol}
-                    t={t}
-                  />
+                  <Suspense fallback={<div className="p-6 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                    <TaxReportCenter
+                      transactions={transactions}
+                      totalIncome={totalIncome}
+                      totalExpenses={totalExpenses}
+                      currencySymbol={currencySymbol}
+                      t={t}
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -3708,11 +3702,13 @@ function AppContent() {
 
               {/* Deeper reporting: year-over-year + category trends */}
               <div className="min-w-0 sm:col-span-2 lg:col-span-3 xl:col-span-4">
-                <ReportsView
-                  transactions={transactions}
-                  currencySymbol={currencySymbol}
-                  t={t}
-                />
+                <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                  <ReportsView
+                    transactions={transactions}
+                    currencySymbol={currencySymbol}
+                    t={t}
+                  />
+                </Suspense>
               </div>
                   </React.Fragment>
                 )}
@@ -3724,15 +3720,21 @@ function AppContent() {
         )}
 
         {activeTab === 'employees' && (
-          <EmployeesTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+          <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={28} /></div>}>
+            <EmployeesTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+          </Suspense>
         )}
 
         {activeTab === 'invoices' && (
-          <InvoicesTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+          <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={28} /></div>}>
+            <InvoicesTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+          </Suspense>
         )}
 
         {activeTab === 'payroll' && (
-          <PayrollTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+          <Suspense fallback={<div className="p-12 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={28} /></div>}>
+            <PayrollTab user={user} theme={theme} t={t} formatCurrency={formatCurrency} />
+          </Suspense>
         )}
       </main>
 
@@ -4555,14 +4557,18 @@ function AppContent() {
       )}
 
       {/* First-time signup onboarding (name, profession, currency, goal) */}
-      <WelcomeOnboarding
-        isOpen={showWelcomeOnboarding}
-        onComplete={handleCompleteOnboarding}
-        onSkip={() => {
-          setShowWelcomeOnboarding(false);
-          if (user) localStorage.setItem(`onboarding_completed_${user.id}`, 'true');
-        }}
-      />
+      {showWelcomeOnboarding && (
+        <Suspense fallback={null}>
+          <WelcomeOnboarding
+            isOpen={showWelcomeOnboarding}
+            onComplete={handleCompleteOnboarding}
+            onSkip={() => {
+              setShowWelcomeOnboarding(false);
+              if (user) localStorage.setItem(`onboarding_completed_${user.id}`, 'true');
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Profile, profession, currency, country, number style, language and appearance */}
       <AppPreferences
@@ -5057,30 +5063,38 @@ function AppContent() {
       </AnimatePresence>
 
       {/* Help Center */}
-      <HelpCenter 
-        isOpen={isHelpOpen} 
-        onClose={() => setIsHelpOpen(false)}
-        onStartTutorial={() => setIsTutorialOpen(true)}
-      />
+      {isHelpOpen && (
+        <Suspense fallback={null}>
+          <HelpCenter 
+            isOpen={isHelpOpen} 
+            onClose={() => setIsHelpOpen(false)}
+            onStartTutorial={() => setIsTutorialOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {/* Tutorial Wizard */}
-      <TutorialWizard
-        isOpen={isTutorialOpen}
-        onClose={() => {
-          setIsTutorialOpen(false);
-          if (user) {
-            localStorage.setItem(`tutorial_completed_${user.id}`, 'true');
-          }
-        }}
-        onComplete={() => {
-          // Save to both database and localStorage
-          if (user) {
-            db.updateUserProfile(user.id, { tutorial_completed: true });
-            localStorage.setItem(`tutorial_completed_${user.id}`, 'true');
-            setUserProfile(prev => prev ? { ...prev, tutorialCompleted: true } : prev);
-          }
-        }}
-      />
+      {isTutorialOpen && (
+        <Suspense fallback={null}>
+          <TutorialWizard
+            isOpen={isTutorialOpen}
+            onClose={() => {
+              setIsTutorialOpen(false);
+              if (user) {
+                localStorage.setItem(`tutorial_completed_${user.id}`, 'true');
+              }
+            }}
+            onComplete={() => {
+              // Save to both database and localStorage
+              if (user) {
+                db.updateUserProfile(user.id, { tutorial_completed: true });
+                localStorage.setItem(`tutorial_completed_${user.id}`, 'true');
+                setUserProfile(prev => prev ? { ...prev, tutorialCompleted: true } : prev);
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Vendor Negotiator Modal */}
       {isVendorNegotiatorOpen && (
@@ -5093,10 +5107,12 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <VendorNegotiator 
-                currencySymbol={currencySymbol}
-                theme={theme}
-              />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <VendorNegotiator 
+                  currencySymbol={currencySymbol}
+                  theme={theme}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5113,10 +5129,12 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <DepartmentalBuckets 
-                currencySymbol={currencySymbol}
-                theme={theme}
-              />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <DepartmentalBuckets 
+                  currencySymbol={currencySymbol}
+                  theme={theme}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5133,22 +5151,24 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <ReceiptScanner 
-                currencySymbol={currencySymbol}
-                // The ReceiptScanner now returns an array of Transaction objects
-                onScanComplete={(transactions) => {
-                  // When ReceiptScanner completes, it passes an array of transactions
-                  // We can then use App.tsx's existing verification flow
-                  setPendingOcrTransactions(transactions);
-                  setIsVerifyModalOpen(true);
-                  setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + 1 }));
-                  // Close the ReceiptScanner modal after it completes its job
-                  setIsReceiptScannerOpen(false);
-                }}
-                // You would need to fetch and format actual scanned receipts if you want to display them in ReceiptScanner's "Recent Scans"
-                scannedReceipts={[]} 
-                theme={theme}
-              />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <ReceiptScanner 
+                  currencySymbol={currencySymbol}
+                  // The ReceiptScanner now returns an array of Transaction objects
+                  onScanComplete={(transactions) => {
+                    // When ReceiptScanner completes, it passes an array of transactions
+                    // We can then use App.tsx's existing verification flow
+                    setPendingOcrTransactions(transactions);
+                    setIsVerifyModalOpen(true);
+                    setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + 1 }));
+                    // Close the ReceiptScanner modal after it completes its job
+                    setIsReceiptScannerOpen(false);
+                  }}
+                  // You would need to fetch and format actual scanned receipts if you want to display them in ReceiptScanner's "Recent Scans"
+                  scannedReceipts={[]} 
+                  theme={theme}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5165,11 +5185,13 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <FridayFinanceMeeting 
-                familyBalance={totalBalance}
-                currencySymbol={currencySymbol}
-                theme={theme}
-              />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <FridayFinanceMeeting 
+                  familyBalance={totalBalance}
+                  currencySymbol={currencySymbol}
+                  theme={theme}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5177,14 +5199,16 @@ function AppContent() {
 
       {/* Money Tools */}
       {isMoneyToolsOpen && (
-        <MoneyToolsHub
-          onClose={() => setIsMoneyToolsOpen(false)}
-          transactions={transactions}
-          categories={categories}
-          goals={goals}
-          currencySymbol={currencySymbol}
-          theme={theme}
-        />
+        <Suspense fallback={null}>
+          <MoneyToolsHub
+            onClose={() => setIsMoneyToolsOpen(false)}
+            transactions={transactions}
+            categories={categories}
+            goals={goals}
+            currencySymbol={currencySymbol}
+            theme={theme}
+          />
+        </Suspense>
       )}
 
       {/* Tax Calculator Modal */}
@@ -5198,12 +5222,14 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <TaxCalculator 
-                totalIncome={totalIncome}
-                totalExpenses={totalExpenses}
-                currencySymbol={currencySymbol}
-                theme={theme}
-              />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <TaxCalculator 
+                  totalIncome={totalIncome}
+                  totalExpenses={totalExpenses}
+                  currencySymbol={currencySymbol}
+                  theme={theme}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5220,11 +5246,13 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <Generator1099 
-                transactions={transactions}
-                currencySymbol={currencySymbol}
-                theme={theme}
-              />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <Generator1099 
+                  transactions={transactions}
+                  currencySymbol={currencySymbol}
+                  theme={theme}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5241,11 +5269,13 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <AuditPrep 
-                transactions={transactions}
-                categories={categories}
-                theme={theme}
-              />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <AuditPrep 
+                  transactions={transactions}
+                  categories={categories}
+                  theme={theme}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5262,20 +5292,22 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <SubscriptionsDashboard
-                subscriptions={subscriptions}
-                detected={detectedSubscriptions}
-                isDetecting={isDetectingSubs}
-                onScan={handleDetectSubscriptions}
-                onConfirmCandidate={handleConfirmCandidate}
-                onDismissCandidate={handleDismissCandidate}
-                onToggleUnused={handleToggleUnused}
-                onMarkCancelled={handleMarkCancelled}
-                onRemove={handleRemoveSubscription}
-                formatCurrency={formatCurrency}
-                theme={theme}
-                t={t}
-              />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <SubscriptionsDashboard
+                  subscriptions={subscriptions}
+                  detected={detectedSubscriptions}
+                  isDetecting={isDetectingSubs}
+                  onScan={handleDetectSubscriptions}
+                  onConfirmCandidate={handleConfirmCandidate}
+                  onDismissCandidate={handleDismissCandidate}
+                  onToggleUnused={handleToggleUnused}
+                  onMarkCancelled={handleMarkCancelled}
+                  onRemove={handleRemoveSubscription}
+                  formatCurrency={formatCurrency}
+                  theme={theme}
+                  t={t}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5293,7 +5325,9 @@ function AppContent() {
               </button>
             </div>
             <div className="p-6">
-              <AdminPanel t={t} />
+              <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                <AdminPanel t={t} />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -5371,11 +5405,13 @@ function AppContent() {
                   );
                 })()}
                 {activePropelModal === 'familyHub' && (
-                  <FamilyHarmonyHub
-                    totalBalance={totalBalance}
-                    monthlyBurnRate={monthlyBurnRate}
-                    currencySymbol={currencySymbol}
-                  />
+                  <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="animate-spin text-emerald-600" size={24} /></div>}>
+                    <FamilyHarmonyHub
+                      totalBalance={totalBalance}
+                      monthlyBurnRate={monthlyBurnRate}
+                      currencySymbol={currencySymbol}
+                    />
+                  </Suspense>
                 )}
               </div>
             </motion.div>

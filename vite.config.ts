@@ -109,6 +109,8 @@ export default defineConfig(() => {
             react: ['react', 'react-dom'],
             charts: ['recharts'],
             ui: ['lucide-react', 'motion'],
+            supabase: ['@supabase/supabase-js'],
+            pdf: ['jspdf'],
           },
         },
       },

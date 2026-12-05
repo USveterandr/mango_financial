@@ -9,9 +9,6 @@ import './lib/installPrompt';
 
 registerSW({
   immediate: true,
-  onNeedRefresh() {
-    window.location.reload();
-  },
   onOfflineReady() {
     console.log('App ready to work offline');
   },
