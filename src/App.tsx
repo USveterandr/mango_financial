@@ -753,6 +753,7 @@ function AppContent() {
   const [isFridayMeetingOpen, setIsFridayMeetingOpen] = useState(false);
   const [isTaxCalculatorOpen, setIsTaxCalculatorOpen] = useState(false);
   const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
+  const [activePropelModal, setActivePropelModal] = useState<'taxVault' | 'roundUps' | 'cashflowProphet' | 'familyHub' | null>(null);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
   const [showWelcomeOnboarding, setShowWelcomeOnboarding] = useState(false);
@@ -2113,6 +2114,32 @@ function AppContent() {
         break;
       case 'payroll':
         setActiveTab('payroll');
+        break;
+      case 'freedomNumber':
+        setActiveTab('dashboard');
+        setTimeout(() => document.getElementById('tutorial-freedom-number')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+        break;
+      case 'taxReports':
+        setActiveTab('dashboard');
+        setTimeout(() => document.getElementById('tutorial-tax-report')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+        break;
+      case 'taxVault':
+      case 'roundUps':
+      case 'cashflowProphet':
+      case 'familyHub':
+        setActivePropelModal(feature);
+        break;
+      case 'prioritySupport':
+      case 'dedicatedManager':
+        setIsHelpOpen(true);
+        break;
+      case 'apiAccess':
+        setLimitWarning('API keys and webhooks can be requested via Support in the Help Center.');
+        setTimeout(() => setLimitWarning(null), 5000);
+        break;
+      case 'whiteLabel':
+        setLimitWarning('Custom Enterprise white-labeling is configured with your account manager.');
+        setTimeout(() => setLimitWarning(null), 5000);
         break;
       default:
         break;
@@ -4869,6 +4896,90 @@ function AppContent() {
           </div>
         </div>
       )}
+
+      {/* Propel Feature Modal (Tax Vault, Round-Ups, Cashflow Prophet, Family Hub) */}
+      <AnimatePresence>
+        {activePropelModal && (
+          <div
+            className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm"
+            onClick={() => setActivePropelModal(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-slate-900 dark:border dark:border-slate-800 rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto ios-scroll"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+            >
+              <div className="sm:hidden w-10 h-1 bg-gray-300 dark:bg-slate-700 rounded-full mx-auto mt-3" />
+              <div className="sticky top-0 bg-white dark:bg-slate-900 border-b border-gray-100 dark:border-slate-800 p-4 flex items-center justify-between z-10">
+                <h2 className="text-lg font-bold text-gray-900 dark:text-slate-100">
+                  {activePropelModal === 'taxVault' && 'Tax Vault'}
+                  {activePropelModal === 'roundUps' && 'Round-Ups'}
+                  {activePropelModal === 'cashflowProphet' && 'Cashflow Prophet'}
+                  {activePropelModal === 'familyHub' && 'Family Harmony Hub'}
+                </h2>
+                <button
+                  onClick={() => setActivePropelModal(null)}
+                  aria-label="Close"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full text-gray-500 dark:text-slate-400"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="p-5">
+                {activePropelModal === 'taxVault' && (
+                  <TaxVaultCard
+                    incomeAccumulated={totalIncome}
+                    taxSetAside={totalIncome * 0.25}
+                    spendableBalance={totalIncome - totalExpenses - totalIncome * 0.25}
+                    currencySymbol={currencySymbol}
+                  />
+                )}
+                {activePropelModal === 'roundUps' && (() => {
+                  const spareChange = transactions.reduce((sum, tx) => {
+                    if (tx.category === 'Income' || tx.category === 'Ingresos') return sum;
+                    const amt = Math.abs(Number(tx.amount) || 0);
+                    const diff = Math.ceil(amt) - amt;
+                    return sum + (diff > 0.001 ? diff : 0);
+                  }, 0);
+                  return (
+                    <RoundUpWidget
+                      roundUpBalance={spareChange}
+                      currencySymbol={currencySymbol}
+                      t={t}
+                      isAutoInvest={Boolean(userProfile?.autoInvest)}
+                      onToggleAutoInvest={handleToggleAutoInvest}
+                      totalLifetimeSavings={spareChange}
+                    />
+                  );
+                })()}
+                {activePropelModal === 'cashflowProphet' && (() => {
+                  const daysOut = 14;
+                  const dailyBurn = monthlyBurnRate / 30;
+                  const predictedBalance = totalBalance - dailyBurn * daysOut;
+                  return (
+                    <CashflowProphet
+                      predictedBalance={predictedBalance}
+                      isDanger={predictedBalance < 0}
+                      daysOut={daysOut}
+                      currencySymbol={currencySymbol}
+                    />
+                  );
+                })()}
+                {activePropelModal === 'familyHub' && (
+                  <FamilyHarmonyHub
+                    totalBalance={totalBalance}
+                    monthlyBurnRate={monthlyBurnRate}
+                    currencySymbol={currencySymbol}
+                  />
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Contextual Help Button */}
       <ContextualHelp
