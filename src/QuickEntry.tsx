@@ -51,9 +51,12 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({
             <span className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400 font-bold">{currencySymbol}</span>
             <input 
               type="number" 
+              inputMode="decimal"
+              step="any"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              className="w-full pl-10 pr-5 py-4 rounded-2xl bg-slate-900 border border-slate-800 focus:border-emerald-500 outline-none transition-all text-white text-xl font-bold"
+              placeholder="0.00"
+              className="w-full pl-10 pr-5 py-4 rounded-2xl bg-slate-900 border border-slate-800 focus:border-emerald-500 outline-none transition-all text-white text-xl font-bold tabular-nums"
             />
           </div>
         </div>

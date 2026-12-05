@@ -2282,16 +2282,16 @@ function AppContent() {
 
   if (isCallback) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8F9FA]">
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-[#F8F9FA] dark:bg-slate-950">
         <Loader2 className="animate-spin text-emerald-600 mb-4" size={40} />
-        <p className="text-gray-600 font-medium">Completing authentication...</p>
+        <p className="text-gray-600 dark:text-slate-300 font-medium">Completing authentication...</p>
       </div>
     );
   }
 
   if (!isAuthReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA]">
+      <div className="min-h-dvh flex items-center justify-center bg-[#F8F9FA] dark:bg-slate-950">
         <Loader2 className="animate-spin text-emerald-600" size={40} />
       </div>
     );
@@ -2299,14 +2299,14 @@ function AppContent() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
+      <div className="min-h-dvh bg-[#F8F9FA] dark:bg-slate-950 dark:text-slate-100 flex flex-col items-center justify-center p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
         <div className="w-full max-w-md">
           <div className="text-center mb-6">
             <div className="w-16 h-16 bg-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg shadow-emerald-600/20">
               <MangoLogo size={44} title="Mango" />
             </div>
             <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
-            <p className="text-sm text-gray-500 mt-1 font-medium">Your Money, AI-Powered.</p>
+            <p className="text-sm text-gray-500 dark:text-slate-400 mt-1 font-medium">Your Money, AI-Powered.</p>
           </div>
           <AuthModal />
           <div className="mt-4">
@@ -2318,19 +2318,21 @@ function AppContent() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] dark:bg-slate-950 text-[#1A1A1A] dark:text-slate-100 font-sans selection:bg-emerald-100 transition-colors duration-300">
+    <div className="min-h-dvh bg-[#F8F9FA] dark:bg-slate-950 text-[#1A1A1A] dark:text-slate-100 font-sans selection:bg-emerald-100 transition-colors duration-300">
       {/* Limit Warning Toast */}
       <AnimatePresence>
         {limitWarning && (
           <motion.div
+            role="status"
+            aria-live="polite"
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-amber-500 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 mb-[env(safe-area-inset-bottom)] z-[200] bg-amber-500 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 w-[calc(100vw-2rem)] max-w-md"
           >
-            <ShieldAlert size={20} />
-            <span className="font-bold text-sm">{limitWarning}</span>
-            <button onClick={() => setLimitWarning(null)} className="ml-2 hover:bg-white/20 rounded-full p-1">
+            <ShieldAlert size={20} className="shrink-0" />
+            <span className="font-bold text-sm flex-1">{limitWarning}</span>
+            <button onClick={() => setLimitWarning(null)} aria-label="Dismiss" className="min-w-[32px] min-h-[32px] flex items-center justify-center hover:bg-white/20 rounded-full shrink-0">
               <X size={16} />
             </button>
           </motion.div>
@@ -2341,12 +2343,14 @@ function AppContent() {
       <AnimatePresence>
         {subscriptionSuccess && (
           <motion.div
+            role="status"
+            aria-live="polite"
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 mb-[env(safe-area-inset-bottom)] z-[200] bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3"
           >
-            <CheckCircle2 size={20} />
+            <CheckCircle2 size={20} className="shrink-0" />
             <span className="font-bold">
               {language === 'en' 
                 ? `Successfully subscribed to ${subscriptionSuccess.charAt(0).toUpperCase() + subscriptionSuccess.slice(1)}!` 
@@ -2360,14 +2364,16 @@ function AppContent() {
       <AnimatePresence>
         {scanSuccessToast && (
           <motion.div
+            role="status"
+            aria-live="polite"
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[200] bg-emerald-600 text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 mb-[env(safe-area-inset-bottom)] z-[200] bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 w-[calc(100vw-2rem)] max-w-md"
           >
-            <CheckCircle2 size={20} />
-            <span className="font-bold text-sm">{scanSuccessToast}</span>
-            <button onClick={() => setScanSuccessToast(null)} className="ml-2 hover:bg-white/20 rounded-full p-1">
+            <CheckCircle2 size={20} className="shrink-0" />
+            <span className="font-bold text-sm flex-1">{scanSuccessToast}</span>
+            <button onClick={() => setScanSuccessToast(null)} aria-label="Dismiss" className="min-w-[32px] min-h-[32px] flex items-center justify-center hover:bg-white/20 rounded-full shrink-0">
               <X size={16} />
             </button>
           </motion.div>
@@ -2810,8 +2816,8 @@ function AppContent() {
                   className="h-96 bg-white dark:bg-slate-900 rounded-[2rem] border border-gray-100 dark:border-slate-800 animate-pulse" 
                 />
               ) : (
-            <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-              <h3 className="font-bold mb-4 flex items-center gap-2">
+            <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm">
+              <h3 className="font-bold mb-4 flex items-center gap-2 text-gray-900 dark:text-white">
                 <Plus size={18} className="text-emerald-600" />
                 {t.addTransaction}
               </h3>
@@ -2837,10 +2843,12 @@ function AppContent() {
                     <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">{currencySymbol}</span>
                     <input 
                       type="number" 
+                      inputMode="decimal"
+                      step="any"
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
                       placeholder="0.00"
-                      className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 tabular-nums focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                       required
                     />
                   </div>
@@ -3450,14 +3458,24 @@ function AppContent() {
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="fixed bottom-24 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 h-[60vh] max-h-[500px] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-40 overflow-hidden"
+            className="fixed bottom-24 right-4 sm:right-6 mb-[env(safe-area-inset-bottom)] w-[calc(100vw-2rem)] sm:w-96 h-[60dvh] max-h-[500px] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-slate-800 flex flex-col z-40 overflow-hidden"
           >
-            <div className={cn("p-4 text-white flex items-center gap-2", theme.primary)}>
-              <Sparkles size={18} />
-              <h4 className="font-bold">{t.chatWithGemini}</h4>
+            <div className={cn("p-4 text-white flex items-center justify-between gap-2", theme.primary)}>
+              <div className="flex items-center gap-2">
+                <Sparkles size={18} />
+                <h4 className="font-bold">{t.chatWithGemini}</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsChatOpen(false)}
+                aria-label="Close chat"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl hover:bg-white/20 transition-colors"
+              >
+                <X size={18} />
+              </button>
             </div>
             
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 ios-scroll">
               {chatMessages.length === 0 && (
                 <div className="text-center py-8 space-y-2">
                   <div className="w-12 h-12 bg-gray-50 dark:bg-slate-800 rounded-full flex items-center justify-center mx-auto text-gray-300 dark:text-slate-600">
@@ -3475,7 +3493,7 @@ function AppContent() {
                     "max-w-[80%] p-3 rounded-2xl text-sm",
                     msg.role === 'user' 
                       ? cn("text-white", theme.primary) 
-                      : "bg-gray-100 text-gray-800"
+                      : "bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-100"
                   )}>
                     {msg.text}
                   </div>
@@ -3483,7 +3501,7 @@ function AppContent() {
               ))}
               {isChatLoading && (
                 <div className="flex justify-start">
-                  <div className="bg-gray-100 p-3 rounded-2xl">
+                  <div className="bg-gray-100 dark:bg-slate-800 p-3 rounded-2xl">
                     <Loader2 size={16} className="animate-spin text-gray-400" />
                   </div>
                 </div>
@@ -3491,19 +3509,20 @@ function AppContent() {
               <div ref={chatEndRef} />
             </div>
 
-            <form onSubmit={handleChat} className="p-4 border-t border-gray-100 flex gap-2">
+            <form onSubmit={handleChat} className="p-3 sm:p-4 border-t border-gray-100 dark:border-slate-800 flex gap-2">
               <input 
                 type="text"
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 placeholder={t.chatPlaceholder}
-                className="flex-1 px-4 py-2 bg-gray-50 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500/20 transition-all"
+                className="flex-1 px-4 py-2.5 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500/20 transition-all"
               />
               <button 
                 type="submit"
+                aria-label="Send message"
                 disabled={isChatLoading || !chatInput.trim()}
                 className={cn(
-                  "p-2 rounded-xl text-white transition-all disabled:opacity-50",
+                  "min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-white transition-all disabled:opacity-50",
                   theme.primary
                 )}
               >
@@ -3517,12 +3536,14 @@ function AppContent() {
       {/* Add Transaction Modal */}
       <AnimatePresence>
         {isAddTransactionModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/40 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/40 backdrop-blur-sm" onClick={() => setIsAddTransactionModalOpen(false)}>
             <motion.div 
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border border-gray-100"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-slate-900 w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden border border-gray-100 dark:border-slate-800 max-h-[92dvh] flex flex-col"
+              style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
             >
               <div className={cn("p-6 text-white flex items-center justify-between", theme.primary)}>
                 <div className="flex items-center gap-2">
@@ -3531,13 +3552,14 @@ function AppContent() {
                 </div>
                 <button 
                   onClick={() => setIsAddTransactionModalOpen(false)}
-                  className="p-2 hover:bg-white/20 rounded-xl transition-colors"
+                  aria-label="Close"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-white/20 rounded-xl transition-colors"
                 >
                   <X size={20} />
                 </button>
               </div>
 
-              <div className="p-6">
+              <div className="p-6 overflow-y-auto ios-scroll">
                 <form 
                   onSubmit={async (e) => {
                     const saved = await handleAddTransaction(e);
@@ -3554,7 +3576,7 @@ function AppContent() {
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
                       placeholder={t.placeholderDescription}
-                      className="w-full px-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                      className="w-full px-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                       required
                     />
                   </div>
@@ -3566,10 +3588,12 @@ function AppContent() {
                       <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">{currencySymbol}</span>
                       <input 
                         type="number" 
+                        inputMode="decimal"
+                        step="any"
                         value={amount}
                         onChange={(e) => setAmount(e.target.value)}
                         placeholder="0.00"
-                        className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
+                        className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-slate-100 tabular-nums focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                         required
                       />
                     </div>

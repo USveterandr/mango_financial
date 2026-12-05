@@ -124,11 +124,13 @@ export function Header({
             </button>
 
             {/* Language Toggle */}
-            <div className="hidden md:flex bg-gray-100 dark:bg-slate-800 p-1 rounded-lg">
+            <div className="hidden md:flex bg-gray-100 dark:bg-slate-800 p-1 rounded-xl">
               <button
                 onClick={() => setLanguage('en')}
+                aria-label="Switch language to English"
+                aria-pressed={language === 'en'}
                 className={cn(
-                  "px-2 py-1 rounded-md text-xs font-bold transition-all",
+                  "min-w-[36px] min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold transition-all",
                   language === 'en'
                     ? "bg-white dark:bg-slate-700 shadow-sm text-gray-900 dark:text-white"
                     : "text-gray-500 dark:text-gray-400"
@@ -138,8 +140,10 @@ export function Header({
               </button>
               <button
                 onClick={() => setLanguage('es')}
+                aria-label="Cambiar idioma a español"
+                aria-pressed={language === 'es'}
                 className={cn(
-                  "px-2 py-1 rounded-md text-xs font-bold transition-all",
+                  "min-w-[36px] min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold transition-all",
                   language === 'es'
                     ? "bg-white dark:bg-slate-700 shadow-sm text-gray-900 dark:text-white"
                     : "text-gray-500 dark:text-gray-400"
@@ -153,8 +157,9 @@ export function Header({
             {trialCountdown && (
               <button
                 onClick={onPricingClick}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-100 text-amber-800 text-xs font-bold"
+                className="min-h-[36px] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-100 text-amber-800 text-xs font-bold tabular-nums"
                 title={t.trialEndsIn}
+                aria-label={`${t.trialEndsIn}: ${trialCountdown}`}
               >
                 <Clock size={14} />
                 {trialCountdown} {t.trialLeft}
@@ -164,6 +169,8 @@ export function Header({
             {/* Pricing */}
             <button
               onClick={onPricingClick}
+              aria-label={t.pricing || 'Pricing'}
+              title={t.pricing || 'Pricing'}
               className={cn("hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center rounded-xl transition-all relative", theme.bg, theme.text)}
             >
               <CreditCard size={18} />
@@ -175,6 +182,7 @@ export function Header({
             {/* Categories */}
             <button
               onClick={onCategoryClick}
+              aria-label={t.manageCategories || 'Manage categories'}
               className={cn("hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center rounded-xl transition-all", theme.bg, theme.text)}
               title={t.manageCategories}
             >
@@ -184,6 +192,7 @@ export function Header({
             {/* Help */}
             <button
               onClick={onHelpClick}
+              aria-label="Help Center"
               className="hidden md:flex min-w-[44px] min-h-[44px] items-center justify-center text-gray-400 hover:text-emerald-600 transition-colors"
               title="Help Center"
             >
@@ -193,6 +202,7 @@ export function Header({
             {/* Sign Out */}
             <button
               onClick={onSignOut}
+              aria-label={t.signOut || 'Sign out'}
               className="hidden md:flex min-w-[44px] min-h-[44px] items-center justify-center text-gray-400 hover:text-rose-600 transition-colors"
               title={t.signOut}
             >

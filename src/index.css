@@ -50,6 +50,7 @@
 
   button, a, select, input, textarea, [role="button"] {
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
   
   /* Safe area bottom & horizontal padding on mobile; top inset is handled by sticky Header */
@@ -343,6 +344,7 @@ table thead {
     margin: 0 auto;
     padding: 0 92px 6rem 92px;
     min-height: 100vh;
+    min-height: 100dvh;
   }
   
   /* Make all tables and cards larger on desktop */

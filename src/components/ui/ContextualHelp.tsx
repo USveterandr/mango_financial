@@ -99,22 +99,23 @@ export function ContextualHelp({ currentView = 'dashboard', onStartTutorial, onB
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}
               transition={{ duration: 0.2 }}
-              className="fixed bottom-24 left-4 sm:left-6 mb-[env(safe-area-inset-bottom)] z-[70] w-[calc(100vw-2rem)] sm:w-96 max-h-[70vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+              className="fixed bottom-24 left-4 sm:left-6 mb-[env(safe-area-inset-bottom)] z-[70] w-[calc(100vw-2rem)] sm:w-96 max-h-[70dvh] bg-white dark:bg-slate-900 dark:border dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col"
             >
-              <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 border-b border-gray-100">
+              <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-slate-800 dark:to-slate-900 border-b border-gray-100 dark:border-slate-800">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center">
-                      <HelpCircle size={20} className="text-emerald-600" />
+                    <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center">
+                      <HelpCircle size={20} className="text-emerald-600 dark:text-emerald-400" />
                     </div>
                     <div>
-                      <h3 className="font-bold text-gray-900">Help Center</h3>
-                      <p className="text-xs text-gray-500">Get assistance anytime</p>
+                      <h3 className="font-bold text-gray-900 dark:text-white">Help Center</h3>
+                      <p className="text-xs text-gray-500 dark:text-slate-400">Get assistance anytime</p>
                     </div>
                   </div>
                   <button
                     onClick={() => setIsOpen(false)}
-                    className="p-2 text-gray-400 hover:text-gray-600 hover:bg-white rounded-lg transition-colors"
+                    aria-label="Close help"
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-400 hover:text-gray-600 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-slate-800 rounded-xl transition-colors"
                   >
                     <X size={20} />
                   </button>
@@ -127,7 +128,7 @@ export function ContextualHelp({ currentView = 'dashboard', onStartTutorial, onB
                     placeholder="Search for help..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm focus:ring-2 focus:ring-emerald-200 outline-none"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white text-sm focus:ring-2 focus:ring-emerald-200 outline-none"
                   />
                 </div>
               </div>
