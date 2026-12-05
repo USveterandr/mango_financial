@@ -664,6 +664,8 @@ function AppContent() {
   const [description, setDescription] = useState('');
   const [transactionDate, setTransactionDate] = useState(() => localTodayISO());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [txCurrency, setTxCurrency] = useState<string>(() => detectDeviceCurrency());
+  const [selectedCurrencyFilter, setSelectedCurrencyFilter] = useState<string>('ALL');
   const [transactionCategory, setTransactionCategory] = useState('');
   const [isRecurring, setIsRecurring] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -1483,6 +1485,7 @@ function AppContent() {
       // Use manually selected category if provided, otherwise use AI categorized one
       const finalCategory = transactionCategory || category;
       const finalDate = toLocalNoonISO(transactionDate);
+      const finalCurrency = (txCurrency || currency || 'USD').toUpperCase();
 
       const newTx: Transaction = {
         id: crypto.randomUUID(),
@@ -1491,6 +1494,7 @@ function AppContent() {
         category: finalCategory,
         date: finalDate,
         paymentMethod,
+        currency: finalCurrency,
       };
 
       // Optimistic update
@@ -1508,6 +1512,7 @@ function AppContent() {
           category: newTx.category,
           date: newTx.date,
           payment_method: paymentMethod,
+          currency: finalCurrency,
           user_id: user.id
         });
       } catch (saveError) {
@@ -1546,6 +1551,7 @@ function AppContent() {
       setDescription('');
       setTransactionDate(localTodayISO());
       setPaymentMethod('cash');
+      setTxCurrency(currency);
       setTransactionCategory('');
       setIsRecurring(false);
       return true;
@@ -1967,11 +1973,13 @@ function AppContent() {
       setLimitWarning(t.txValidationRequired);
       return;
     }
+    const finalCurrency = (editingTransaction.currency || currency || 'USD').toUpperCase();
     const normalizedTx: Transaction = {
       ...editingTransaction,
       description: editingTransaction.description.trim(),
       date: toLocalNoonISO(editingTransaction.date),
       paymentMethod: pm,
+      currency: finalCurrency,
     };
     const previousTx = transactions.find(t => t.id === normalizedTx.id) || null;
 
@@ -1989,6 +1997,7 @@ function AppContent() {
         category: normalizedTx.category,
         date: normalizedTx.date,
         payment_method: pm,
+        currency: finalCurrency,
       });
       setEditingTransaction(null);
     } catch (error) {
@@ -2254,6 +2263,15 @@ function AppContent() {
     }
   }, []);
 
+  const availableCurrencies = useMemo(() => {
+    const codes = new Set<string>();
+    codes.add((currency || 'USD').toUpperCase());
+    for (const tx of transactions) {
+      codes.add((tx.currency || currency || 'USD').toUpperCase());
+    }
+    return Array.from(codes);
+  }, [transactions, currency]);
+
   // Memoize filtered & sorted transactions to avoid recomputing on every render
   const filteredTransactions = useMemo(() => {
     const query = searchQuery.toLowerCase();
@@ -2261,12 +2279,15 @@ function AppContent() {
       .filter(tx => {
         const dateKey = toDateKey(tx.date);
         const matchesDate = (!startDate || (dateKey && dateKey >= startDate)) && (!endDate || (dateKey && dateKey <= endDate));
+        const txCurr = (tx.currency || currency || 'USD').toUpperCase();
+        const matchesCurrency = selectedCurrencyFilter === 'ALL' || txCurr === selectedCurrencyFilter;
         const matchesSearch = tx.description.toLowerCase().includes(query) || 
                              tx.category.toLowerCase().includes(query) ||
                              (tx.paymentMethod || '').toLowerCase().includes(query) ||
+                             txCurr.toLowerCase().includes(query) ||
                              tx.amount.toString().includes(query);
         const matchesCategory = selectedCategory === 'All' || tx.category === selectedCategory;
-        return matchesDate && matchesSearch && matchesCategory;
+        return matchesDate && matchesCurrency && matchesSearch && matchesCategory;
       })
       .sort((a, b) => {
         const aValue = a[sortConfig.key];
@@ -2283,7 +2304,7 @@ function AppContent() {
         }
         return 0;
       });
-  }, [transactions, searchQuery, startDate, endDate, selectedCategory, sortConfig]);
+  }, [transactions, searchQuery, startDate, endDate, selectedCategory, selectedCurrencyFilter, currency, sortConfig]);
 
   const totalPages = useMemo(() => Math.ceil(filteredTransactions.length / itemsPerPage), [filteredTransactions.length, itemsPerPage]);
   const paginatedTransactions = useMemo(() => filteredTransactions.slice(
@@ -2299,43 +2320,53 @@ function AppContent() {
   }, [country, numberFormat]);
 
   const formatCurrency = useCallback(
-    (amount: number | string) => formatCurrencyValue(amount, currency, displayLocale || undefined),
+    (amount: number | string, currencyCode?: string) => formatCurrencyValue(amount, currencyCode || currency, displayLocale || undefined),
     [currency, displayLocale]
   );
 
-  // Memoize all financial metrics in a single pass
+  const primaryCurrencyCode = (selectedCurrencyFilter !== 'ALL' ? selectedCurrencyFilter : currency || 'USD').toUpperCase();
+
+  // Memoize all financial metrics strictly separated by currency (never mix USD & DOP)
   const financialMetrics = useMemo(() => {
     let balance = 0, income = 0, expenses = 0;
-    const byCategory: Record<string, number> = {};
     const now = new Date();
-    const currentMonthStr = now.toISOString().substring(0, 7);
-    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const currentMonthStr = localTodayISO(now).substring(0, 7);
     const monthSpending: Record<string, number> = {};
+    const secondary: Record<string, { balance: number; income: number; expenses: number }> = {};
+
     for (const tx of filteredTransactions) {
       const amt = typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0;
       const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
-      if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
-      // Monthly spending by category
-      const txMonth = tx.date.substring(0, 7);
-      if (txMonth === currentMonthStr && !isInc) {
-        monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+      const txCurr = (tx.currency || currency || 'USD').toUpperCase();
+
+      if (txCurr === primaryCurrencyCode) {
+        if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
+        const txMonth = toDateKey(tx.date).substring(0, 7);
+        if (txMonth === currentMonthStr && !isInc) {
+          monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
+        }
+      } else {
+        if (!secondary[txCurr]) secondary[txCurr] = { balance: 0, income: 0, expenses: 0 };
+        if (isInc) { secondary[txCurr].income += amt; secondary[txCurr].balance += amt; } else { secondary[txCurr].expenses += amt; secondary[txCurr].balance -= amt; }
       }
     }
-    return { totalBalance: balance, totalIncome: income, totalExpenses: expenses, currentMonthSpendingByCategory: monthSpending };
-  }, [filteredTransactions]);
+    const otherCurrencyMetrics = Object.entries(secondary).map(([code, vals]) => ({ code, ...vals }));
+    return { totalBalance: balance, totalIncome: income, totalExpenses: expenses, currentMonthSpendingByCategory: monthSpending, otherCurrencyMetrics };
+  }, [filteredTransactions, primaryCurrencyCode, currency]);
 
-  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory } = financialMetrics;
+  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory, otherCurrencyMetrics } = financialMetrics;
 
   const currentMonth = new Date().toISOString().substring(0, 7);
 
-  // Memoize monthly burn rate (30-day expenses) - used by 5+ widgets
+  // Memoize monthly burn rate (30-day expenses) scoped to primary currency
   const monthlyBurnRate = useMemo(() => {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     return transactions.filter(t => {
       const txDate = new Date(t.date);
-      return txDate >= thirtyDaysAgo && t.category !== 'Income' && t.category !== 'Ingresos';
+      const txCurr = (t.currency || currency || 'USD').toUpperCase();
+      return txCurr === primaryCurrencyCode && txDate >= thirtyDaysAgo && t.category !== 'Income' && t.category !== 'Ingresos';
     }).reduce((sum, t) => sum + Math.abs(t.amount), 0);
-  }, [transactions]);
+  }, [transactions, primaryCurrencyCode, currency]);
 
   // Memoize theme and translations
   const theme = useMemo(() => THEMES[userProfile?.profession || 'eco'] || THEMES.eco, [userProfile?.profession]);
@@ -2799,10 +2830,19 @@ function AppContent() {
                 >
                 <div className="absolute inset-0 bg-emerald-500/0 group-hover:bg-emerald-500/5 transition-colors duration-500" />
               <div>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{t.totalBalance}</p>
-                <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter", totalBalance >= 0 ? theme.text : "text-rose-600")}>
-                  {formatCurrency(totalBalance)}
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">{t.totalBalance} ({primaryCurrencyCode})</p>
+                <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tighter tabular-nums", totalBalance >= 0 ? theme.text : "text-rose-600")}>
+                  {formatCurrency(totalBalance, primaryCurrencyCode)}
                 </h2>
+                {otherCurrencyMetrics.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {otherCurrencyMetrics.map(m => (
+                      <span key={m.code} className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                        {m.code}: {formatCurrency(m.balance, m.code)}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               <Wallet size={32} className="text-slate-200 dark:text-slate-700 opacity-50 transition-transform group-hover:scale-110" />
           </motion.div>
@@ -2816,12 +2856,21 @@ function AppContent() {
             className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg"
           >
             <div className="flex items-center justify-between mb-2">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyIncome}</p>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyIncome} ({primaryCurrencyCode})</p>
               <ArrowUpRight size={16} className="text-emerald-500" />
             </div>
-            <h2 className={cn("text-3xl font-black tracking-tighter", theme.text)}>
-              {formatCurrency(totalIncome)}
+            <h2 className={cn("text-3xl font-black tracking-tighter tabular-nums", theme.text)}>
+              {formatCurrency(totalIncome, primaryCurrencyCode)}
             </h2>
+            {otherCurrencyMetrics.filter(m => m.income > 0).length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {otherCurrencyMetrics.filter(m => m.income > 0).map(m => (
+                  <span key={m.code} className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {m.code}: {formatCurrency(m.income, m.code)}
+                  </span>
+                ))}
+              </div>
+            )}
           </motion.div>
 
             <motion.div 
@@ -2833,12 +2882,21 @@ function AppContent() {
               className="bg-white/60 dark:bg-slate-900/60 backdrop-blur-md p-6 rounded-[2rem] border border-white/20 dark:border-slate-800/50 shadow-lg"
             >
               <div className="flex items-center justify-between mb-2">
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyExpenses}</p>
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t.monthlyExpenses} ({primaryCurrencyCode})</p>
                 <ArrowDownLeft size={16} className="text-rose-500" />
               </div>
-              <h2 className="text-3xl font-black tracking-tighter text-rose-600">
-                {formatCurrency(totalExpenses)}
+              <h2 className="text-3xl font-black tracking-tighter text-rose-600 tabular-nums">
+                {formatCurrency(totalExpenses, primaryCurrencyCode)}
               </h2>
+              {otherCurrencyMetrics.filter(m => m.expenses > 0).length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {otherCurrencyMetrics.filter(m => m.expenses > 0).map(m => (
+                    <span key={m.code} className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 tabular-nums">
+                      {m.code}: {formatCurrency(m.expenses, m.code)}
+                    </span>
+                  ))}
+                </div>
+              )}
             </motion.div>
                   </React.Fragment>
                 )}
@@ -3153,6 +3211,28 @@ function AppContent() {
                     />
                   </div>
                 </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                    {language === 'es' ? 'Moneda' : 'Currency'}
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {Array.from(new Set(['USD', 'DOP', currency.toUpperCase()])).slice(0, 3).map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setTxCurrency(code)}
+                        className={cn(
+                          "min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold border transition-all",
+                          txCurrency.toUpperCase() === code
+                            ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                            : "bg-gray-50 dark:bg-slate-800 text-gray-600 dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:bg-gray-100 dark:hover:bg-slate-700"
+                        )}
+                      >
+                        {code} ({getCurrencySymbol(code)})
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <button 
                   type="submit"
                   disabled={isLoading || isScanning}
@@ -3262,11 +3342,32 @@ function AppContent() {
           {/* Right Column: Transactions List */}
           <div className="lg:col-span-8 space-y-6">
             <div className="flex flex-col gap-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-lg">{t.recentTransactions}</h3>
-                <div className="flex items-center gap-2 text-sm text-gray-500">
-                  <PieChart size={16} />
-                  <span>{filteredTransactions.length} {t.total}</span>
+                <div className="flex items-center gap-2">
+                  {availableCurrencies.length > 1 && (
+                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-100 dark:border-slate-800">
+                      {(['ALL', ...availableCurrencies]).map((code) => (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => { setSelectedCurrencyFilter(code); setCurrentPage(1); }}
+                          className={cn(
+                            "px-2.5 py-1 rounded-lg text-xs font-bold transition-all",
+                            selectedCurrencyFilter === code
+                              ? "bg-emerald-600 text-white shadow-sm"
+                              : "text-gray-500 dark:text-slate-400 hover:bg-gray-50 dark:hover:bg-slate-800"
+                          )}
+                        >
+                          {code === 'ALL' ? (t.all || 'All') : `${code} (${getCurrencySymbol(code)})`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 text-sm text-gray-500">
+                    <PieChart size={16} />
+                    <span>{filteredTransactions.length} {t.total}</span>
+                  </div>
                 </div>
               </div>
 
@@ -3507,6 +3608,11 @@ function AppContent() {
                                 {t.paymentMethods[tx.paymentMethod]}
                               </span>
                             )}
+                            {(tx.currency || availableCurrencies.length > 1) && (
+                              <span className="text-[10px] sm:text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase">
+                                {(tx.currency || currency).toUpperCase()}
+                              </span>
+                            )}
                             <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
                               {formatTxDate(tx.date, displayLocale)}
                             </span>
@@ -3534,10 +3640,10 @@ function AppContent() {
                         </div>
                         <div className="text-right min-w-[70px] sm:min-w-[80px]">
                           <p className={cn(
-                            "font-bold text-base sm:text-lg whitespace-nowrap",
+                            "font-bold text-base sm:text-lg whitespace-nowrap tabular-nums",
                             tx.category === 'Income' || tx.category === 'Ingresos' ? "text-emerald-600" : "text-gray-900 dark:text-slate-100"
                           )}>
-                            {tx.category === 'Income' || tx.category === 'Ingresos' ? '+' : '-'}{formatCurrency(tx.amount)}
+                            {tx.category === 'Income' || tx.category === 'Ingresos' ? '+' : '-'}{formatCurrency(tx.amount, tx.currency)}
                           </p>
                         </div>
                       </div>
@@ -3943,6 +4049,29 @@ function AppContent() {
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {language === 'es' ? 'Moneda' : 'Currency'}
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {Array.from(new Set(['USD', 'DOP', currency.toUpperCase()])).slice(0, 3).map((code) => (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => setTxCurrency(code)}
+                          className={cn(
+                            "min-h-[44px] px-3 py-2 rounded-xl text-sm font-bold border transition-all",
+                            txCurrency.toUpperCase() === code
+                              ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                              : "bg-gray-50 dark:bg-slate-800 text-gray-600 dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:bg-gray-100 dark:hover:bg-slate-700"
+                          )}
+                        >
+                          {code} ({getCurrencySymbol(code)})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
@@ -4182,6 +4311,28 @@ function AppContent() {
                         className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-gray-100 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 dark:text-white focus:bg-white dark:focus:bg-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all"
                         required
                       />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                      {language === 'es' ? 'Moneda' : 'Currency'}
+                    </label>
+                    <div className="grid grid-cols-2 gap-2 mb-3">
+                      {Array.from(new Set(['USD', 'DOP', currency.toUpperCase(), (editingTransaction.currency || currency).toUpperCase()])).slice(0, 4).map((code) => (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => setEditingTransaction({ ...editingTransaction, currency: code })}
+                          className={cn(
+                            "min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold border transition-all",
+                            (editingTransaction.currency || currency).toUpperCase() === code
+                              ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                              : "bg-gray-50 dark:bg-slate-800 text-gray-600 dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:bg-gray-100 dark:hover:bg-slate-700"
+                          )}
+                        >
+                          {code} ({getCurrencySymbol(code)})
+                        </button>
+                      ))}
                     </div>
                   </div>
                   <div>

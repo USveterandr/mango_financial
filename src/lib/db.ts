@@ -174,6 +174,7 @@ export async function updateTransaction(
     category?: string;
     date?: string;
     payment_method?: 'cash' | 'credit' | 'loan';
+    currency?: string;
   }
 ) {
   if (!supabase) return null;
@@ -183,9 +184,18 @@ export async function updateTransaction(
     .eq('id', id)
     .select()
     .single();
-  if (error && updates.payment_method && error.code === 'PGRST204' && /payment_method/i.test(error.message || '')) {
-    const { payment_method: _pm, ...rest } = updates;
-    ({ data, error } = await supabase.from('transactions').update(rest).eq('id', id).select().single());
+  if (error && error.code === 'PGRST204' && /(currency|payment_method)/i.test(error.message || '')) {
+    const { payment_method: _pm, currency: _curr, ...rest } = updates;
+    const retryPayload =
+      /payment_method/i.test(error.message || '') && !/currency/i.test(error.message || '') && updates.currency
+        ? { ...rest, currency: updates.currency }
+        : /currency/i.test(error.message || '') && !/payment_method/i.test(error.message || '') && updates.payment_method
+        ? { ...rest, payment_method: updates.payment_method }
+        : rest;
+    ({ data, error } = await supabase.from('transactions').update(retryPayload).eq('id', id).select().single());
+    if (error && error.code === 'PGRST204' && /(currency|payment_method)/i.test(error.message || '')) {
+      ({ data, error } = await supabase.from('transactions').update(rest).eq('id', id).select().single());
+    }
   }
   if (error) throw error;
   return data || null;

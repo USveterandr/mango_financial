@@ -37,7 +37,7 @@ interface TransactionListProps {
   currentPage: number;
   setCurrentPage: React.Dispatch<React.SetStateAction<number>>;
   totalPages: number;
-  formatCurrency: (amount: number | string) => string;
+  formatCurrency: (amount: number | string, currencyCode?: string) => string;
   setEditingTransaction: (tx: Transaction | null) => void;
   handleDeleteTransaction: (id: string) => void;
 }
@@ -322,6 +322,11 @@ export const TransactionList: React.FC<TransactionListProps> = (props) => {
                             {t.paymentMethods?.[tx.paymentMethod] || tx.paymentMethod}
                           </span>
                         )}
+                        {tx.currency && (
+                          <span className="text-[10px] sm:text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase">
+                            {tx.currency}
+                          </span>
+                        )}
                         <span className="text-[10px] sm:text-xs text-gray-400 whitespace-nowrap">
                           {formatTxDate(tx.date)}
                         </span>
@@ -352,7 +357,7 @@ export const TransactionList: React.FC<TransactionListProps> = (props) => {
                         "font-bold text-base sm:text-lg whitespace-nowrap tabular-nums",
                         tx.category === 'Income' || tx.category === 'Ingresos' ? "text-emerald-600" : "text-gray-900 dark:text-slate-100"
                       )}>
-                        {tx.category === 'Income' || tx.category === 'Ingresos' ? '+' : '-'}{formatCurrency(tx.amount)}
+                        {tx.category === 'Income' || tx.category === 'Ingresos' ? '+' : '-'}{formatCurrency(tx.amount, tx.currency)}
                       </p>
                     </div>
                   </div>
