@@ -1028,6 +1028,9 @@ function AppContent() {
     }
     if (Object.keys(profileUpdates).length > 0) {
       updateProfile(profileUpdates);
+      if (profileUpdates.profession) {
+        applyProfessionBudgetPresets(profileUpdates.profession);
+      }
     }
   };
 
@@ -1354,20 +1357,49 @@ function AppContent() {
     }
   };
 
-  const applyProfessionBudgetPresets = async (profId: string) => {
+  const applyProfessionBudgetPresets = async (profId: string, syncExistingBudgets = false) => {
     if (!user) return;
     const presets = getProfessionConfig(profId).categories;
     const existingNames = new Set(categories.map((c) => c.name.trim().toLowerCase()));
     const toAdd = presets
       .filter((p) => !existingNames.has(p.name.trim().toLowerCase()))
       .map((p) => ({ id: crypto.randomUUID(), name: p.name, color: p.color, budget: p.budget }));
-    if (toAdd.length === 0) return;
+
+    const presetMap = new Map(presets.map((p) => [p.name.trim().toLowerCase(), p]));
+    const toUpdate = syncExistingBudgets
+      ? categories.filter((c) => {
+          const p = presetMap.get(c.name.trim().toLowerCase());
+          return p && p.budget > 0 && c.budget !== p.budget;
+        })
+      : [];
+
+    if (toAdd.length === 0 && toUpdate.length === 0) return;
+
     setCategories((prev) => {
-      const updated = [...prev, ...toAdd];
+      const updated = prev
+        .map((c) => {
+          if (!syncExistingBudgets) return c;
+          const p = presetMap.get(c.name.trim().toLowerCase());
+          return p && p.budget > 0 ? { ...c, budget: p.budget } : c;
+        })
+        .concat(toAdd);
       try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
       return updated;
     });
-    await Promise.all(toAdd.map((cat) => db.insertCategory({ ...cat, user_id: user.id })));
+
+    await Promise.all([
+      ...toAdd.map((cat) => db.insertCategory({ ...cat, user_id: user.id })),
+      ...toUpdate.map((cat) => {
+        const p = presetMap.get(cat.name.trim().toLowerCase())!;
+        return db.updateCategoryBudget(cat.id, p.budget);
+      }),
+    ]);
+  };
+
+  const handleSelectProfession = async (profId: string) => {
+    if (!user) return;
+    await updateProfile({ profession: profId });
+    await applyProfessionBudgetPresets(profId);
   };
 
   const handleCompleteOnboarding = async (data: OnboardingData) => {
@@ -2972,71 +3004,88 @@ function AppContent() {
 
         {/* Budget Progress Section */}
         <div id="tutorial-budget" className="space-y-4 sm:space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <TrendingUp size={20} className={theme.text} />
               <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
-            </div>
-            
-            <div className="flex flex-col items-start sm:items-end gap-1.5">
-              <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-100 dark:border-slate-800 shadow-sm">
-                {Object.keys(THEMES).map((prof) => {
-                  const Icon = THEMES[prof].icon;
-                  return (
-                    <motion.button
-                      key={prof}
-                      whileTap={{ scale: 0.9 }}
-                      whileHover={{ scale: 1.05 }}
-                      onClick={() => updateProfile({ profession: prof })}
-                      className={cn(
-                        "w-10 h-10 rounded-lg transition-all flex items-center justify-center",
-                        userProfile?.profession === prof 
-                          ? `${THEMES[prof].primary} text-white shadow-lg ${THEMES[prof].shadow}` 
-                          : `bg-white dark:bg-slate-800 ${THEMES[prof].text} hover:bg-gray-50 dark:hover:bg-slate-700 border border-gray-100 dark:border-slate-700`
-                      )}
-                      title={t[prof as keyof typeof t] as string}
-                    >
-                      <Icon size={18} />
-                    </motion.button>
-                  );
-                })}
-              </div>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex flex-wrap items-center gap-2">
-                {t.selectProfession}: 
-                <span className={cn("transition-colors duration-500", theme.text)}>
-                  {t[userProfile?.profession as keyof typeof t] as string}
-                </span>
-                {(() => {
-                  const profPresets = getProfessionConfig(userProfile?.profession).categories;
-                  const existing = new Set(categories.map((c) => c.name.trim().toLowerCase()));
-                  const hasMissing = profPresets.some((p) => !existing.has(p.name.trim().toLowerCase()));
-                  return hasMissing ? (
-                    <button
-                      type="button"
-                      onClick={() => applyProfessionBudgetPresets(userProfile?.profession || 'eco')}
-                      className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 normal-case tracking-normal font-semibold transition-colors"
-                    >
-                      {language === 'es' ? '+ Aplicar categorías' : '+ Apply preset budgets'}
-                    </button>
-                  ) : null;
-                })()}
-                {themeUpdateSuccess && (
-                  <motion.span 
-                    initial={{ opacity: 0, x: -5 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    className="text-emerald-500 lowercase font-medium"
-                  >
-                    ✓ updated
-                  </motion.span>
-                )}
-              </p>
-              {userProfile?.profession && (
-                <p className="text-[9px] text-gray-400 italic mr-1 max-w-[180px] text-right leading-tight">
-                  {(t.themeDescriptions as any)[userProfile.profession]}
-                </p>
+              {themeUpdateSuccess && (
+                <motion.span 
+                  initial={{ opacity: 0, x: -5 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold"
+                >
+                  ✓ {language === 'es' ? 'Actualizado' : 'Updated'}
+                </motion.span>
               )}
             </div>
+            
+            <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm">
+              {Object.keys(THEMES).map((prof) => {
+                const Icon = THEMES[prof].icon;
+                const isActive = (userProfile?.profession || 'eco') === prof;
+                const shortLabel = prof === 'creative' ? (language === 'es' ? 'Creativo' : 'Creative')
+                  : prof === 'corporate' ? (language === 'es' ? 'Finanzas' : 'Finance')
+                  : prof === 'eco' ? 'Eco'
+                  : prof === 'tech' ? 'Tech'
+                  : (language === 'es' ? 'Médico' : 'Medical');
+                return (
+                  <motion.button
+                    key={prof}
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => handleSelectProfession(prof)}
+                    className={cn(
+                      "min-h-[44px] px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                      isActive
+                        ? `${THEMES[prof].primary} text-white shadow-md ${THEMES[prof].shadow}` 
+                        : `bg-transparent text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800`
+                    )}
+                    title={t[prof as keyof typeof t] as string}
+                  >
+                    <Icon size={16} />
+                    <span>{shortLabel}</span>
+                  </motion.button>
+                );
+              })}
+            </div>
           </div>
+
+          {/* Profession Focus & Smart Preset Banner */}
+          {(() => {
+            const profConfig = getProfessionConfig(userProfile?.profession);
+            const profPresets = profConfig.categories;
+            const existingMap = new Map(categories.map((c) => [c.name.trim().toLowerCase(), c]));
+            const needsPresetSync = profPresets.some((p) => {
+              const match = existingMap.get(p.name.trim().toLowerCase());
+              return !match || (p.budget > 0 && match.budget !== p.budget);
+            });
+            return (
+              <div className="bg-white/80 dark:bg-slate-900/80 border border-gray-100 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-xs font-bold text-gray-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+                    <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider text-white", theme.primary)}>
+                      {language === 'es' ? profConfig.labelEs : profConfig.labelEn}
+                    </span>
+                    <span className="text-gray-500 dark:text-slate-400 font-medium">
+                      {language === 'es' ? profConfig.descriptionEs : profConfig.descriptionEn}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-gray-500 dark:text-slate-400">
+                    <span className="font-semibold text-gray-700 dark:text-slate-300">{language === 'es' ? 'Enfoque IA:' : 'AI Focus:'}</span> {profConfig.aiFocus}
+                  </p>
+                </div>
+                {needsPresetSync && (
+                  <button
+                    type="button"
+                    onClick={() => applyProfessionBudgetPresets(profConfig.id, true)}
+                    className="min-h-[44px] shrink-0 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors shadow-sm"
+                  >
+                    {language === 'es' ? 'Aplicar presupuestos recomendados' : 'Apply recommended budgets'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
             <AnimatePresence mode="popLayout">
               {isFetching ? (
