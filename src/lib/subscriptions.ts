@@ -13,12 +13,14 @@ export type BillingCycle = 'weekly' | 'monthly' | 'yearly';
 export type Confidence = 'high' | 'medium' | 'low';
 
 export interface DetectedSubscription {
-  /** Stable key for the merchant group (normalized name). */
+  /** Stable key for the merchant + currency group (normalized name::currency). */
   key: string;
   /** Display name, taken from the most common raw description. */
   name: string;
   /** Typical charge amount (median of the occurrences). */
   amount: number;
+  /** Currency code (e.g. USD, DOP) of the detected charges. */
+  currency?: string;
   frequency: BillingCycle;
   confidence: Confidence;
   occurrences: number;
@@ -31,6 +33,7 @@ export interface TrackedSubscription {
   id: string;
   name: string;
   amount: number;
+  currency?: string;
   billing_cycle: BillingCycle;
   next_billing_date: string;
   category: string;
@@ -47,6 +50,7 @@ export interface RecurringScanTransaction {
   description: string;
   category: string;
   date: string;
+  currency?: string;
 }
 
 const NOISE_TOKENS = new Set([
@@ -124,9 +128,10 @@ function classifyInterval(gaps: number[]): BillingCycle | null {
  */
 export function detectSubscriptions(
   transactions: RecurringScanTransaction[],
-  options: { minOccurrences?: number } = {},
+  options: { minOccurrences?: number; defaultCurrency?: string } = {},
 ): DetectedSubscription[] {
   const minOccurrences = options.minOccurrences ?? 3;
+  const fallbackCurrency = (options.defaultCurrency || 'USD').toUpperCase();
 
   // Only expenses count: income categories never repeat as a charge.
   const expenses = transactions.filter(
@@ -138,18 +143,20 @@ export function detectSubscriptions(
       tx.date,
   );
 
-  const groups = new Map<string, RecurringScanTransaction[]>();
+  const groups = new Map<string, { currency: string; items: RecurringScanTransaction[] }>();
   for (const tx of expenses) {
-    const key = normalizeMerchant(tx.description);
-    if (!key) continue;
-    const list = groups.get(key) ?? [];
-    list.push(tx);
-    groups.set(key, list);
+    const merchantKey = normalizeMerchant(tx.description);
+    if (!merchantKey) continue;
+    const txCurr = (tx.currency || fallbackCurrency).toUpperCase();
+    const groupKey = `${merchantKey}::${txCurr}`;
+    const entry = groups.get(groupKey) ?? { currency: txCurr, items: [] };
+    entry.items.push(tx);
+    groups.set(groupKey, entry);
   }
 
   const candidates: DetectedSubscription[] = [];
 
-  for (const [key, list] of groups) {
+  for (const [key, { currency: groupCurrency, items: list }] of groups) {
     if (list.length < 2) continue;
 
     const amounts = list.map((tx) => Math.abs(tx.amount));
@@ -197,6 +204,7 @@ export function detectSubscriptions(
       key,
       name: displayMerchantName(commonRaw),
       amount: Math.round(typical * 100) / 100,
+      currency: groupCurrency,
       frequency,
       confidence,
       occurrences: sorted.length,
@@ -338,6 +346,13 @@ export function getCancelGuide(name: string): CancelGuide {
   if (match) return KNOWN_GUIDES[match];
   return {
     instructions:
-      'Sign in to the merchant’s website or app, open Settings or Billing, and look for Cancel or Turn off auto-renew. If there is no cancel button, contact their support and ask them to cancel and confirm it by email.',
+      'Sign in to the merchant’s website or app, open Settings or Billing, and look for Cancel or Turn off auto-renew. If there is no cancel button, send a written cancellation request using the email template below.',
   };
+}
+
+export function buildCancelEmail(sub: Pick<TrackedSubscription, 'name' | 'amount' | 'currency' | 'billing_cycle'>): { subject: string; body: string } {
+  const curr = (sub.currency || 'USD').toUpperCase();
+  const subject = `Cancellation Request: ${sub.name} Subscription`;
+  const body = `Hello ${sub.name} Support,\n\nPlease cancel my ${sub.billing_cycle} subscription (${curr} ${sub.amount.toFixed(2)}) effective immediately and turn off auto-renewal so no further charges are made.\n\nPlease reply with written confirmation of this cancellation.\n\nThank you.`;
+  return { subject, body };
 }

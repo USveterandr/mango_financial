@@ -872,10 +872,13 @@ function AppContent() {
   const handleDetectSubscriptions = () => {
     setIsDetectingSubs(true);
     try {
-      const found = detectSubscriptions(transactions);
+      const found = detectSubscriptions(transactions, { defaultCurrency: currency });
       setDetectedSubscriptions(found.filter(c =>
         !dismissedCandidates.includes(c.key) &&
-        !subscriptions.some(s => s.name.toLowerCase() === c.name.toLowerCase())
+        !subscriptions.some(s =>
+          s.name.toLowerCase() === c.name.toLowerCase() &&
+          (s.currency || currency).toUpperCase() === (c.currency || currency).toUpperCase()
+        )
       ));
     } catch (error) {
       console.error('Subscription detection failed:', error);
@@ -885,10 +888,12 @@ function AppContent() {
   };
 
   const handleConfirmCandidate = (candidate: DetectedSubscription) => {
+    const subCurr = (candidate.currency || currency || 'USD').toUpperCase();
     const tracked: TrackedSubscription = {
       id: crypto.randomUUID(),
       name: candidate.name,
       amount: candidate.amount,
+      currency: subCurr,
       billing_cycle: candidate.frequency,
       next_billing_date: nextBillingDate(candidate.lastChargeDate, candidate.frequency),
       category: candidate.category,
@@ -896,6 +901,22 @@ function AppContent() {
     };
     updateSubscriptions(prev => [...prev, tracked]);
     setDetectedSubscriptions(prev => prev.filter(c => c.key !== candidate.key));
+    if (user) {
+      db.upsertSubscription({ ...tracked, user_id: user.id }).catch(() => {});
+    }
+  };
+
+  const handleAddManualSubscription = (input: Omit<TrackedSubscription, 'id' | 'is_active'>) => {
+    const tracked: TrackedSubscription = {
+      ...input,
+      id: crypto.randomUUID(),
+      currency: (input.currency || currency || 'USD').toUpperCase(),
+      is_active: true,
+    };
+    updateSubscriptions(prev => [tracked, ...prev]);
+    if (user) {
+      db.upsertSubscription({ ...tracked, user_id: user.id }).catch(() => {});
+    }
   };
 
   const handleDismissCandidate = (candidate: DetectedSubscription) => {
@@ -904,19 +925,34 @@ function AppContent() {
   };
 
   const handleToggleUnused = (id: string) => {
-    updateSubscriptions(prev => prev.map(s => s.id === id ? { ...s, is_unused: !s.is_unused } : s));
+    let nextVal = false;
+    updateSubscriptions(prev => prev.map(s => {
+      if (s.id !== id) return s;
+      nextVal = !s.is_unused;
+      return { ...s, is_unused: nextVal };
+    }));
+    if (user) {
+      db.updateSubscription(id, { is_unused: nextVal }).catch(() => {});
+    }
   };
 
   // Guided cancellation: the user cancels with the merchant; Mango only
   // records it here and tracks the monthly savings.
   const handleMarkCancelled = (id: string) => {
+    const cancelledAt = localTodayISO();
     updateSubscriptions(prev => prev.map(s => s.id === id
-      ? { ...s, is_active: false, cancelled_at: new Date().toISOString().split('T')[0] }
+      ? { ...s, is_active: false, cancelled_at: cancelledAt }
       : s));
+    if (user) {
+      db.updateSubscription(id, { is_active: false, cancelled_at: cancelledAt }).catch(() => {});
+    }
   };
 
   const handleRemoveSubscription = (id: string) => {
     updateSubscriptions(prev => prev.filter(s => s.id !== id));
+    if (user) {
+      db.deleteSubscription(id).catch(() => {});
+    }
   };
 
   // Follow the device setting while the theme is 'system'.
@@ -1043,11 +1079,42 @@ function AppContent() {
 
     try {
       // Fetch profile, categories, and transactions in parallel for faster startup
-      const [profileDoc, cats, initialTxData] = await Promise.all([
+      const [profileDoc, cats, initialTxData, remoteSubs] = await Promise.all([
         db.getUserProfile(user.id),
         db.getCategories(user.id),
         db.getTransactions(user.id),
+        db.getSubscriptions(user.id),
       ]);
+
+      if (Array.isArray(remoteSubs)) {
+        try {
+          const cachedSubs: TrackedSubscription[] = JSON.parse(localStorage.getItem(`subscriptions_${user.id}`) || '[]');
+          const remoteIds = new Set(remoteSubs.map((s: any) => s.id));
+          const unsavedSubs = Array.isArray(cachedSubs) ? cachedSubs.filter(s => s?.id && !remoteIds.has(s.id)) : [];
+          if (unsavedSubs.length > 0) {
+            await Promise.all(unsavedSubs.map(s => db.upsertSubscription({ ...s, user_id: user.id })));
+          }
+          const mergedSubs: TrackedSubscription[] = [
+            ...unsavedSubs,
+            ...remoteSubs.map((s: any) => ({
+              id: s.id,
+              name: s.name,
+              amount: Number(s.amount),
+              currency: s.currency || 'USD',
+              billing_cycle: s.billing_cycle,
+              next_billing_date: s.next_billing_date,
+              category: s.category || 'Other',
+              is_active: Boolean(s.is_active),
+              is_unused: Boolean(s.is_unused),
+              cancelled_at: s.cancelled_at || null,
+            })),
+          ];
+          setSubscriptions(mergedSubs);
+          localStorage.setItem(`subscriptions_${user.id}`, JSON.stringify(mergedSubs));
+        } catch {
+          // ignore cache parse errors
+        }
+      }
 
       // 1. User Profile
       let resolvedSubscription = 'free';
@@ -3771,9 +3838,17 @@ function AppContent() {
                     <h3 className="font-bold text-gray-900 dark:text-white">{t.subscriptions.title}</h3>
                   </div>
                   <p className="text-sm text-gray-500 dark:text-slate-400">
-                    {subscriptions.filter(s => s.is_active).length > 0
-                      ? `${t.subscriptions.activeCount(subscriptions.filter(s => s.is_active).length)} · ${formatCurrency(subscriptions.filter(s => s.is_active).reduce((acc, s) => acc + monthlyCost(s.amount, s.billing_cycle), 0))}/mo`
-                      : t.subscriptions.noTracked}
+                    {(() => {
+                      const active = subscriptions.filter(s => s.is_active);
+                      if (active.length === 0) return t.subscriptions.noTracked;
+                      const byCurr: Record<string, number> = {};
+                      for (const s of active) {
+                        const code = (s.currency || primaryCurrencyCode).toUpperCase();
+                        byCurr[code] = (byCurr[code] || 0) + monthlyCost(s.amount, s.billing_cycle);
+                      }
+                      const summary = Object.entries(byCurr).map(([c, v]) => `${formatCurrency(v, c)}/mo`).join(' · ');
+                      return `${t.subscriptions.activeCount(active.length)} · ${summary}`;
+                    })()}
                   </p>
                   <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
                     {t.subscriptions.scan} <ChevronRight size={14} />
@@ -5450,11 +5525,13 @@ function AppContent() {
                   isDetecting={isDetectingSubs}
                   onScan={handleDetectSubscriptions}
                   onConfirmCandidate={handleConfirmCandidate}
+                  onAddManualSubscription={handleAddManualSubscription}
                   onDismissCandidate={handleDismissCandidate}
                   onToggleUnused={handleToggleUnused}
                   onMarkCancelled={handleMarkCancelled}
                   onRemove={handleRemoveSubscription}
                   formatCurrency={formatCurrency}
+                  primaryCurrency={primaryCurrencyCode}
                   theme={theme}
                   t={t}
                 />

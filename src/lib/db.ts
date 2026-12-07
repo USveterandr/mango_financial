@@ -715,3 +715,80 @@ export async function updateGoal(goalId: string, updates: Record<string, any>) {
     .single();
   return data || null;
 }
+
+// =====================================================
+// SUBSCRIPTIONS FUNCTIONS
+// =====================================================
+function isMissingSubscriptionsTable(error: any): boolean {
+  const msg = String(error?.message || '');
+  return error?.code === '42P01' || error?.code === 'PGRST205' || (/subscriptions/i.test(msg) && /does not exist|schema cache/i.test(msg));
+}
+
+export async function getSubscriptions(userId: string) {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('subscriptions')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+  if (error) {
+    if (!isMissingSubscriptionsTable(error)) console.warn('getSubscriptions error:', error);
+    return null;
+  }
+  return data || [];
+}
+
+export async function upsertSubscription(sub: {
+  id: string;
+  user_id: string;
+  name: string;
+  amount: number;
+  currency?: string;
+  billing_cycle: 'weekly' | 'monthly' | 'yearly';
+  next_billing_date: string;
+  category: string;
+  is_active: boolean;
+  is_unused?: boolean;
+  cancelled_at?: string | null;
+}) {
+  if (!supabase) return null;
+  const payload = {
+    ...sub,
+    currency: sub.currency || 'USD',
+    is_unused: Boolean(sub.is_unused),
+    updated_at: new Date().toISOString(),
+  };
+  const { data, error } = await supabase
+    .from('subscriptions')
+    .upsert(payload, { onConflict: 'id' })
+    .select()
+    .single();
+  if (error) {
+    if (!isMissingSubscriptionsTable(error)) console.warn('upsertSubscription error:', error);
+    return null;
+  }
+  return data || null;
+}
+
+export async function updateSubscription(id: string, updates: Record<string, any>) {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('subscriptions')
+    .update({ ...updates, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) {
+    if (!isMissingSubscriptionsTable(error)) console.warn('updateSubscription error:', error);
+    return null;
+  }
+  return data || null;
+}
+
+export async function deleteSubscription(id: string) {
+  if (!supabase) return;
+  const { error } = await supabase.from('subscriptions').delete().eq('id', id);
+  if (error && !isMissingSubscriptionsTable(error)) {
+    console.warn('deleteSubscription error:', error);
+  }
+}
