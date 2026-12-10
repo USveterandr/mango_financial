@@ -1,6 +1,6 @@
 import React, { Component, Suspense, lazy, useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { MangoLogo } from './components/MangoLogo';
-import { useAuth } from './lib/supabase-auth';
+import { useAuth, isSupabaseConfigured } from './lib/supabase-auth';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
 import { getProfessionConfig } from './config/professions';
@@ -492,6 +492,12 @@ function AuthModal() {
       <h2 className="text-xl font-bold mb-4 text-center text-gray-900 dark:text-white">
         {mode === 'reset' ? 'Reset Password' : isSignUp ? 'Create Account' : 'Sign In'}
       </h2>
+
+      {!isSupabaseConfigured && (
+        <div className="mb-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs" role="alert">
+          Sign-in is not configured in this build. Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env</code> (or your host build settings) and rebuild.
+        </div>
+      )}
 
       {mode !== 'reset' && (<>
       <button
@@ -1775,13 +1781,28 @@ function AppContent() {
       return merged;
     });
 
-    await db.insertTransactions(
-      newTxs.map(tx => ({
-        ...tx,
-        payment_method: tx.paymentMethod || 'cash',
-        user_id: uid,
-      }))
-    );
+    try {
+      await db.insertTransactions(
+        newTxs.map(tx => ({
+          id: tx.id,
+          amount: tx.amount,
+          description: tx.description,
+          category: tx.category,
+          date: tx.date,
+          payment_method: tx.paymentMethod || 'cash',
+          user_id: uid,
+          ...(tx.currency ? { currency: tx.currency } : {}),
+        }))
+      );
+    } catch (saveErr) {
+      const newIds = new Set(newTxs.map(n => n.id));
+      setTransactions(prev => {
+        const rolledBack = prev.filter(p => !newIds.has(p.id));
+        try { localStorage.setItem(`transactions_${uid}`, JSON.stringify(rolledBack)); } catch { /* storage blocked */ }
+        return rolledBack;
+      });
+      throw saveErr;
+    }
 
     if (userProfile) {
       updateProfile({ xp: (userProfile.xp || 0) + newTxs.length * 10 }).catch(() => {});
@@ -1931,8 +1952,20 @@ function AppContent() {
 
       if (allScannedTxs.length > 0) {
         setOcrProgress(100);
-        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + Math.max(1, succeededFiles) }));
-        await persistAutoScannedTransactions(user.id, allScannedTxs, transactions, succeededFiles, false);
+        try {
+          await persistAutoScannedTransactions(user.id, allScannedTxs, transactions, succeededFiles, false);
+          setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + Math.max(1, succeededFiles) }));
+        } catch (saveErr) {
+          console.error('Error saving scanned transactions:', saveErr);
+          (errorAudio.current?.cloneNode(true) as HTMLAudioElement | null)?.play().catch(() => {});
+          window.navigator.vibrate?.([100, 50, 100]);
+          setLimitWarning(
+            language === 'es'
+              ? 'Se escaneó el documento, pero no se pudieron guardar las transacciones. Inténtalo de nuevo.'
+              : "Scanned your document, but couldn't save the transactions. Please try again."
+          );
+          return;
+        }
         if (succeededFiles < validFiles.length) {
           setLimitWarning(
             language === 'es'
@@ -2035,9 +2068,14 @@ function AppContent() {
 
       await db.insertTransactions(
         toSave.map(tx => ({
-          ...tx,
+          id: tx.id,
+          amount: tx.amount,
+          description: tx.description,
+          category: tx.category,
+          date: tx.date,
           payment_method: tx.paymentMethod || 'cash',
-          user_id: user.id
+          user_id: user.id,
+          ...(tx.currency ? { currency: tx.currency } : {}),
         }))
       );
       
@@ -2171,21 +2209,21 @@ function AppContent() {
       return;
     }
 
+    const newCat = {
+      id: crypto.randomUUID(),
+      name: newCategoryName,
+      color: newCategoryColor,
+      budget: parseFloat(newCategoryBudget) || 0,
+    };
+
+    // Optimistic update
+    setCategories(prev => {
+      const updated = [...prev, newCat];
+      try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
+      return updated;
+    });
+
     try {
-      const newCat = {
-        id: crypto.randomUUID(),
-        name: newCategoryName,
-        color: newCategoryColor,
-        budget: parseFloat(newCategoryBudget) || 0,
-      };
-
-      // Optimistic update
-      setCategories(prev => {
-        const updated = [...prev, newCat];
-        localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated));
-        return updated;
-      });
-
       await db.insertCategory({
         id: newCat.id,
         name: newCat.name,
@@ -2197,26 +2235,63 @@ function AppContent() {
       setNewCategoryBudget('');
     } catch (error) {
       console.error('Error adding category:', error);
+      setCategories(prev => {
+        const rolledBack = prev.filter(c => c.id !== newCat.id);
+        try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(rolledBack)); } catch { /* storage blocked */ }
+        return rolledBack;
+      });
+      setLimitWarning(language === 'es' ? 'No se pudo guardar la categoría. Inténtalo de nuevo.' : 'Could not save category. Please try again.');
     }
   };
 
   const handleUpdateCategoryBudget = async (id: string, budget: number) => {
+    if (!user) return;
+    const previousCat = categories.find(c => c.id === id);
+    if (!previousCat || previousCat.budget === budget) return;
+
+    setCategories(prev => {
+      const updated = prev.map(c => c.id === id ? { ...c, budget } : c);
+      try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
+      return updated;
+    });
+
     try {
       await db.updateCategoryBudget(id, budget);
     } catch (error) {
       console.error('Error updating category budget:', error);
+      setCategories(prev => {
+        const rolledBack = prev.map(c => c.id === id ? previousCat : c);
+        try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(rolledBack)); } catch { /* storage blocked */ }
+        return rolledBack;
+      });
+      setLimitWarning(language === 'es' ? 'No se pudo actualizar el presupuesto.' : 'Could not update category budget.');
     }
   };
 
   const handleDeleteCategory = async (id: string) => {
+    if (!user) return;
     setConfirmDialog({
       message: t.confirmDeleteCategory,
       onConfirm: async () => {
         setConfirmDialog(null);
+        const deletedCat = categories.find(c => c.id === id);
+        setCategories(prev => {
+          const updated = prev.filter(c => c.id !== id);
+          try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
+          return updated;
+        });
         try {
           await db.deleteCategory(id);
         } catch (error) {
           console.error('Error deleting category:', error);
+          if (deletedCat) {
+            setCategories(prev => {
+              const rolledBack = [...prev, deletedCat];
+              try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(rolledBack)); } catch { /* storage blocked */ }
+              return rolledBack;
+            });
+          }
+          setLimitWarning(language === 'es' ? 'No se pudo eliminar la categoría.' : 'Could not delete category.');
         }
       }
     });

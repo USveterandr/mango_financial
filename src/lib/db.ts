@@ -70,6 +70,7 @@ export async function insertCategory(cat: {
     .insert(cat)
     .select()
     .single();
+  if (error) throw error;
   return data || null;
 }
 
@@ -81,12 +82,14 @@ export async function updateCategoryBudget(id: string, budget: number) {
     .eq('id', id)
     .select()
     .single();
+  if (error) throw error;
   return data || null;
 }
 
 export async function deleteCategory(id: string) {
   if (!supabase) return;
-  await supabase.from('categories').delete().eq('id', id);
+  const { error } = await supabase.from('categories').delete().eq('id', id);
+  if (error) throw error;
 }
 
 export async function getTransactions(userId: string) {
@@ -107,14 +110,16 @@ export async function insertTransaction(tx: {
   date: string;
   user_id: string;
   payment_method?: 'cash' | 'credit' | 'loan';
+  paymentMethod?: 'cash' | 'credit' | 'loan';
   currency?: string;
 }) {
   if (!supabase) throw new Error('Database not connected');
-  const { currency, payment_method, ...base } = tx;
+  const { currency, payment_method, paymentMethod, ...base } = tx;
+  const resolvedPaymentMethod = payment_method ?? paymentMethod;
   const fullPayload = {
     ...base,
     ...(currency ? { currency } : {}),
-    ...(payment_method ? { payment_method } : {}),
+    ...(resolvedPaymentMethod ? { payment_method: resolvedPaymentMethod } : {}),
   };
   let { data, error } = await supabase
     .from('transactions')
@@ -143,22 +148,26 @@ export async function insertTransactions(
     date: string;
     user_id: string;
     payment_method?: 'cash' | 'credit' | 'loan';
+    paymentMethod?: 'cash' | 'credit' | 'loan';
     currency?: string;
   }>
 ) {
   if (!supabase) throw new Error('Database not connected');
   if (txs.length === 0) return [];
-  const rows = txs.map(({ currency, payment_method, ...base }) => ({
-    ...base,
-    ...(currency ? { currency } : {}),
-    ...(payment_method ? { payment_method } : {}),
-  }));
+  const rows = txs.map(({ currency, payment_method, paymentMethod, ...base }) => {
+    const resolvedPaymentMethod = payment_method ?? paymentMethod;
+    return {
+      ...base,
+      ...(currency ? { currency } : {}),
+      ...(resolvedPaymentMethod ? { payment_method: resolvedPaymentMethod } : {}),
+    };
+  });
   let { data, error } = await supabase.from('transactions').insert(rows).select();
   if (error && error.code === 'PGRST204' && /(currency|payment_method)/i.test(error.message || '')) {
-    const withoutPayment = txs.map(({ currency, payment_method: _pm, ...base }) => (currency ? { ...base, currency } : base));
+    const withoutPayment = txs.map(({ currency, payment_method: _pm, paymentMethod: _pmCamel, ...base }) => (currency ? { ...base, currency } : base));
     ({ data, error } = await supabase.from('transactions').insert(withoutPayment).select());
     if (error && error.code === 'PGRST204' && /currency/i.test(error.message || '')) {
-      const baseRows = txs.map(({ currency: _c, payment_method: _pm, ...base }) => base);
+      const baseRows = txs.map(({ currency: _c, payment_method: _pm, paymentMethod: _pmCamel, ...base }) => base);
       ({ data, error } = await supabase.from('transactions').insert(baseRows).select());
     }
   }
