@@ -1,6 +1,7 @@
 import React, { Component, Suspense, lazy, useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
+import { isIOSApp } from './lib/native-auth';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
 import { getProfessionConfig } from './config/professions';
@@ -437,7 +438,10 @@ function SetNewPasswordSheet() {
 }
 
 function AuthModal() {
-  const { signIn, signUp, signInWithGoogle, sendPasswordReset, authError, clearAuthError } = useAuth();
+  const { signIn, signUp, signInWithGoogle, signInWithApple, sendPasswordReset, authError, clearAuthError } = useAuth();
+  // The App Store requires Sign in with Apple next to Google in the iPhone app.
+  // On the web it shows once Apple is set up in Supabase (VITE_ENABLE_APPLE_SIGNIN=true).
+  const showAppleSignIn = isIOSApp() || import.meta.env.VITE_ENABLE_APPLE_SIGNIN === 'true';
   const [mode, setMode] = useState<'signIn' | 'signUp' | 'reset'>('signIn');
   const isSignUp = mode === 'signUp';
   const [email, setEmail] = useState('');
@@ -481,8 +485,22 @@ function AuthModal() {
     setIsLoading(true);
     try {
       await signInWithGoogle();
+      // On the web the page has already left for Google; in the app we're back.
+      setIsLoading(false);
     } catch (err: any) {
       setError(err.message || 'Google sign in failed');
+      setIsLoading(false);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    setError('');
+    setIsLoading(true);
+    try {
+      await signInWithApple();
+      setIsLoading(false);
+    } catch (err: any) {
+      setError(err.message || 'Apple sign in failed');
       setIsLoading(false);
     }
   };
@@ -494,6 +512,19 @@ function AuthModal() {
       </h2>
 
       {mode !== 'reset' && (<>
+      {showAppleSignIn && (
+      <button
+        type="button"
+        onClick={handleAppleSignIn}
+        disabled={isLoading}
+        className="w-full min-h-[44px] flex items-center justify-center gap-2 bg-black text-white dark:bg-white dark:text-black py-2.5 rounded-xl font-medium hover:opacity-90 disabled:opacity-50 mb-3 transition-opacity"
+      >
+        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M16.365 1.43c0 1.14-.467 2.23-1.21 3.03-.79.86-2.08 1.52-3.12 1.43-.13-1.1.42-2.27 1.15-3.04.81-.87 2.2-1.5 3.18-1.42zM20.5 17.2c-.55 1.28-.82 1.85-1.53 2.98-.99 1.58-2.39 3.55-4.12 3.56-1.54.02-1.93-1-4.02-.99-2.09.01-2.52 1.01-4.06.99-1.73-.02-3.05-1.79-4.04-3.37C-.04 15.98-.33 10.82 1.47 8.09c1.28-1.94 3.3-3.08 5.2-3.08 1.93 0 3.15 1.06 4.75 1.06 1.55 0 2.5-1.06 4.73-1.06 1.69 0 3.48.92 4.75 2.51-4.17 2.29-3.5 8.24-.4 9.68z"/>
+        </svg>
+        Continue with Apple
+      </button>
+      )}
       <button
         type="button"
         onClick={handleGoogleSignIn}
