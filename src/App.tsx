@@ -1,6 +1,8 @@
 import React, { Component, Suspense, lazy, useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
+import { isIOSApp } from './lib/native-auth';
+import { APPLE_MANAGE_SUBSCRIPTIONS_URL, appleProductId, applePrices, buyPlanWithApple, initApplePurchases, resetApplePurchases, restoreApplePurchases, usesApplePurchases } from './lib/iap';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
 import { getProfessionConfig } from './config/professions';
@@ -437,7 +439,10 @@ function SetNewPasswordSheet() {
 }
 
 function AuthModal() {
-  const { signIn, signUp, signInWithGoogle, sendPasswordReset, authError, clearAuthError } = useAuth();
+  const { signIn, signUp, signInWithGoogle, signInWithApple, sendPasswordReset, authError, clearAuthError } = useAuth();
+  // The App Store requires Sign in with Apple next to Google in the iPhone app.
+  // On the web it shows once Apple is set up in Supabase (VITE_ENABLE_APPLE_SIGNIN=true).
+  const showAppleSignIn = isIOSApp() || import.meta.env.VITE_ENABLE_APPLE_SIGNIN === 'true';
   const [mode, setMode] = useState<'signIn' | 'signUp' | 'reset'>('signIn');
   const isSignUp = mode === 'signUp';
   const [email, setEmail] = useState('');
@@ -481,8 +486,22 @@ function AuthModal() {
     setIsLoading(true);
     try {
       await signInWithGoogle();
+      // On the web the page has already left for Google; in the app we're back.
+      setIsLoading(false);
     } catch (err: any) {
       setError(err.message || 'Google sign in failed');
+      setIsLoading(false);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    setError('');
+    setIsLoading(true);
+    try {
+      await signInWithApple();
+      setIsLoading(false);
+    } catch (err: any) {
+      setError(err.message || 'Apple sign in failed');
       setIsLoading(false);
     }
   };
@@ -494,6 +513,19 @@ function AuthModal() {
       </h2>
 
       {mode !== 'reset' && (<>
+      {showAppleSignIn && (
+      <button
+        type="button"
+        onClick={handleAppleSignIn}
+        disabled={isLoading}
+        className="w-full min-h-[44px] flex items-center justify-center gap-2 bg-black text-white dark:bg-white dark:text-black py-2.5 rounded-xl font-medium hover:opacity-90 disabled:opacity-50 mb-3 transition-opacity"
+      >
+        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M16.365 1.43c0 1.14-.467 2.23-1.21 3.03-.79.86-2.08 1.52-3.12 1.43-.13-1.1.42-2.27 1.15-3.04.81-.87 2.2-1.5 3.18-1.42zM20.5 17.2c-.55 1.28-.82 1.85-1.53 2.98-.99 1.58-2.39 3.55-4.12 3.56-1.54.02-1.93-1-4.02-.99-2.09.01-2.52 1.01-4.06.99-1.73-.02-3.05-1.79-4.04-3.37C-.04 15.98-.33 10.82 1.47 8.09c1.28-1.94 3.3-3.08 5.2-3.08 1.93 0 3.15 1.06 4.75 1.06 1.55 0 2.5-1.06 4.73-1.06 1.69 0 3.48.92 4.75 2.51-4.17 2.29-3.5 8.24-.4 9.68z"/>
+        </svg>
+        Continue with Apple
+      </button>
+      )}
       <button
         type="button"
         onClick={handleGoogleSignIn}
@@ -682,6 +714,9 @@ function AppContent() {
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'annual'>('monthly');
+  // iPhone app: App Store prices by product id, in the shopper's currency.
+  const [appStorePrices, setAppStorePrices] = useState<Record<string, string>>({});
+  const appleBilling = usesApplePurchases();
   const [referralCopied, setReferralCopied] = useState(false);
   const [referralStats, setReferralStats] = useState<ReferralStats | null>(null);
   const [foundingOffer, setFoundingOffer] = useState<FoundingOfferStatus | null>(null);
@@ -1033,9 +1068,44 @@ function AppContent() {
 
   const handleSignOut = async () => {
     try {
+      await resetApplePurchases();
       await signOut();
     } catch (error) {
       console.error('Error signing out:', error);
+    }
+  };
+
+  // iPhone app: link App Store purchases to this Mango account and load prices.
+  useEffect(() => {
+    if (!user || !appleBilling) return;
+    let cancelled = false;
+    initApplePurchases(user.id)
+      .then(() => applePrices())
+      .then((prices) => { if (!cancelled) setAppStorePrices(prices); })
+      .catch((err) => console.error('In-app purchase setup failed:', err));
+    return () => { cancelled = true; };
+  }, [user?.id, appleBilling]);
+
+  // Re-reads the plan from the server after an App Store purchase or restore.
+  const refreshPlanFromServer = async () => {
+    if (!user) return;
+    const fresh = await db.getUserProfile(user.id);
+    if (fresh?.subscription) {
+      setUserProfile(prev => prev ? { ...prev, subscription: fresh.subscription, subscriptionStatus: fresh.subscription_status ?? null, billingProvider: fresh.billing_provider ?? null } : prev);
+    }
+  };
+
+  const handleRestorePurchases = async () => {
+    setIsCheckoutLoading(true);
+    setLimitWarning(null);
+    try {
+      await restoreApplePurchases();
+      await refreshPlanFromServer();
+    } catch (error: any) {
+      console.error('Restore purchases error:', error);
+      setLimitWarning(error?.message || t.checkoutFailed);
+    } finally {
+      setIsCheckoutLoading(false);
     }
   };
 
@@ -1129,7 +1199,8 @@ function AppContent() {
           tutorialCompleted: profileDoc.tutorial_completed || false,
           autoInvest: profileDoc.auto_invest || false,
           avatarUrl: profileDoc.avatar_url || null,
-          xp: profileDoc.xp || 0
+          xp: profileDoc.xp || 0,
+          billingProvider: profileDoc.billing_provider || null
         };
         setUserProfile(profile);
         if (profileDoc.currency) setCurrency(profileDoc.currency);
@@ -1402,6 +1473,19 @@ function AppContent() {
     
     setIsCheckoutLoading(true);
     setLimitWarning(null);
+    // iPhone app: App Store rules require Apple in-app purchase, not Stripe.
+    if (appleBilling) {
+      try {
+        const outcome = await buyPlanWithApple(planId, billingPeriod);
+        if (outcome === 'purchased') await refreshPlanFromServer();
+      } catch (error: any) {
+        console.error('In-app purchase error:', error);
+        setLimitWarning(error?.message || t.checkoutFailed);
+      } finally {
+        setIsCheckoutLoading(false);
+      }
+      return;
+    }
     try {
       const referralCode = localStorage.getItem('mango_referral') || undefined;
       const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId, noCard, billingPeriod, promoCode: appliedPromo || undefined, referralCode });
@@ -1427,6 +1511,12 @@ function AppContent() {
   // Open Stripe customer portal for managing subscription
   const handleManageSubscription = async () => {
     if (!user) return;
+    // Plans bought in the App Store are changed or cancelled in Apple's settings.
+    if (userProfile?.billingProvider === 'apple') {
+      const { Browser } = await import('@capacitor/browser');
+      await Browser.open({ url: APPLE_MANAGE_SUBSCRIPTIONS_URL });
+      return;
+    }
     setIsCheckoutLoading(true);
     try {
       const data = await apiPost<{ url?: string }>('/api/create-portal-session', {});
@@ -4980,7 +5070,8 @@ function AppContent() {
                       // Annual price divided by 12, rounded to cents:
                       // Solo $6.98, Family $11.88, Startup $20.98, Enterprise $55.98.
                       const annualPerMonth = (parseFloat(annualPrice) / 12).toFixed(2);
-                      const displayPrice = billingPeriod === 'annual' ? formatCurrency(annualPrice) : formatCurrency(PLAN_PRICES[plan.id].monthly);
+                      const storePrice = appleBilling ? appStorePrices[appleProductId(plan.id, billingPeriod)] : undefined;
+                      const displayPrice = storePrice || (billingPeriod === 'annual' ? formatCurrency(annualPrice) : formatCurrency(PLAN_PRICES[plan.id].monthly));
                       return (
                       <div 
                         key={plan.id}
@@ -4994,10 +5085,10 @@ function AppContent() {
                           <span className="text-2xl font-bold text-gray-900">{displayPrice}</span>
                           <span className="text-xs text-gray-500">{billingPeriod === 'annual' ? t.perYear : '/mo'}</span>
                         </div>
-                        {billingPeriod === 'annual' && (
+                        {billingPeriod === 'annual' && !storePrice && (
                           <p className="text-xs text-gray-500 mb-3">{t.annualPerMonth(formatCurrency(annualPerMonth))}</p>
                         )}
-                        {billingPeriod === 'monthly' && <div className="mb-3" />}
+                        {(billingPeriod === 'monthly' || storePrice) && <div className="mb-3" />}
                         
                         {plan.trial && (
                           <div className={cn("mb-4 px-2 py-1 text-[10px] font-bold rounded-md uppercase tracking-wider text-center", theme.bg, theme.text)}>
@@ -5031,7 +5122,7 @@ function AppContent() {
                               : t.subscribe}
                         </button>
 
-                        {userProfile?.subscription !== plan.id && (
+                        {userProfile?.subscription !== plan.id && !appleBilling && (
                           <div className="mt-3 text-center">
                             <button
                               onClick={() => handleSubscribe(plan.id, true)}
@@ -5052,7 +5143,28 @@ function AppContent() {
                     })}
                   </div>
 
-                  {foundingOffer && (
+                  {appleBilling && (
+                    <div className="mt-6 text-center space-y-3">
+                      <button
+                        onClick={handleRestorePurchases}
+                        disabled={isCheckoutLoading}
+                        className="text-sm font-semibold text-gray-700 underline underline-offset-2"
+                      >
+                        {language === 'es' ? 'Restaurar compras' : 'Restore Purchases'}
+                      </button>
+                      <p className="text-[11px] leading-snug text-gray-400 max-w-xl mx-auto">
+                        {language === 'es'
+                          ? 'El pago se carga a tu cuenta de Apple al confirmar. La suscripción se renueva automáticamente salvo que la canceles al menos 24 horas antes del fin del período. Adminístrala en Ajustes de tu cuenta de Apple.'
+                          : 'Payment is charged to your Apple ID at confirmation. The subscription renews automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel it in your Apple ID settings.'}
+                        {' '}
+                        <a href="https://mango.isaac-trinidad.work/terms.html" target="_blank" rel="noopener noreferrer" className="underline">{language === 'es' ? 'Términos' : 'Terms of Use'}</a>
+                        {' · '}
+                        <a href="https://mango.isaac-trinidad.work/privacy.html" target="_blank" rel="noopener noreferrer" className="underline">{language === 'es' ? 'Privacidad' : 'Privacy Policy'}</a>
+                      </p>
+                    </div>
+                  )}
+
+                  {foundingOffer && !appleBilling && (
                     <FoundingOfferBanner
                       status={foundingOffer}
                       t={t}
@@ -5065,6 +5177,7 @@ function AppContent() {
                     />
                   )}
 
+                  {!appleBilling && (<>
                   <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <input
                       value={promoCodeInput}
@@ -5113,6 +5226,7 @@ function AppContent() {
                     )}
                   </div>
                   {promoError && <p className="mt-2 text-xs text-red-500">{promoError}</p>}
+                  </>)}
 
                   {myReferralCode && myReferralLink && (
                     <div className="mt-6 p-6 rounded-2xl border border-gray-100 bg-gray-50">
