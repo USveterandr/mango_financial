@@ -51,6 +51,7 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                         .enableOneTimeProducts()
                         .build()
                 )
+                .enableAutoServiceReconnection()
                 .build();
         }
 
@@ -98,6 +99,7 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                         .enableOneTimeProducts()
                         .build()
                 )
+                .enableAutoServiceReconnection()
                 .build();
         }
 
@@ -155,12 +157,13 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                 .setProductList(productList)
                 .build();
 
-            billingClient.queryProductDetailsAsync(params, (billingResult, productDetailsList) -> {
+            billingClient.queryProductDetailsAsync(params, (billingResult, queryResult) -> {
                 if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                     call.reject("Failed to query subscriptions: " + billingResult.getDebugMessage());
                     return;
                 }
 
+                List<ProductDetails> productDetailsList = queryResult != null ? queryResult.getProductDetailsList() : null;
                 JSArray products = new JSArray();
                 if (productDetailsList != null) {
                     for (ProductDetails details : productDetailsList) {
@@ -222,7 +225,8 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                 )
                 .build();
 
-            billingClient.queryProductDetailsAsync(params, (billingResult, productDetailsList) -> {
+            billingClient.queryProductDetailsAsync(params, (billingResult, queryResult) -> {
+                List<ProductDetails> productDetailsList = queryResult != null ? queryResult.getProductDetailsList() : null;
                 if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK
                         || productDetailsList == null
                         || productDetailsList.isEmpty()) {
