@@ -47,6 +47,10 @@ const TaxCalculator = lazy(() => import('./features/universal/components/TaxCalc
 const Generator1099 = lazy(() => import('./features/universal/components/Generator1099').then(m => ({ default: m.Generator1099 })));
 const AuditPrep = lazy(() => import('./features/universal/components/AuditPrep').then(m => ({ default: m.AuditPrep })));
 const MoneyToolsHub = lazy(() => import('./features/money-tools/MoneyToolsHub').then(m => ({ default: m.MoneyToolsHub })));
+import { SpendingPulseCard } from './features/insights/SpendingPulseCard';
+import { SavingsGoalsCard } from './features/insights/SavingsGoalsCard';
+import { crossedBudgetThreshold } from './features/insights/insightsMath';
+import { loadNotificationPrefs, saveNotificationPrefs, type NotificationPrefs } from './features/insights/notificationPrefs';
 
 
 import { 
@@ -340,6 +344,22 @@ function mango12BannerVisible(status: FoundingOfferStatus | null): boolean {
 
 // Compact trial countdown ("2d 5h", "5h 12m", "12m"), or null when there is
 // no trial running. Ticks with the `now` state in App.
+// A row of the Supabase goals table, as the app's Goal shape.
+function mapGoalRow(row: any): Goal {
+  const target = Number(row.target_amount) || 0;
+  const current = Number(row.current_amount) || 0;
+  return {
+    id: String(row.id),
+    name: String(row.name || ''),
+    targetAmount: target,
+    currentAmount: current,
+    target_amount: target,
+    current_amount: current,
+    deadline: row.deadline || undefined,
+    type: 'savings',
+  };
+}
+
 function trialRemainingText(trialEndsAt: string | null | undefined, nowMs: number): string | null {
   if (!trialEndsAt) return null;
   const ms = new Date(trialEndsAt).getTime() - nowMs;
@@ -788,11 +808,51 @@ function AppContent() {
     typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
   );
   const resolvedTheme: 'light' | 'dark' = themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
-  const [goals, setGoals] = useState<Goal[]>([
-    { id: '1', name: 'Emergency Fund', targetAmount: 10000, currentAmount: 3200, target_amount: 10000, current_amount: 3200, type: 'emergency' },
-    { id: '2', name: 'House Down Payment', targetAmount: 50000, currentAmount: 15000, target_amount: 50000, current_amount: 15000, type: 'savings' },
-    { id: '3', name: 'Credit Card Debt', targetAmount: 5000, currentAmount: 2500, target_amount: 5000, current_amount: 2500, type: 'debt' },
-  ]);
+  // Savings goals, saved in the Supabase goals table.
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
+  const [budgetAlert, setBudgetAlert] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!budgetAlert) return;
+    const id = window.setTimeout(() => setBudgetAlert(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [budgetAlert]);
+
+  const handleNotificationPrefsChange = (updates: Partial<NotificationPrefs>) => {
+    setNotificationPrefs(prev => {
+      const next = { ...prev, ...updates };
+      saveNotificationPrefs(next);
+      return next;
+    });
+  };
+
+  const handleAddGoal = async (goal: { name: string; targetAmount: number; deadline?: string | null }) => {
+    if (!user) return;
+    const saved = await db.insertGoal({ user_id: user.id, name: goal.name, target_amount: goal.targetAmount, deadline: goal.deadline || null });
+    if (!saved) {
+      setLimitWarning(language === 'es' ? 'No se pudo guardar la meta. Inténtalo de nuevo.' : "This goal couldn't be saved. Try again.");
+      return;
+    }
+    setGoals(prev => [...prev, mapGoalRow(saved)]);
+  };
+
+  const handleUpdateGoalAmount = async (id: string, currentAmount: number) => {
+    const before = goals;
+    setGoals(prev => prev.map(g => (g.id === id ? { ...g, currentAmount, current_amount: currentAmount } : g)));
+    const saved = await db.updateGoal(id, { current_amount: currentAmount, completed: false });
+    if (!saved) {
+      setGoals(before);
+      setLimitWarning(language === 'es' ? 'No se pudo actualizar la meta.' : "This goal couldn't be updated. Try again.");
+    }
+  };
+
+  const handleDeleteGoal = async (id: string) => {
+    const before = goals;
+    setGoals(prev => prev.filter(g => g.id !== id));
+    const ok = await db.deleteGoal(id);
+    if (!ok) setGoals(before);
+  };
 
   const handleUpdateGoal = async (id: string, updates: Partial<Goal>) => {
     setGoals(prev => prev.map(g => g.id === id ? { ...g, ...updates } : g));
@@ -836,6 +896,7 @@ function AppContent() {
       setIsFetching(false);
       setTransactions([]);
       setCategories([]);
+      setGoals([]);
       setUserProfile(null);
     }
   }, [isAuthReady, user, language]);
@@ -1079,12 +1140,14 @@ function AppContent() {
 
     try {
       // Fetch profile, categories, and transactions in parallel for faster startup
-      const [profileDoc, cats, initialTxData, remoteSubs] = await Promise.all([
+      const [profileDoc, cats, initialTxData, remoteSubs, goalRows] = await Promise.all([
         db.getUserProfile(user.id),
         db.getCategories(user.id),
         db.getTransactions(user.id),
         db.getSubscriptions(user.id),
+        db.getGoals(user.id),
       ]);
+      setGoals(goalRows.map(mapGoalRow));
 
       if (Array.isArray(remoteSubs)) {
         try {
@@ -1596,7 +1659,30 @@ function AppContent() {
         );
         return false;
       }
-      
+
+      // Budget alert: tell the person when this expense takes its category past 80% or 100% of this month's budget.
+      if (notificationPrefs.budgetAlerts && finalCategory !== 'Income' && finalCategory !== 'Ingresos') {
+        const cat = categories.find(c => c.name === finalCategory);
+        const txMonth = transactionDate.slice(0, 7);
+        if (cat && Number(cat.budget) > 0 && finalCurrency === (currency || 'USD').toUpperCase() && txMonth === localTodayISO().slice(0, 7)) {
+          const spentBefore = transactions
+            .filter(tx => tx.category === finalCategory && (tx.currency || currency || 'USD').toUpperCase() === finalCurrency && toDateKey(tx.date).slice(0, 7) === txMonth)
+            .reduce((sum, tx) => sum + Math.abs(Number(tx.amount) || 0), 0);
+          const crossed = crossedBudgetThreshold(spentBefore, parsedAmount, Number(cat.budget));
+          if (crossed) {
+            setBudgetAlert(
+              language === 'es'
+                ? crossed === 100
+                  ? `Llegaste al límite de ${cat.name} este mes.`
+                  : `Ya usaste el 80% del presupuesto de ${cat.name} este mes.`
+                : crossed === 100
+                  ? `You've reached your ${cat.name} budget for this month.`
+                  : `You've used 80% of your ${cat.name} budget this month.`
+            );
+          }
+        }
+      }
+
       // Award XP bounty and trigger confetti for completed Manual Mission quests
       if (description.includes('Manual Mission') && userProfile) {
         await updateProfile({ xp: (userProfile.xp || 0) + 15 });
@@ -2233,6 +2319,22 @@ function AppContent() {
   // Upgrade warning shown when someone opens a feature their plan doesn't include
   const [upgradePrompt, setUpgradePrompt] = useState<{ feature: string; plan?: string } | null>(null);
 
+  // Mango AI features on the dashboard (Spending Pulse report, goal suggestions)
+  // share the plan's monthly AI insight allowance.
+  const aiFeatureAllowed = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights).allowed;
+  const openAiUpgrade = () => {
+    const check = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights);
+    // A paid plan that used up this month's AI allowance gets the limit note, not "upgrade to unlock".
+    if (check.limit && check.limit > 0) setLimitWarning(t.limitReached('AI insights', check.limit));
+    else setUpgradePrompt({ feature: 'Mango AI', plan: 'solo' });
+  };
+  const countAiUse = () => setMonthlyUsage(prev => ({ ...prev, aiInsights: prev.aiInsights + 1 }));
+  // Weekly pulse and goals compare amounts, so they use the main currency only.
+  const primaryCurrencyTransactions = useMemo(() => {
+    const main = (currency || 'USD').toUpperCase();
+    return transactions.filter(tx => (tx.currency || main).toUpperCase() === main);
+  }, [transactions, currency]);
+
   const planDisplayName = (plan?: string) => {
     const key = (plan || '').replace('+', '').trim().toLowerCase();
     const names: Record<string, string> = {
@@ -2571,6 +2673,26 @@ function AppContent() {
         )}
       </AnimatePresence>
 
+      {/* Budget alert toast */}
+      <AnimatePresence>
+        {budgetAlert && !limitWarning && (
+          <motion.div
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 50 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 50 }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 mb-[env(safe-area-inset-bottom)] z-[200] bg-slate-900 dark:bg-slate-800 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 w-[calc(100vw-2rem)] max-w-md"
+          >
+            <ShieldAlert size={20} className="shrink-0 text-amber-400" />
+            <span className="font-bold text-sm flex-1">{budgetAlert}</span>
+            <button onClick={() => setBudgetAlert(null)} aria-label="Dismiss" className="min-w-[32px] min-h-[32px] flex items-center justify-center hover:bg-white/20 rounded-full shrink-0">
+              <X size={16} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Subscription Success Toast */}
       <AnimatePresence>
         {subscriptionSuccess && (
@@ -2867,10 +2989,36 @@ function AppContent() {
               <span className="w-12 h-12 shrink-0 rounded-2xl bg-emerald-600 text-white flex items-center justify-center"><Wallet size={22} /></span>
               <span className="flex-1 min-w-0">
                 <span className="block font-bold text-gray-900 dark:text-slate-100">Money Tools</span>
-                <span className="block text-xs text-gray-500 dark:text-slate-400 truncate">9 tools: debt payoff, leak detector, savings autopilot and more</span>
+                <span className="block text-xs text-gray-500 dark:text-slate-400 truncate">10 tools: what-if scenarios, debt payoff, leak detector and more</span>
               </span>
               <ChevronRight size={20} className="text-gray-400 shrink-0" />
             </button>
+
+            {/* Weekly Spending Pulse and savings goals (Mango AI) */}
+            <div className="grid gap-3 sm:gap-4 lg:grid-cols-2 items-start">
+              <SpendingPulseCard
+                transactions={primaryCurrencyTransactions}
+                categories={categories}
+                currencySymbol={currencySymbol}
+                language={language}
+                aiAllowed={aiFeatureAllowed}
+                onUpgrade={openAiUpgrade}
+                onAiUsed={countAiUse}
+                remindWeekly={notificationPrefs.weeklyPulse}
+              />
+              <SavingsGoalsCard
+                goals={goals}
+                transactions={primaryCurrencyTransactions}
+                currencySymbol={currencySymbol}
+                language={language}
+                aiAllowed={aiFeatureAllowed}
+                onUpgrade={openAiUpgrade}
+                onAiUsed={countAiUse}
+                onAddGoal={handleAddGoal}
+                onUpdateGoalAmount={handleUpdateGoalAmount}
+                onDeleteGoal={handleDeleteGoal}
+              />
+            </div>
 
             {/* 📊 KEY METRICS (Compact) */}
             <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
@@ -4802,6 +4950,8 @@ function AppContent() {
         onClose={() => setIsPreferencesOpen(false)}
         value={{ country, currency, numberFormat, language, themeMode, profession: userProfile?.profession || 'eco' }}
         onChange={handlePreferencesChange}
+        notifications={notificationPrefs}
+        onNotificationsChange={handleNotificationPrefsChange}
       />
 
       {/* After a "reset password" email link */}

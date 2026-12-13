@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, X, TrendingDown, Droplets, PieChart, PiggyBank, Hourglass, Megaphone, Layers, Handshake, Rocket } from 'lucide-react';
+import { ArrowLeft, X, TrendingDown, Droplets, PieChart, PiggyBank, Hourglass, Megaphone, Layers, Handshake, Rocket, SlidersHorizontal } from 'lucide-react';
 import { DebtPayoffPlanner } from './DebtPayoffPlanner';
 import { ExpenseLeakDetector } from './ExpenseLeakDetector';
 import { ClarityDashboard } from './ClarityDashboard';
@@ -8,9 +8,11 @@ import { ImpulseBuyBlocker } from './ImpulseBuyBlocker';
 import { LoudBudgetPlanner } from './LoudBudgetPlanner';
 import { IncomeStreamMapper } from './IncomeStreamMapper';
 import { AiCoach, COACHES } from './AiCoach';
+import { WhatIfScenarios } from './WhatIfScenarios';
 import type { MoneyToolProps } from './ui';
 
 export type MoneyToolId =
+  | 'whatIf'
   | 'debt'
   | 'leaks'
   | 'clarity'
@@ -22,6 +24,7 @@ export type MoneyToolId =
   | 'sideHustle';
 
 export const MONEY_TOOLS: { id: MoneyToolId; name: string; blurb: string; icon: React.ElementType; ai?: boolean }[] = [
+  { id: 'whatIf', name: 'What-If Scenarios', blurb: 'See your money a year out if something changes', icon: SlidersHorizontal, ai: true },
   { id: 'debt', name: 'Debt Payoff Planner', blurb: 'Snowball, avalanche or hybrid, side by side', icon: TrendingDown },
   { id: 'leaks', name: 'Expense Leak Detector', blurb: 'Subscriptions, fees and spending creep', icon: Droplets },
   { id: 'clarity', name: 'Clarity Dashboard', blurb: 'Where it goes, trends, goals, fees', icon: PieChart },
@@ -35,6 +38,7 @@ export const MONEY_TOOLS: { id: MoneyToolId; name: string; blurb: string; icon: 
 
 function ToolBody({ id, ...props }: MoneyToolProps & { id: MoneyToolId }) {
   switch (id) {
+    case 'whatIf': return <WhatIfScenarios {...props} />;
     case 'debt': return <DebtPayoffPlanner {...props} />;
     case 'leaks': return <ExpenseLeakDetector {...props} />;
     case 'clarity': return <ClarityDashboard {...props} />;

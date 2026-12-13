@@ -704,6 +704,50 @@ interface Employee {
   updated_at?: string;
 }
 
+export async function getGoals(userId: string) {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('goals')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: true });
+  if (error) {
+    console.error('Error loading goals:', error);
+    return [];
+  }
+  return data || [];
+}
+
+export async function insertGoal(goal: {
+  user_id: string;
+  name: string;
+  target_amount: number;
+  current_amount?: number;
+  deadline?: string | null;
+}) {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('goals')
+    .insert({ current_amount: 0, ...goal })
+    .select()
+    .single();
+  if (error) {
+    console.error('Error saving goal:', error);
+    return null;
+  }
+  return data;
+}
+
+export async function deleteGoal(goalId: string) {
+  if (!supabase) return false;
+  const { error } = await supabase.from('goals').delete().eq('id', goalId);
+  if (error) {
+    console.error('Error deleting goal:', error);
+    return false;
+  }
+  return true;
+}
+
 export async function updateGoal(goalId: string, updates: Record<string, any>) {
   if (!supabase) return null;
   updates.updated_at = new Date().toISOString();
