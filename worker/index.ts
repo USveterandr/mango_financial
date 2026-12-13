@@ -1456,6 +1456,8 @@ interface AdminProfileRow {
   subscription: string;
   subscription_status: string | null;
   created_at: string;
+  last_seen_at?: string | null;
+  stripe_subscription_id?: string | null;
 }
 
 async function fetchAdminData(db: SupabaseClient): Promise<{
@@ -1481,12 +1483,20 @@ async function fetchAdminData(db: SupabaseClient): Promise<{
   let from = 0;
   const PAGE = 1000;
   for (;;) {
-    const { data, error } = await db
+    // last_seen_at comes from migration 20261213000001; until it is applied,
+    // fall back to the columns every database has.
+    let { data, error }: { data: any[] | null; error: { message?: string } | null } = await db
       .from('user_profiles')
-      .select('id, subscription, subscription_status, created_at')
+      .select('id, subscription, subscription_status, created_at, last_seen_at')
       .range(from, from + PAGE - 1);
+    if (error && /last_seen_at/.test(error.message || '')) {
+      ({ data, error } = await db
+        .from('user_profiles')
+        .select('id, subscription, subscription_status, created_at')
+        .range(from, from + PAGE - 1));
+    }
     if (error) throw new Error(`Could not list profiles: ${error.message}`);
-    profiles.push(...((data ?? []) as Array<{ id: string; subscription: string; subscription_status: string | null; created_at: string }>));
+    profiles.push(...((data ?? []) as AdminProfileRow[]));
     if (!data || data.length < PAGE || from >= 9000) break;
     from += PAGE;
   }
@@ -1543,6 +1553,8 @@ export interface AdminUserRow {
   status: string;
   signupDate: string | null;
   lastSignIn: string | null;
+  /** Last time the app was open (heartbeat every few minutes), or null. */
+  lastSeen: string | null;
   deleted: boolean;
 }
 
@@ -1578,6 +1590,7 @@ async function handleAdminUsers(request: Request, _env: Env, db: SupabaseClient)
       status: p?.subscription_status || 'none',
       signupDate: u.created_at || null,
       lastSignIn: u.last_sign_in_at ?? null,
+      lastSeen: p?.last_seen_at ?? null,
       deleted: false,
     });
   }
@@ -1590,6 +1603,7 @@ async function handleAdminUsers(request: Request, _env: Env, db: SupabaseClient)
       status: p.subscription_status || 'none',
       signupDate: p.created_at || null,
       lastSignIn: null,
+      lastSeen: null,
       deleted: true,
     });
   }
@@ -1651,6 +1665,41 @@ async function handleAdminCreateUser(request: Request, _env: Env, db: SupabaseCl
     return json({ error: 'The account was created but its profile could not be saved. Please try again.' }, 500);
   }
   return json({ ok: true, userId, email, plan });
+}
+
+// Change a user's plan by hand (comp or downgrade). Refused for accounts
+// that pay through Stripe or Apple, since their billing would overwrite the
+// change on the next webhook; those are changed in Stripe or App Store
+// Connect instead. Admin accounts are always left on Enterprise.
+async function handleAdminUpdatePlan(request: Request, _env: Env, db: SupabaseClient): Promise<Response> {
+  const body = await readJson(request);
+  const userId = typeof body?.userId === 'string' ? body.userId.trim() : '';
+  const plan = typeof body?.plan === 'string' ? body.plan : '';
+  if (!userId) return json({ error: 'Pick a user.' }, 400);
+  if (!ADMIN_PLANS.has(plan)) return json({ error: 'Pick a plan.' }, 400);
+  const { data: target } = await db.auth.admin.getUserById(userId);
+  if (target?.user?.email && isAdminEmail(target.user.email)) {
+    return json({ error: 'Admin accounts always stay on Enterprise.' }, 400);
+  }
+  const { data: rows, error: readError } = await db
+    .from('user_profiles')
+    .select('stripe_subscription_id, subscription_status')
+    .eq('id', userId);
+  if (readError) return json({ error: 'Could not read that user. Please try again.' }, 500);
+  if (!rows?.length) return json({ error: 'That user has no profile yet.' }, 404);
+  const row = rows[0] as { stripe_subscription_id: string | null; subscription_status: string | null };
+  if (row.stripe_subscription_id && LIVE_STATUSES.has(row.subscription_status || '')) {
+    return json({ error: 'This user pays through Stripe. Change or cancel their plan in Stripe instead.' }, 409);
+  }
+  const { error } = await db
+    .from('user_profiles')
+    .update({ subscription: plan, subscription_status: plan === 'free' ? null : 'active', is_early_bird: plan === 'early-bird' })
+    .eq('id', userId);
+  if (error) {
+    console.error('Admin update-plan failed', error.message);
+    return json({ error: 'Could not change the plan. Please try again.' }, 500);
+  }
+  return json({ ok: true, userId, plan });
 }
 
 // Delete an account: cancel any live Stripe subscription first, so a
@@ -1791,6 +1840,9 @@ export default {
         case '/api/admin/create-user':
           if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
           return await handleAdminCreateUser(request, env, db);
+        case '/api/admin/update-plan':
+          if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
+          return await handleAdminUpdatePlan(request, env, db);
         case '/api/admin/delete-user':
           if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
           return await handleAdminDeleteUser(request, env, db);

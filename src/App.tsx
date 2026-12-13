@@ -35,6 +35,7 @@ const TutorialWizard = lazy(() => import('./components/onboarding/TutorialWizard
 import { ContextualHelp } from './components/ui/ContextualHelp';
 import { LuxuryMenu } from './components/ui/LuxuryMenu';
 import { InstallAppButton } from './components/InstallAppButton';
+import { InstallGate } from './components/InstallGate';
 import { Header } from './components/Header';
 import { ProfileAvatarUpload } from './components/settings/ProfileAvatarUpload';
 const VendorNegotiator = lazy(() => import('./features/entrepreneur/components/VendorNegotiator').then(m => ({ default: m.VendorNegotiator })));
@@ -51,6 +52,18 @@ import { SpendingPulseCard } from './features/insights/SpendingPulseCard';
 import { SavingsGoalsCard } from './features/insights/SavingsGoalsCard';
 import { crossedBudgetThreshold } from './features/insights/insightsMath';
 import { loadNotificationPrefs, saveNotificationPrefs, type NotificationPrefs } from './features/insights/notificationPrefs';
+import { HealthAndWealthStrip } from './features/wealth/HealthAndWealthStrip';
+import { loadNetWorthItems } from './features/wealth/netWorthStore';
+import { resetAllData } from './features/wealth/reports';
+import type { NetWorthItem } from './features/wealth/wealthMath';
+import { getUsdRates } from './lib/fxRates';
+import { supabase as supabaseClient } from './lib/supabase-auth';
+const WealthHub = lazy(() => import('./features/wealth/WealthHub').then(m => ({ default: m.WealthHub })));
+const PlanHub = lazy(() => import('./features/wealth/PlanHub').then(m => ({ default: m.PlanHub })));
+
+// Plan order for features from the Financial Operating System spec:
+// 0 free, 1 Solo/Early Bird, 2 Family, 3 Startup, 4 Enterprise.
+const PLAN_RANK: Record<string, number> = { free: 0, 'early-bird': 1, solo: 1, family: 2, startup: 3, enterprise: 4 };
 
 
 import { 
@@ -769,6 +782,10 @@ function AppContent() {
   const [isFridayMeetingOpen, setIsFridayMeetingOpen] = useState(false);
   const [isTaxCalculatorOpen, setIsTaxCalculatorOpen] = useState(false);
   const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
+  const [netWorthItems, setNetWorthItems] = useState<NetWorthItem[]>([]);
+  const [fxRates, setFxRates] = useState<Record<string, number> | null>(null);
+  const [isWealthOpen, setIsWealthOpen] = useState(false);
+  const [planHubTab, setPlanHubTab] = useState<'budgets' | 'calendar' | 'cashflow' | 'report' | null>(null);
   const [activePropelModal, setActivePropelModal] = useState<'taxVault' | 'roundUps' | 'cashflowProphet' | 'familyHub' | null>(null);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
@@ -818,6 +835,27 @@ function AppContent() {
     const id = window.setTimeout(() => setBudgetAlert(null), 6000);
     return () => window.clearTimeout(id);
   }, [budgetAlert]);
+
+  // Presence for the admin dashboard: stamp last_seen_at while the app is open.
+  useEffect(() => {
+    if (!user || !supabaseClient) return;
+    let stopped = false;
+    const beat = () => {
+      if (stopped || document.visibilityState !== 'visible') return;
+      supabaseClient!.from('user_profiles').update({ last_seen_at: new Date().toISOString() }).eq('id', user.id).then(({ error }) => {
+        // Before migration 20261213000001 the column doesn't exist; stop trying.
+        if (error && /last_seen_at/.test(error.message || '')) stopped = true;
+      });
+    };
+    beat();
+    const id = window.setInterval(beat, 2 * 60 * 1000);
+    document.addEventListener('visibilitychange', beat);
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', beat);
+    };
+  }, [user]);
 
   const handleNotificationPrefsChange = (updates: Partial<NotificationPrefs>) => {
     setNotificationPrefs(prev => {
@@ -1148,6 +1186,8 @@ function AppContent() {
         db.getGoals(user.id),
       ]);
       setGoals(goalRows.map(mapGoalRow));
+      loadNetWorthItems(user.id).then(setNetWorthItems).catch(err => console.error('Net worth load failed', err));
+      getUsdRates().then(r => setFxRates(r?.rates ?? null));
 
       if (Array.isArray(remoteSubs)) {
         try {
@@ -2319,6 +2359,30 @@ function AppContent() {
   // Upgrade warning shown when someone opens a feature their plan doesn't include
   const [upgradePrompt, setUpgradePrompt] = useState<{ feature: string; plan?: string } | null>(null);
 
+  const planRank = PLAN_RANK[userProfile?.subscription || 'free'] ?? 0;
+  const handleNamedUpgrade = (feature: string, plan: string) => setUpgradePrompt({ feature, plan });
+
+  // One-click budget changes from Budget and planning.
+  const handleSetBudget = async (categoryId: string, monthly: number) => {
+    const before = categories;
+    setCategories(prev => {
+      const next = prev.map(c => (c.id === categoryId ? { ...c, budget: monthly } : c));
+      if (user) localStorage.setItem(`categories_${user.id}`, JSON.stringify(next));
+      return next;
+    });
+    const saved = await db.updateCategoryBudget(categoryId, monthly);
+    if (!saved) {
+      setCategories(before);
+      setLimitWarning(language === 'es' ? 'No se pudo guardar el presupuesto.' : "This budget couldn't be saved. Try again.");
+    }
+  };
+
+  const handleResetData = async () => {
+    if (!user) return;
+    await resetAllData(user.id);
+    window.location.reload();
+  };
+
   // Mango AI features on the dashboard (Spending Pulse report, goal suggestions)
   // share the plan's monthly AI insight allowance.
   const aiFeatureAllowed = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights).allowed;
@@ -2993,6 +3057,20 @@ function AppContent() {
               </span>
               <ChevronRight size={20} className="text-gray-400 shrink-0" />
             </button>
+
+            {/* Financial health, net worth, budget and planning */}
+            <HealthAndWealthStrip
+              transactions={primaryCurrencyTransactions}
+              categories={categories}
+              netWorthItems={netWorthItems}
+              cashBalance={totalBalance}
+              currency={currency || 'USD'}
+              currencySymbol={currencySymbol}
+              rates={fxRates}
+              planRank={planRank}
+              onOpenWealth={() => setIsWealthOpen(true)}
+              onOpenPlan={(tab) => setPlanHubTab(tab || 'budgets')}
+            />
 
             {/* Weekly Spending Pulse and savings goals (Mango AI) */}
             <div className="grid gap-3 sm:gap-4 lg:grid-cols-2 items-start">
@@ -4952,6 +5030,7 @@ function AppContent() {
         onChange={handlePreferencesChange}
         notifications={notificationPrefs}
         onNotificationsChange={handleNotificationPrefsChange}
+        onResetData={user ? handleResetData : undefined}
       />
 
       {/* After a "reset password" email link */}
@@ -5571,6 +5650,41 @@ function AppContent() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Phones in a mobile browser: install Mango first (skippable) */}
+      {user && <InstallGate strings={t.install} language={language} />}
+
+      {/* Wealth: net worth, portfolio, retirement, stock options */}
+      {isWealthOpen && user && (
+        <Suspense fallback={null}>
+          <WealthHub
+            userId={user.id}
+            currency={currency || 'USD'}
+            currencySymbol={currencySymbol}
+            planRank={planRank}
+            onClose={() => setIsWealthOpen(false)}
+            onUpgrade={(feature, plan) => { setIsWealthOpen(false); handleNamedUpgrade(feature, plan); }}
+            onItemsChange={setNetWorthItems}
+          />
+        </Suspense>
+      )}
+
+      {/* Budget and planning: budgets, calendar, cash flow, report card */}
+      {planHubTab && (
+        <Suspense fallback={null}>
+          <PlanHub
+            transactions={primaryCurrencyTransactions}
+            categories={categories}
+            currency={currency || 'USD'}
+            currencySymbol={currencySymbol}
+            planRank={planRank}
+            initialTab={planHubTab}
+            onClose={() => setPlanHubTab(null)}
+            onUpgrade={(feature, plan) => { setPlanHubTab(null); handleNamedUpgrade(feature, plan); }}
+            onSetBudget={handleSetBudget}
+          />
+        </Suspense>
       )}
 
       {/* Money Tools */}

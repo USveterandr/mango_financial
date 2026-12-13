@@ -27,6 +27,7 @@ export interface AdminUserRow {
   status: string;
   signupDate: string | null;
   lastSignIn: string | null;
+  lastSeen?: string | null;
   deleted: boolean;
 }
 
@@ -72,4 +73,17 @@ export async function adminCreateUser(input: {
 
 export async function adminDeleteUser(userId: string): Promise<{ ok: boolean; deleted: string }> {
   return apiPost('/api/admin/delete-user', { userId });
+}
+
+export async function adminUpdatePlan(userId: string, plan: string): Promise<{ ok: boolean; userId: string; plan: string }> {
+  return apiPost('/api/admin/update-plan', { userId, plan });
+}
+
+/** Online = the app was open in the last 5 minutes (it checks in every 2). */
+export function presenceOf(lastSeen: string | null | undefined, now = Date.now()): 'online' | 'recent' | 'offline' {
+  if (!lastSeen) return 'offline';
+  const age = now - new Date(lastSeen).getTime();
+  if (age < 5 * 60 * 1000) return 'online';
+  if (age < 24 * 60 * 60 * 1000) return 'recent';
+  return 'offline';
 }
