@@ -40,6 +40,9 @@ export interface UserProfile {
   xp?: number;
   // Stripe subscription state (user_profiles.subscription_status), e.g. trialing.
   subscriptionStatus?: string | null;
+  // Which store bills the paid plan: 'apple' (iPhone in-app purchase) or
+  // 'stripe'/null (web). user_profiles.billing_provider, set by the server.
+  billingProvider?: string | null;
 }
 
 export interface Goal {

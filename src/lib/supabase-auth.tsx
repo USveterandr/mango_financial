@@ -1,5 +1,6 @@
 import React from 'react';
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import { emailRedirectUrl, isNativeApp, nativeOAuthSignIn } from './native-auth';
 
 // Mango's own Supabase project. Set both in .env (local) or your host's
 // environment settings. See docs/BACKEND_SETUP.md.
@@ -31,6 +32,8 @@ interface AuthContextType {
   signUp: (email: string, password: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  /** Sign in with Apple. Required by the App Store wherever Google sign-in is offered. */
+  signInWithApple: () => Promise<void>;
   signOut: () => Promise<void>;
   /** Emails a link that lets the user choose a new password. */
   sendPasswordReset: (email: string) => Promise<void>;
@@ -153,7 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const clearAuthError = React.useCallback(() => setAuthError(null), []);
 
   const signUp = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signUp({ email, password });
+    const { error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: emailRedirectUrl() } });
     if (error) throw error;
   };
 
@@ -163,6 +166,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async () => {
+    if (isNativeApp()) {
+      await nativeOAuthSignIn(supabase, 'google', { access_type: 'offline', prompt: 'consent' });
+      return;
+    }
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -176,9 +183,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
   };
 
+  const signInWithApple = async () => {
+    if (isNativeApp()) {
+      await nativeOAuthSignIn(supabase, 'apple');
+      return;
+    }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'apple',
+      options: { redirectTo: `${window.location.origin}/` },
+    });
+    if (error) throw error;
+  };
+
   const sendPasswordReset = async (email: string) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/`,
+      redirectTo: emailRedirectUrl(),
     });
     if (error) throw error;
   };
@@ -195,7 +214,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, isCallback, authError, clearAuthError, signUp, signIn, signInWithGoogle, signOut, sendPasswordReset, isPasswordRecovery, updatePassword }}>
+    <AuthContext.Provider value={{ user, isLoading, isCallback, authError, clearAuthError, signUp, signIn, signInWithGoogle, signInWithApple, signOut, sendPasswordReset, isPasswordRecovery, updatePassword }}>
       {children}
     </AuthContext.Provider>
   );
