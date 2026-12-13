@@ -12,6 +12,7 @@ import { localTodayISO, toLocalNoonISO, toDateKey, formatTxDate, parseLocalDate 
 import { downloadCsv } from './lib/csv';
 import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from './lib/api';
+import { isNativeAndroid, purchaseWithGooglePlay, restoreGooglePlayPurchases, openGooglePlaySubscriptions } from './lib/play-billing';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { parseScanResult } from './lib/receipt-parse';
 import { classifyTransaction } from './lib/categorize';
@@ -1432,13 +1433,29 @@ function AppContent() {
     }
   };
 
-  // Stripe checkout - redirects user to Stripe payment page
+  // Native Android uses Google Play Billing; web uses Stripe Checkout.
   const handleSubscribe = async (planId: string, noCard = false) => {
     if (!user || planId === 'free' || planId === userProfile?.subscription) return;
-    
+
     setIsCheckoutLoading(true);
     setLimitWarning(null);
     try {
+      if (isNativeAndroid()) {
+        const purchase = await purchaseWithGooglePlay(planId, billingPeriod, user.id);
+        const verified = await apiPost<{ ok: boolean; plan: string; status: string }>('/api/google-play/verify', {
+          purchaseToken: purchase.purchaseToken,
+          productId: purchase.productId,
+          orderId: purchase.orderId,
+        });
+        if (verified.plan) {
+          setUserProfile((prev) =>
+            prev ? { ...prev, subscription: verified.plan as any } : prev
+          );
+        }
+        setIsPricingModalOpen(false);
+        return;
+      }
+
       const referralCode = localStorage.getItem('mango_referral') || undefined;
       const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId, noCard, billingPeriod, promoCode: appliedPromo || undefined, referralCode });
       if (data.url) {
@@ -1447,6 +1464,9 @@ function AppContent() {
         setLimitWarning(t.checkoutFailed);
       }
     } catch (error: any) {
+      if (error?.code === 'USER_CANCELED' || /cancel/i.test(error?.message || '')) {
+        return;
+      }
       if (error?.status === 409) {
         // Already subscribed: change plans in Stripe's customer portal instead.
         setIsCheckoutLoading(false);
@@ -1460,9 +1480,13 @@ function AppContent() {
     }
   };
 
-  // Open Stripe customer portal for managing subscription
+  // Open Google Play subscriptions on Android or Stripe customer portal on web
   const handleManageSubscription = async () => {
     if (!user) return;
+    if (isNativeAndroid()) {
+      openGooglePlaySubscriptions();
+      return;
+    }
     setIsCheckoutLoading(true);
     try {
       const data = await apiPost<{ url?: string }>('/api/create-portal-session', {});
@@ -1474,6 +1498,37 @@ function AppContent() {
     } catch (error: any) {
       console.error('Portal error:', error);
       window.navigator.vibrate?.([100, 50, 100]);
+      setLimitWarning(error?.message || t.checkoutFailed);
+    } finally {
+      setIsCheckoutLoading(false);
+    }
+  };
+
+  const handleRestorePurchases = async () => {
+    if (!user || !isNativeAndroid()) return;
+    setIsCheckoutLoading(true);
+    setLimitWarning(null);
+    try {
+      const purchases = await restoreGooglePlayPurchases();
+      if (purchases.length === 0) {
+        setLimitWarning(
+          language === 'es'
+            ? 'No se encontraron suscripciones activas en Google Play para esta cuenta.'
+            : 'No active Google Play subscriptions were found for this account.'
+        );
+        return;
+      }
+      const verified = await apiPost<{ ok: boolean; plan: string; status: string }>('/api/google-play/verify', {
+        purchases,
+      });
+      if (verified.plan) {
+        setUserProfile((prev) =>
+          prev ? { ...prev, subscription: verified.plan as any } : prev
+        );
+        setIsPricingModalOpen(false);
+      }
+    } catch (error: any) {
+      console.error('Restore purchases error:', error);
       setLimitWarning(error?.message || t.checkoutFailed);
     } finally {
       setIsCheckoutLoading(false);
@@ -2591,7 +2646,7 @@ function AppContent() {
     return () => clearInterval(id);
   }, []);
   useEffect(() => {
-    if (!user) return;
+    if (!user || isNativeAndroid()) return;
     let cancelled = false;
     apiGet<SubscriptionInfo>('/api/subscription')
       .then((data) => { if (!cancelled) setSubscriptionInfo(data); })
@@ -5033,7 +5088,7 @@ function AppContent() {
                 </div>
 
                 <div className="p-8 overflow-y-auto custom-scrollbar">
-                  {userProfile?.subscription === 'free' && promoAvailable && mango12BannerVisible(foundingOffer) && (
+                  {!isNativeAndroid() && userProfile?.subscription === 'free' && promoAvailable && mango12BannerVisible(foundingOffer) && (
                     <motion.button
                       whileHover={{ scale: 1.01 }}
                       whileTap={{ scale: 0.99 }}
@@ -5065,7 +5120,7 @@ function AppContent() {
                       <p className="text-sm text-gray-600 mt-1">{t.trialEndedBody}</p>
                     </div>
                   )}
-                  {subscriptionInfo?.status === 'trialing' && trialCountdown && !subscriptionInfo.cancelAtPeriodEnd && (
+                  {!isNativeAndroid() && subscriptionInfo?.status === 'trialing' && trialCountdown && !subscriptionInfo.cancelAtPeriodEnd && (
                     <div className="mb-6 p-5 rounded-2xl border border-amber-200 bg-amber-50">
                       <div className="flex items-center justify-between gap-3">
                         <div>
@@ -5080,7 +5135,7 @@ function AppContent() {
                       </div>
                     </div>
                   )}
-                  {subscriptionInfo?.hasSubscription && subscriptionInfo.cancelAtPeriodEnd && (
+                  {!isNativeAndroid() && subscriptionInfo?.hasSubscription && subscriptionInfo.cancelAtPeriodEnd && (
                     <div className="mb-6 p-5 rounded-2xl border border-gray-200 bg-gray-50">
                       <div className="flex items-center justify-between gap-3">
                         <div>
@@ -5165,7 +5220,7 @@ function AppContent() {
 
                         <button
                           onClick={() => userProfile?.subscription === plan.id ? handleManageSubscription() : handleSubscribe(plan.id)}
-                          disabled={isCheckoutLoading || userProfile?.subscription === plan.id}
+                          disabled={isCheckoutLoading}
                           className={cn(
                             "w-full py-2 rounded-xl font-bold text-sm transition-all",
                             userProfile?.subscription === plan.id 
@@ -5180,7 +5235,7 @@ function AppContent() {
                               : t.subscribe}
                         </button>
 
-                        {userProfile?.subscription !== plan.id && (
+                        {!isNativeAndroid() && userProfile?.subscription !== plan.id && (
                           <div className="mt-3 text-center">
                             <button
                               onClick={() => handleSubscribe(plan.id, true)}
@@ -5201,7 +5256,30 @@ function AppContent() {
                     })}
                   </div>
 
-                  {foundingOffer && (
+                  {isNativeAndroid() && (
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={handleRestorePurchases}
+                        disabled={isCheckoutLoading}
+                        className="px-4 py-2 rounded-xl border border-gray-200 dark:border-slate-700 text-xs font-semibold text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        {language === 'es' ? 'Restaurar compras' : 'Restore Purchases'}
+                      </button>
+                      {userProfile?.subscription && userProfile.subscription !== 'free' && (
+                        <button
+                          type="button"
+                          onClick={handleManageSubscription}
+                          disabled={isCheckoutLoading}
+                          className="px-4 py-2 rounded-xl border border-gray-200 dark:border-slate-700 text-xs font-semibold text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors"
+                        >
+                          {language === 'es' ? 'Administrar en Google Play' : 'Manage in Google Play'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {!isNativeAndroid() && foundingOffer && (
                     <FoundingOfferBanner
                       status={foundingOffer}
                       t={t}
@@ -5214,54 +5292,58 @@ function AppContent() {
                     />
                   )}
 
-                  <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                    <input
-                      value={promoCodeInput}
-                      onChange={(e) => { setPromoCodeInput(e.target.value); setPromoError(null); }}
-                      placeholder={t.promoPlaceholder}
-                      disabled={!!appliedPromo || isCheckoutLoading}
-                      className="flex-1 px-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-gray-400 uppercase"
-                    />
-                    {appliedPromo ? (
-                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied(appliedPromo, PROMO_MONTHS[appliedPromo])}</span>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          const code = promoCodeInput.trim().toUpperCase();
-                          if (!(code in PROMO_MONTHS)) {
-                            setPromoError(t.promoInvalid);
-                            return;
-                          }
-                          // Offer schedule (Isaac, Nov 18): the founding
-                          // offer (MANGO5/MANGO3) runs through Dec 6 and
-                          // MANGO12 is paused Nov 19 – Dec 6, then capped
-                          // at 100 from Dec 7. The server enforces it at
-                          // checkout; this is the early, friendly error.
-                          if (code === 'MANGO12' && foundingOffer?.mango12) {
-                            if (foundingOffer.mango12.status === 'paused') {
-                              setPromoError(t.promoMango12Paused);
-                              return;
-                            }
-                            if (foundingOffer.mango12.status === 'ended') {
-                              setPromoError(t.promoMango12Ended);
-                              return;
-                            }
-                          }
-                          if ((code === 'MANGO5' || code === 'MANGO3') && foundingOffer?.phase === 'mango12') {
-                            setPromoError(t.promoFoundingEnded);
-                            return;
-                          }
-                          setAppliedPromo(code);
-                          setPromoError(null);
-                        }}
-                        disabled={isCheckoutLoading}
-                        className="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-bold"
-                      >
-                        {t.promoApply}
-                      </button>
-                    )}
-                  </div>
-                  {promoError && <p className="mt-2 text-xs text-red-500">{promoError}</p>}
+                  {!isNativeAndroid() && (
+                    <>
+                      <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          value={promoCodeInput}
+                          onChange={(e) => { setPromoCodeInput(e.target.value); setPromoError(null); }}
+                          placeholder={t.promoPlaceholder}
+                          disabled={!!appliedPromo || isCheckoutLoading}
+                          className="flex-1 px-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-gray-400 uppercase"
+                        />
+                        {appliedPromo ? (
+                          <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied(appliedPromo, PROMO_MONTHS[appliedPromo])}</span>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              const code = promoCodeInput.trim().toUpperCase();
+                              if (!(code in PROMO_MONTHS)) {
+                                setPromoError(t.promoInvalid);
+                                return;
+                              }
+                              // Offer schedule (Isaac, Nov 18): the founding
+                              // offer (MANGO5/MANGO3) runs through Dec 6 and
+                              // MANGO12 is paused Nov 19 – Dec 6, then capped
+                              // at 100 from Dec 7. The server enforces it at
+                              // checkout; this is the early, friendly error.
+                              if (code === 'MANGO12' && foundingOffer?.mango12) {
+                                if (foundingOffer.mango12.status === 'paused') {
+                                  setPromoError(t.promoMango12Paused);
+                                  return;
+                                }
+                                if (foundingOffer.mango12.status === 'ended') {
+                                  setPromoError(t.promoMango12Ended);
+                                  return;
+                                }
+                              }
+                              if ((code === 'MANGO5' || code === 'MANGO3') && foundingOffer?.phase === 'mango12') {
+                                setPromoError(t.promoFoundingEnded);
+                                return;
+                              }
+                              setAppliedPromo(code);
+                              setPromoError(null);
+                            }}
+                            disabled={isCheckoutLoading}
+                            className="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-bold"
+                          >
+                            {t.promoApply}
+                          </button>
+                        )}
+                      </div>
+                      {promoError && <p className="mt-2 text-xs text-red-500">{promoError}</p>}
+                    </>
+                  )}
 
                   {myReferralCode && myReferralLink && (
                     <div className="mt-6 p-6 rounded-2xl border border-gray-100 bg-gray-50">
