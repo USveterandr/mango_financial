@@ -2,7 +2,7 @@ import React, { Component, Suspense, lazy, useEffect, useState, useRef, useMemo,
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth } from './lib/supabase-auth';
 import { isIOSApp } from './lib/native-auth';
-import { APPLE_MANAGE_SUBSCRIPTIONS_URL, appleProductId, applePrices, buyPlanWithApple, initApplePurchases, resetApplePurchases, restoreApplePurchases, usesApplePurchases } from './lib/iap';
+import { APPLE_MANAGE_SUBSCRIPTIONS_URL, GOOGLE_MANAGE_SUBSCRIPTIONS_URL, storeProductId, storePrices, buyPlanInStore, initStorePurchases, resetStorePurchases, restoreStorePurchases, storeBilling } from './lib/iap';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
 import { getProfessionConfig } from './config/professions';
@@ -749,7 +749,9 @@ function AppContent() {
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'annual'>('monthly');
   // iPhone app: App Store prices by product id, in the shopper's currency.
   const [appStorePrices, setAppStorePrices] = useState<Record<string, string>>({});
-  const appleBilling = usesApplePurchases();
+  // Phone apps bill through their store: Apple on iPhone, Google Play on Android.
+  const appStore = storeBilling();
+  const inAppBilling = appStore !== null;
   const [referralCopied, setReferralCopied] = useState(false);
   const [referralStats, setReferralStats] = useState<ReferralStats | null>(null);
   const [foundingOffer, setFoundingOffer] = useState<FoundingOfferStatus | null>(null);
@@ -1167,23 +1169,23 @@ function AppContent() {
 
   const handleSignOut = async () => {
     try {
-      await resetApplePurchases();
+      await resetStorePurchases();
       await signOut();
     } catch (error) {
       console.error('Error signing out:', error);
     }
   };
 
-  // iPhone app: link App Store purchases to this Mango account and load prices.
+  // Phone apps: link store purchases to this Mango account and load prices.
   useEffect(() => {
-    if (!user || !appleBilling) return;
+    if (!user || !inAppBilling) return;
     let cancelled = false;
-    initApplePurchases(user.id)
-      .then(() => applePrices())
+    initStorePurchases(user.id)
+      .then(() => storePrices())
       .then((prices) => { if (!cancelled) setAppStorePrices(prices); })
       .catch((err) => console.error('In-app purchase setup failed:', err));
     return () => { cancelled = true; };
-  }, [user?.id, appleBilling]);
+  }, [user?.id, inAppBilling]);
 
   // Re-reads the plan from the server after an App Store purchase or restore.
   const refreshPlanFromServer = async () => {
@@ -1198,7 +1200,7 @@ function AppContent() {
     setIsCheckoutLoading(true);
     setLimitWarning(null);
     try {
-      await restoreApplePurchases();
+      await restoreStorePurchases();
       await refreshPlanFromServer();
     } catch (error: any) {
       console.error('Restore purchases error:', error);
@@ -1576,10 +1578,10 @@ function AppContent() {
     
     setIsCheckoutLoading(true);
     setLimitWarning(null);
-    // iPhone app: App Store rules require Apple in-app purchase, not Stripe.
-    if (appleBilling) {
+    // Phone apps: store rules require in-app purchase (Apple / Google Play), not Stripe.
+    if (inAppBilling) {
       try {
-        const outcome = await buyPlanWithApple(planId, billingPeriod);
+        const outcome = await buyPlanInStore(planId, billingPeriod);
         if (outcome === 'purchased') await refreshPlanFromServer();
       } catch (error: any) {
         console.error('In-app purchase error:', error);
@@ -1614,10 +1616,10 @@ function AppContent() {
   // Open Stripe customer portal for managing subscription
   const handleManageSubscription = async () => {
     if (!user) return;
-    // Plans bought in the App Store are changed or cancelled in Apple's settings.
-    if (userProfile?.billingProvider === 'apple') {
+    // Plans bought in a store are changed or cancelled in that store's settings.
+    if (userProfile?.billingProvider === 'apple' || userProfile?.billingProvider === 'google') {
       const { Browser } = await import('@capacitor/browser');
-      await Browser.open({ url: APPLE_MANAGE_SUBSCRIPTIONS_URL });
+      await Browser.open({ url: userProfile.billingProvider === 'google' ? GOOGLE_MANAGE_SUBSCRIPTIONS_URL : APPLE_MANAGE_SUBSCRIPTIONS_URL });
       return;
     }
     setIsCheckoutLoading(true);
@@ -5299,7 +5301,7 @@ function AppContent() {
                       // Annual price divided by 12, rounded to cents:
                       // Solo $6.98, Family $11.88, Startup $20.98, Enterprise $55.98.
                       const annualPerMonth = (parseFloat(annualPrice) / 12).toFixed(2);
-                      const storePrice = appleBilling ? appStorePrices[appleProductId(plan.id, billingPeriod)] : undefined;
+                      const storePrice = inAppBilling ? appStorePrices[storeProductId(plan.id, billingPeriod)] : undefined;
                       const displayPrice = storePrice || (billingPeriod === 'annual' ? formatCurrency(annualPrice) : formatCurrency(PLAN_PRICES[plan.id].monthly));
                       return (
                       <div 
@@ -5351,7 +5353,7 @@ function AppContent() {
                               : t.subscribe}
                         </button>
 
-                        {userProfile?.subscription !== plan.id && !appleBilling && (
+                        {userProfile?.subscription !== plan.id && !inAppBilling && (
                           <div className="mt-3 text-center">
                             <button
                               onClick={() => handleSubscribe(plan.id, true)}
@@ -5372,7 +5374,7 @@ function AppContent() {
                     })}
                   </div>
 
-                  {appleBilling && (
+                  {inAppBilling && (
                     <div className="mt-6 text-center space-y-3">
                       <button
                         onClick={handleRestorePurchases}
@@ -5382,9 +5384,13 @@ function AppContent() {
                         {language === 'es' ? 'Restaurar compras' : 'Restore Purchases'}
                       </button>
                       <p className="text-[11px] leading-snug text-gray-400 max-w-xl mx-auto">
-                        {language === 'es'
-                          ? 'El pago se carga a tu cuenta de Apple al confirmar. La suscripción se renueva automáticamente salvo que la canceles al menos 24 horas antes del fin del período. Adminístrala en Ajustes de tu cuenta de Apple.'
-                          : 'Payment is charged to your Apple ID at confirmation. The subscription renews automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel it in your Apple ID settings.'}
+                        {appStore === 'google'
+                          ? (language === 'es'
+                            ? 'El pago se carga a tu cuenta de Google Play al confirmar. La suscripción se renueva automáticamente hasta que la canceles. Adminístrala o cancélala en Google Play, en Pagos y suscripciones.'
+                            : 'Payment is charged to your Google Play account at confirmation. The subscription renews automatically until you cancel it. Manage or cancel it in Google Play under Payments & subscriptions.')
+                          : (language === 'es'
+                            ? 'El pago se carga a tu cuenta de Apple al confirmar. La suscripción se renueva automáticamente salvo que la canceles al menos 24 horas antes del fin del período. Adminístrala en Ajustes de tu cuenta de Apple.'
+                            : 'Payment is charged to your Apple ID at confirmation. The subscription renews automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel it in your Apple ID settings.')}
                         {' '}
                         <a href="https://mango.isaac-trinidad.work/terms.html" target="_blank" rel="noopener noreferrer" className="underline">{language === 'es' ? 'Términos' : 'Terms of Use'}</a>
                         {' · '}
@@ -5393,7 +5399,7 @@ function AppContent() {
                     </div>
                   )}
 
-                  {foundingOffer && !appleBilling && (
+                  {foundingOffer && !inAppBilling && (
                     <FoundingOfferBanner
                       status={foundingOffer}
                       t={t}
@@ -5406,7 +5412,7 @@ function AppContent() {
                     />
                   )}
 
-                  {!appleBilling && (<>
+                  {!inAppBilling && (<>
                   <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <input
                       value={promoCodeInput}
