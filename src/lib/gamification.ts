@@ -26,6 +26,7 @@
  */
 
 import type { Category, Transaction } from './shared';
+import { parseLocalDate } from './date';
 
 /* ------------------------------------------------------------------ */
 /* Freedom Number levels                                               */
@@ -129,7 +130,7 @@ export function incomeMonths(transactions: Transaction[]): Set<string> {
   const months = new Set<string>();
   for (const tx of transactions) {
     if (!isIncomeTransaction(tx)) continue;
-    const d = new Date(tx.date);
+    const d = parseLocalDate(tx.date);
     if (!Number.isNaN(d.getTime())) months.add(monthKeyOf(d));
   }
   return months;
@@ -140,7 +141,7 @@ export function expenseWeeks(transactions: Transaction[]): Set<string> {
   const weeks = new Set<string>();
   for (const tx of transactions) {
     if (!isExpenseTransaction(tx)) continue;
-    const d = new Date(tx.date);
+    const d = parseLocalDate(tx.date);
     if (!Number.isNaN(d.getTime())) weeks.add(weekKeyOf(d));
   }
   return weeks;
@@ -151,7 +152,7 @@ export function expenseDays(transactions: Transaction[]): Set<string> {
   const days = new Set<string>();
   for (const tx of transactions) {
     if (!isExpenseTransaction(tx)) continue;
-    const d = new Date(tx.date);
+    const d = parseLocalDate(tx.date);
     if (!Number.isNaN(d.getTime())) days.add(dayKeyOf(d));
   }
   return days;

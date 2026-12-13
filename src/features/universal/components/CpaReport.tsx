@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { FileText, Download, Printer } from 'lucide-react';
 import { downloadCsv } from '../../../lib/csv';
 import { downloadCpaReportPDF } from '../../../lib/pdf-generator';
+import { localTodayISO, toDateKey } from '../../../lib/date';
 
 interface CpaReportProps {
   transactions: any[];
@@ -13,26 +14,19 @@ interface CpaReportProps {
 
 const THRESHOLD_1099 = 600;
 
-function toISODate(d: Date): string {
-  return d.toISOString().split('T')[0];
-}
-
 function isIncome(tx: any): boolean {
   return tx.category === 'Income' || tx.category === 'Ingresos';
 }
 
 export function CpaReport({ transactions, currencySymbol, taxReserveRate = 0.25, t }: CpaReportProps) {
   const now = new Date();
-  const [startDate, setStartDate] = useState(() => toISODate(new Date(now.getFullYear(), 0, 1)));
-  const [endDate, setEndDate] = useState(() => toISODate(now));
+  const [startDate, setStartDate] = useState(() => localTodayISO(new Date(now.getFullYear(), 0, 1)));
+  const [endDate, setEndDate] = useState(() => localTodayISO(now));
 
   const report = useMemo(() => {
-    const start = new Date(startDate);
-    const end = new Date(endDate);
-    end.setHours(23, 59, 59, 999);
     const inRange = transactions.filter((tx: any) => {
-      const d = new Date(tx.date);
-      return d >= start && d <= end;
+      const k = toDateKey(tx.date);
+      return Boolean(k) && k >= startDate && k <= endDate;
     });
 
     const income = inRange.filter(isIncome).reduce((s: number, tx: any) => s + Math.abs(tx.amount), 0);
@@ -73,14 +67,14 @@ export function CpaReport({ transactions, currencySymbol, taxReserveRate = 0.25,
     const rows: (string | number)[][] = [
       [t.cpaReport.title],
       [`${t.cpaReport.period}: ${startDate} — ${endDate}`],
-      [`${t.cpaReport.generatedOn}: ${toISODate(now)}`],
+      [`${t.cpaReport.generatedOn}: ${localTodayISO(now)}`],
       [],
       [t.cpaReport.csvTransactions],
       ['Date', 'Description', 'Category', 'Amount'],
       ...report.inRange
         .slice()
-        .sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime())
-        .map((tx: any) => [tx.date.split('T')[0], tx.description, tx.category, isIncome(tx) ? Math.abs(tx.amount) : -Math.abs(tx.amount)]),
+        .sort((a: any, b: any) => toDateKey(a.date).localeCompare(toDateKey(b.date)))
+        .map((tx: any) => [toDateKey(tx.date) || tx.date.split('T')[0], tx.description, tx.category, isIncome(tx) ? Math.abs(tx.amount) : -Math.abs(tx.amount)]),
       [],
       [t.cpaReport.csvCategoryTotals],
       ['Category', 'Total'],
@@ -103,7 +97,7 @@ export function CpaReport({ transactions, currencySymbol, taxReserveRate = 0.25,
       {
         periodStart: startDate,
         periodEnd: endDate,
-        generatedOn: toISODate(now),
+        generatedOn: localTodayISO(now),
         currencySymbol,
         totalIncome: report.income,
         totalExpenses: report.expenses,

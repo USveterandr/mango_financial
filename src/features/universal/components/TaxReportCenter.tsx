@@ -2,6 +2,8 @@ import React, { useMemo } from 'react';
 import { motion } from 'motion/react';
 import { FileText, Download, Calculator, Receipt, TrendingUp, AlertCircle } from 'lucide-react';
 import { CpaReport } from './CpaReport';
+import { downloadCsv } from '../../../lib/csv';
+import { localTodayISO, toDateKey } from '../../../lib/date';
 
 interface TaxReportCenterProps {
   transactions: any[];
@@ -21,25 +23,28 @@ export function TaxReportCenter({
   t,
 }: TaxReportCenterProps) {
   const taxData = useMemo(() => {
-    const now = new Date();
-    const yearStart = new Date(now.getFullYear(), 0, 1);
-    const ytdTransactions = transactions.filter((t: any) => new Date(t.date) >= yearStart);
+    const currentYear = String(new Date().getFullYear());
+    const ytdTransactions = transactions.filter((t: any) => toDateKey(t.date).startsWith(currentYear));
     
-    const ytdIncome = ytdTransactions
+    const ytdIncomeRaw = ytdTransactions
       .filter((t: any) => t.category === 'Income' || t.category === 'Ingresos')
-      .reduce((sum: number, t: any) => sum + t.amount, 0);
+      .reduce((sum: number, t: any) => sum + Math.abs(Number(t.amount) || 0), 0);
     
-    const ytdExpenses = ytdTransactions
+    const ytdExpensesRaw = ytdTransactions
       .filter((t: any) => t.category !== 'Income' && t.category !== 'Ingresos')
-      .reduce((sum: number, t: any) => sum + Math.abs(t.amount), 0);
-    
-    const estimatedTax = ytdIncome * 0.25;
-    const netIncome = ytdIncome - ytdExpenses;
+      .reduce((sum: number, t: any) => sum + Math.abs(Number(t.amount) || 0), 0);
+
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const ytdIncome = round2(ytdIncomeRaw);
+    const ytdExpenses = round2(ytdExpensesRaw);
+    const netIncome = round2(ytdIncome - ytdExpenses);
+    const taxableNet = Math.max(0, netIncome);
+    const estimatedTax = round2(taxableNet * 0.25);
     
     const expensesByCategory = ytdTransactions
       .filter((t: any) => t.category !== 'Income' && t.category !== 'Ingresos')
       .reduce((acc: Record<string, number>, t: any) => {
-        acc[t.category] = (acc[t.category] || 0) + Math.abs(t.amount);
+        acc[t.category] = (acc[t.category] || 0) + Math.abs(Number(t.amount) || 0);
         return acc;
       }, {});
 
@@ -48,10 +53,31 @@ export function TaxReportCenter({
       ytdExpenses,
       estimatedTax,
       netIncome,
+      taxableNet,
       expensesByCategory,
       ytdTransactionCount: ytdTransactions.length,
     };
   }, [transactions]);
+
+  const handleExportTaxReport = () => {
+    const year = new Date().getFullYear();
+    const categoryRows = Object.entries(taxData.expensesByCategory)
+      .sort(([, a], [, b]) => (b as number) - (a as number))
+      .map(([cat, amt]) => [cat, Math.round((amt as number) * 100) / 100]);
+    downloadCsv(`mango-tax-report-${year}-${localTodayISO()}.csv`, [
+      [`Mango YTD Tax Summary (${year})`],
+      [`Generated on`, localTodayISO()],
+      [],
+      ['Metric', 'Amount'],
+      ['YTD Gross Income', taxData.ytdIncome],
+      ['Total Deductible Expenses', taxData.ytdExpenses],
+      ['Net Taxable Income', taxData.taxableNet],
+      ['Estimated Tax (25% of Net)', taxData.estimatedTax],
+      [],
+      ['Expense Category', 'YTD Total'],
+      ...categoryRows,
+    ]);
+  };
 
   const topDeductions = useMemo(() => {
     return Object.entries(taxData.expensesByCategory)
@@ -75,9 +101,11 @@ export function TaxReportCenter({
             </div>
           </div>
           <motion.button
+            type="button"
+            onClick={handleExportTaxReport}
             whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.95 }}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors cursor-pointer"
           >
             <Download size={16} />
             Export

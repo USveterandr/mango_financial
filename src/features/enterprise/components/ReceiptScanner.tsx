@@ -126,7 +126,8 @@ export function ReceiptScanner({
     );
 
     if (files.length === 0) {
-      alert('Please upload image or PDF files under 10MB');
+      setScanStep('error');
+      setErrorMessage('Please upload image or PDF files under 10MB.');
       return;
     }
 

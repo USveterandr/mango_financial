@@ -3,6 +3,7 @@ import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, AreaChart, Area, XAx
 import { Landmark } from 'lucide-react';
 import { isIncomeTx, monthlyTotals, feeTransactions } from './moneyMath';
 import { MoneyToolProps, useSaved, money, Panel, Stat, Note, EmptyState } from './ui';
+import { parseLocalDate } from '../../lib/date';
 
 const FALLBACK_COLORS = ['#059669', '#0EA5E9', '#F59E0B', '#8B5CF6', '#EF4444', '#14B8A6', '#EC4899', '#64748B'];
 
@@ -50,7 +51,7 @@ export function ClarityDashboard({ transactions, categories, goals, currencySymb
   const current = trend[trend.length - 1];
   const fees = useMemo(() => {
     const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
-    return feeTransactions(transactions).filter(t => new Date(t.date).getTime() >= cutoff);
+    return feeTransactions(transactions).filter(t => parseLocalDate(t.date).getTime() >= cutoff);
   }, [transactions]);
 
   // Simple goal forecast: average monthly surplus of the last 3 months goes toward each goal.

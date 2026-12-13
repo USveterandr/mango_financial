@@ -1,5 +1,6 @@
 // Pure calculations behind Mango's Money Tools. No React here so they can be tested on their own.
 import type { Transaction, Category } from '../../types';
+import { parseLocalDate } from '../../lib/date';
 
 // Words that usually mark essential spending (needs) or saving, used for 50/30/20 and to keep
 // rent, loans and the like out of the subscription list.
@@ -184,15 +185,18 @@ const FEE_PATTERN = /\b(fee|fees|overdraft|nsf|late charge|late payment|finance 
 export function detectLeaks(transactions: Transaction[], categories: Category[], now = new Date()): Leak[] {
   const leaks: Leak[] = [];
   const expenses = transactions.filter(t => !isIncomeTx(t));
-  const last30 = expenses.filter(t => now.getTime() - new Date(t.date).getTime() <= 30 * DAY && new Date(t.date) <= now);
+  const last30 = expenses.filter(t => {
+    const dt = parseLocalDate(t.date);
+    return now.getTime() - dt.getTime() <= 30 * DAY && dt <= now;
+  });
   const prev30 = expenses.filter(t => {
-    const age = now.getTime() - new Date(t.date).getTime();
+    const age = now.getTime() - parseLocalDate(t.date).getTime();
     return age > 30 * DAY && age <= 60 * DAY;
   });
 
   // Subscriptions and other repeating charges
   for (const r of findRecurringCharges(transactions)) {
-    const active = now.getTime() - new Date(r.lastDate).getTime() <= 45 * DAY;
+    const active = now.getTime() - parseLocalDate(r.lastDate).getTime() <= 45 * DAY;
     if (!active) continue;
     leaks.push({
       kind: 'subscription',
@@ -263,7 +267,7 @@ export function detectLeaks(transactions: Transaction[], categories: Category[],
 
   // Possible double charges: same merchant and amount within 2 days. Small everyday buys
   // (coffee, transit) and merchants you visit very often are left out to avoid noise.
-  const recent60 = expenses.filter(t => now.getTime() - new Date(t.date).getTime() <= 60 * DAY);
+  const recent60 = expenses.filter(t => now.getTime() - parseLocalDate(t.date).getTime() <= 60 * DAY);
   const visits = new Map<string, number>();
   for (const t of last30) visits.set(normalizeMerchant(t.description), (visits.get(normalizeMerchant(t.description)) || 0) + 1);
   const paired = new Set<string>();
@@ -274,7 +278,7 @@ export function detectLeaks(transactions: Transaction[], categories: Category[],
     if (paired.has(s.id) || Math.abs(s.amount) < 20 || (visits.get(merchant) || 0) >= 4) continue;
     for (let j = i + 1; j < sortedExp.length; j++) {
       const t = sortedExp[j];
-      if (new Date(t.date).getTime() - new Date(s.date).getTime() > 2 * DAY) break;
+      if (parseLocalDate(t.date).getTime() - parseLocalDate(s.date).getTime() > 2 * DAY) break;
       if (paired.has(t.id)) continue;
       if (normalizeMerchant(t.description) === merchant && Math.abs(Math.abs(s.amount) - Math.abs(t.amount)) < 0.01) {
         paired.add(s.id);
@@ -292,7 +296,7 @@ export function detectLeaks(transactions: Transaction[], categories: Category[],
   }
 
   // Bank and card fees
-  const fees = expenses.filter(t => FEE_PATTERN.test(t.description) && now.getTime() - new Date(t.date).getTime() <= 90 * DAY);
+  const fees = expenses.filter(t => FEE_PATTERN.test(t.description) && now.getTime() - parseLocalDate(t.date).getTime() <= 90 * DAY);
   if (fees.length) {
     const total = fees.reduce((s, t) => s + Math.abs(t.amount), 0);
     leaks.push({

@@ -61,6 +61,16 @@ export interface InvoiceFormData extends Omit<OriginalInvoiceFormData, 'items'> 
   vendorInfo?: VendorInfo;
 }
 
+const round2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
+
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const INITIAL_VENDOR_INFO: VendorInfo = {
   companyName: '',
   contactPerson: '',
@@ -100,6 +110,7 @@ export function InvoiceFormModal({ userId, invoice, clients, onSave, onCancel, t
   const [activeSection, setActiveSection] = useState<'vendor' | 'client' | 'items' | 'settings'>('vendor');
   const [isSending, setIsSending] = useState(false);
   const [sendSuccess, setSendSuccess] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -162,16 +173,20 @@ export function InvoiceFormModal({ userId, invoice, clients, onSave, onCancel, t
   const calculateTotals = () => {
     let subtotal = 0;
     let taxTotal = 0;
-    
+
     formData.items.forEach(item => {
-      const amount = item.quantity * item.unit_price;
-      item.amount = amount;
-      taxTotal += amount * (item.tax_rate / 100);
+      const qty = Number(item.quantity) || 0;
+      const price = Number(item.unit_price) || 0;
+      const lineAmt = round2(qty * price);
+      subtotal += lineAmt;
+      taxTotal += lineAmt * ((Number(item.tax_rate) || 0) / 100);
     });
-    
-    subtotal = formData.items.reduce((sum, item) => sum + (item.quantity * item.unit_price), 0);
-    const total = subtotal + taxTotal - formData.discount;
-    
+
+    subtotal = round2(subtotal);
+    taxTotal = round2(taxTotal);
+    const safeDiscount = Math.max(0, round2(Number(formData.discount) || 0));
+    const total = Math.max(0, round2(subtotal + taxTotal - safeDiscount));
+
     setFormData(prev => ({ ...prev, subtotal, taxTotal, total }));
   };
 
@@ -193,9 +208,12 @@ export function InvoiceFormModal({ userId, invoice, clients, onSave, onCancel, t
   const updateItem = (index: number, field: keyof InvoiceItem, value: any) => {
     setFormData(prev => ({
       ...prev,
-      items: prev.items.map((item, i) => 
-        i === index ? { ...item, [field]: value } : item
-      )
+      items: prev.items.map((item, i) => {
+        if (i !== index) return item;
+        const next = { ...item, [field]: value };
+        next.amount = round2((Number(next.quantity) || 0) * (Number(next.unit_price) || 0));
+        return next;
+      })
     }));
   };
 
@@ -217,12 +235,13 @@ export function InvoiceFormModal({ userId, invoice, clients, onSave, onCancel, t
     
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
+    printWindow.opener = null;
     
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Invoice ${formData.invoiceNumber}</title>
+          <title>Invoice ${escapeHtml(formData.invoiceNumber)}</title>
           <style>
             * { margin: 0; padding: 0; box-sizing: border-box; }
             body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #1a1a1a; }
@@ -267,7 +286,7 @@ export function InvoiceFormModal({ userId, invoice, clients, onSave, onCancel, t
 <!DOCTYPE html>
 <html>
 <head>
-  <title>Invoice ${formData.invoiceNumber}</title>
+  <title>Invoice ${escapeHtml(formData.invoiceNumber)}</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #1a1a1a; }
@@ -309,23 +328,25 @@ export function InvoiceFormModal({ userId, invoice, clients, onSave, onCancel, t
   };
 
   const handleSend = async () => {
+    setSendError(null);
     if (!formData.client?.email) {
-      alert('Please select a client with an email address');
+      setSendError('Please select a client with an email address first.');
       return;
     }
 
     setIsSending(true);
     try {
-      const emailBody = `
-<!DOCTYPE html>
-<html>
-<head><title>Invoice ${formData.invoiceNumber}</title></head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #1a1a1a; max-width: 800px; margin: 0 auto;">
-  ${previewRef.current?.innerHTML || ''}
-</body>
-</html>`;
-
-      const mailtoLink = `mailto:${formData.client.email}?subject=Invoice ${formData.invoiceNumber} from ${formData.vendorInfo?.companyName || 'Our Company'}&body=Please find attached invoice ${formData.invoiceNumber}.`;
+      const subject = `Invoice ${formData.invoiceNumber} from ${formData.vendorInfo?.companyName || 'Our Company'}`;
+      const bodyLines = [
+        `Hello ${formData.client.name || ''},`,
+        '',
+        `Please find your invoice ${formData.invoiceNumber} details below:`,
+        `Amount Due: ${formatCurrency(formData.total)}`,
+        `Due Date: ${formData.dueDate}`,
+        '',
+        'Thank you for your business.',
+      ];
+      const mailtoLink = `mailto:${encodeURIComponent(formData.client.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyLines.join('\n'))}`;
       
       window.location.href = mailtoLink;
       
@@ -333,6 +354,7 @@ export function InvoiceFormModal({ userId, invoice, clients, onSave, onCancel, t
       setTimeout(() => setSendSuccess(false), 3000);
     } catch (error) {
       console.error('Failed to send invoice:', error);
+      setSendError('Could not open your email client. Please download the invoice and attach it manually.');
     } finally {
       setIsSending(false);
     }
@@ -470,6 +492,9 @@ export function InvoiceFormModal({ userId, invoice, clients, onSave, onCancel, t
                   {sendSuccess ? 'Email Opened!' : 'Send via Email'}
                 </button>
               </div>
+              {sendError && (
+                <p className="text-center text-sm font-medium text-rose-600" role="alert">{sendError}</p>
+              )}
             </div>
           ) : (
             <div className="space-y-4 sm:space-y-6">

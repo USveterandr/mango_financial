@@ -8,7 +8,8 @@ import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferred
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
-import { localTodayISO, toLocalNoonISO, toDateKey, formatTxDate } from './lib/date';
+import { localTodayISO, toLocalNoonISO, toDateKey, formatTxDate, parseLocalDate } from './lib/date';
+import { downloadCsv } from './lib/csv';
 import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from './lib/api';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
@@ -94,7 +95,8 @@ import {
   Monitor,
   Flame,
   AlertTriangle,
-  BarChart3
+  BarChart3,
+  Download
 } from 'lucide-react';
 import { TransactionList } from './TransactionList';
 const EmployeesTab = lazy(() => import('./components/BusinessFeatures').then(m => ({ default: m.EmployeesTab })));
@@ -1298,15 +1300,11 @@ function AppContent() {
     }
 
     let filteredTx = txData;
-    let dateRangeStr = `between ${start} and ${end}`;
-    
-    const startDateObj = new Date(start);
-    const endDateObj = new Date(end);
-    endDateObj.setHours(23, 59, 59, 999);
+    const dateRangeStr = `between ${start} and ${end}`;
 
     filteredTx = txData.filter(tx => {
-      const txDate = new Date(tx.date);
-      return txDate >= startDateObj && txDate <= endDateObj;
+      const key = toDateKey(tx.date);
+      return Boolean(key) && key >= start && key <= end;
     });
 
     if (!filteredTx || filteredTx.length === 0) {
@@ -1548,12 +1546,9 @@ function AppContent() {
     // per month (counted by transaction date in the current month). Paid plans
     // keep the total cap.
     const planId = userProfile?.subscription || 'free';
+    const currentMonthKey = localTodayISO().slice(0, 7);
     const txCount = planId === 'free'
-      ? transactions.filter((tx) => {
-          const d = new Date(tx.date);
-          const n = new Date();
-          return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth();
-        }).length
+      ? transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonthKey)).length
       : transactions.length;
     const txCheck = canUseFeature(planId, 'transactions', txCount);
     if (!txCheck.allowed) {
@@ -2188,7 +2183,7 @@ function AppContent() {
           deletingIdsRef.current.delete(id);
           if (deletedTx) {
             setTransactions(prev => {
-              const updated = [deletedTx, ...prev].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+              const updated = [deletedTx, ...prev].sort((a, b) => toDateKey(b.date).localeCompare(toDateKey(a.date)));
               localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
               return updated;
             });
@@ -2530,17 +2525,37 @@ function AppContent() {
 
   const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory, otherCurrencyMetrics } = financialMetrics;
 
-  const currentMonth = new Date().toISOString().substring(0, 7);
+  const currentMonth = localTodayISO().substring(0, 7);
 
   // Memoize monthly burn rate (30-day expenses) scoped to primary currency
   const monthlyBurnRate = useMemo(() => {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     return transactions.filter(t => {
-      const txDate = new Date(t.date);
+      const txDate = parseLocalDate(t.date);
       const txCurr = (t.currency || currency || 'USD').toUpperCase();
       return txCurr === primaryCurrencyCode && txDate >= thirtyDaysAgo && t.category !== 'Income' && t.category !== 'Ingresos';
     }).reduce((sum, t) => sum + Math.abs(t.amount), 0);
   }, [transactions, primaryCurrencyCode, currency]);
+
+  const handleExportFilteredCsv = useCallback(() => {
+    if (filteredTransactions.length === 0) return;
+    const rows = filteredTransactions.map(tx => {
+      const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
+      const signedAmount = isInc ? Math.abs(Number(tx.amount) || 0) : -Math.abs(Number(tx.amount) || 0);
+      return [
+        toDateKey(tx.date) || String(tx.date).slice(0, 10),
+        tx.description,
+        tx.category,
+        tx.paymentMethod || '',
+        (tx.currency || currency || 'USD').toUpperCase(),
+        Math.round(signedAmount * 100) / 100,
+      ];
+    });
+    downloadCsv(`mango-transactions-${localTodayISO()}.csv`, [
+      ['Date', 'Business / Description', 'Category', 'Payment Method', 'Currency', 'Amount'],
+      ...rows,
+    ]);
+  }, [filteredTransactions, currency]);
 
   // Memoize theme and translations
   const theme = useMemo(() => THEMES[userProfile?.profession || 'eco'] || THEMES.eco, [userProfile?.profession]);
@@ -2784,8 +2799,8 @@ function AppContent() {
                           ? `Tu prueba termina en ${trialCountdown} — Reclama MANGO5 (5 meses gratis) antes de que cierre`
                           : `Free trial ends in ${trialCountdown} — Claim MANGO5 (5 months free) before your window closes`)
                       : (language === 'es'
-                          ? `Plan gratis: ${Math.max(0, 9 - transactions.filter((tx) => { const d = new Date(tx.date); const n = new Date(); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth(); }).length)} de 9 gastos este mes · Desbloquea escaneo con IA (MANGO12)`
-                          : `Free plan: ${Math.max(0, 9 - transactions.filter((tx) => { const d = new Date(tx.date); const n = new Date(); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth(); }).length)} of 9 free entries left · Unlock AI scan (7-day free trial)`)}
+                          ? `Plan gratis: ${Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)} de 9 gastos este mes · Desbloquea escaneo con IA (MANGO12)`
+                          : `Free plan: ${Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)} of 9 free entries left · Unlock AI scan (7-day free trial)`)}
                   </span>
                 </div>
                 <span className="shrink-0 px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-black uppercase tracking-wider">
@@ -3555,6 +3570,16 @@ function AppContent() {
                       ))}
                     </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={handleExportFilteredCsv}
+                    disabled={filteredTransactions.length === 0}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-40 cursor-pointer"
+                    title="Export visible transactions to CSV"
+                  >
+                    <Download size={14} />
+                    <span>{language === 'es' ? 'Exportar CSV' : 'Export CSV'}</span>
+                  </button>
                   <div className="flex items-center gap-2 text-sm text-gray-500">
                     <PieChart size={16} />
                     <span>{filteredTransactions.length} {t.total}</span>

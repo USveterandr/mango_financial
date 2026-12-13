@@ -231,6 +231,45 @@ const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
 
 // ---------- helpers ----------
 
+const ALLOWED_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'https://mango.isaac-trinidad.work',
+  'https://mango-financial.isaactrinidadllc.workers.dev',
+]);
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+};
+
+function corsHeadersFor(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin') || '';
+  if (!ALLOWED_ORIGINS.has(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Vary': 'Origin',
+  };
+}
+
+function withHeaders(response: Response, request: Request, includeCors: boolean): Response {
+  const next = new Response(response.body, response);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    next.headers.set(k, v);
+  }
+  if (includeCors) {
+    for (const [k, v] of Object.entries(corsHeadersFor(request))) {
+      next.headers.set(k, v);
+    }
+  }
+  return next;
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -1697,9 +1736,18 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
+    if (!path.startsWith('/api/')) {
+      return withHeaders(await env.ASSETS.fetch(request), request, false);
+    }
 
-    try {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: { ...SECURITY_HEADERS, ...corsHeadersFor(request) },
+      });
+    }
+
+    const handleApi = async (): Promise<Response> => {
       if (path === '/api/health' && request.method === 'GET') {
         return json({
           ok: true,
@@ -1797,9 +1845,13 @@ export default {
         default:
           return json({ error: 'Not found' }, 404);
       }
+    };
+
+    try {
+      return withHeaders(await handleApi(), request, true);
     } catch (err: any) {
       console.error('Unhandled API error', path, err?.message);
-      return json({ error: 'Something went wrong. Please try again.' }, 500);
+      return withHeaders(json({ error: 'Something went wrong. Please try again.' }, 500), request, true);
     }
   },
 

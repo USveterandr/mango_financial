@@ -9,6 +9,8 @@
 // cancellation always happens with the merchant (see CANCEL_GUIDES), and
 // Mango tracks the savings once the user marks it cancelled.
 
+import { parseLocalDate } from './date';
+
 export type BillingCycle = 'weekly' | 'monthly' | 'yearly';
 export type Confidence = 'high' | 'medium' | 'low';
 
@@ -167,7 +169,7 @@ export function detectSubscriptions(
     if (steady.length < 2) continue;
 
     const sorted = [...steady].sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+      (a, b) => parseLocalDate(a.date).getTime() - parseLocalDate(b.date).getTime(),
     );
     const gaps: number[] = [];
     for (let i = 1; i < sorted.length; i++) {

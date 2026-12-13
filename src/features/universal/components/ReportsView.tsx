@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { BarChart3, TrendingUp, TrendingDown, Minus } from 'lucide-react';
+import { parseLocalDate } from '../../../lib/date';
 
 interface ReportsViewProps {
   transactions: any[];
@@ -53,13 +54,13 @@ export function ReportsView({ transactions, currencySymbol, t }: ReportsViewProp
     for (let m = 0; m < 12; m++) {
       const current = transactions
         .filter((tx: any) => {
-          const d = new Date(tx.date);
+          const d = parseLocalDate(tx.date);
           return d.getFullYear() === thisYear && d.getMonth() === m && !isIncome(tx);
         })
         .reduce((s: number, tx: any) => s + Math.abs(tx.amount), 0);
       const previous = transactions
         .filter((tx: any) => {
-          const d = new Date(tx.date);
+          const d = parseLocalDate(tx.date);
           return d.getFullYear() === lastYear && d.getMonth() === m && !isIncome(tx);
         })
         .reduce((s: number, tx: any) => s + Math.abs(tx.amount), 0);
@@ -68,7 +69,7 @@ export function ReportsView({ transactions, currencySymbol, t }: ReportsViewProp
 
     // Yearly totals by category (expenses only).
     for (const tx of transactions) {
-      const d = new Date(tx.date);
+      const d = parseLocalDate(tx.date);
       if (isIncome(tx)) continue;
       const year = d.getFullYear();
       if (year !== thisYear && year !== lastYear) continue;
@@ -83,7 +84,7 @@ export function ReportsView({ transactions, currencySymbol, t }: ReportsViewProp
 
     const totalCurrent = categories.reduce((s, c) => s + c.current, 0);
     const totalPrevious = categories.reduce((s, c) => s + c.previous, 0);
-    const hasLastYear = transactions.some((tx: any) => new Date(tx.date).getFullYear() === lastYear);
+    const hasLastYear = transactions.some((tx: any) => parseLocalDate(tx.date).getFullYear() === lastYear);
 
     return { monthly, categories, totalCurrent, totalPrevious, hasLastYear };
   }, [transactions, thisYear, lastYear]);
@@ -99,7 +100,7 @@ export function ReportsView({ transactions, currencySymbol, t }: ReportsViewProp
     const sums: Record<string, { recent: number; prior: number }> = {};
     for (const tx of transactions) {
       if (isIncome(tx)) continue;
-      const d = new Date(tx.date);
+      const d = parseLocalDate(tx.date);
       const amount = Math.abs(tx.amount);
       const row = sums[tx.category] || { recent: 0, prior: 0 };
       if (d >= recentStart) row.recent += amount;
