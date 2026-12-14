@@ -11,6 +11,7 @@ import { FamilyHarmonyHub } from './FamilyHarmonyHub';
 import { TaxReportCenter } from './TaxReportCenter';
 import { UpgradePrompt } from './UpgradePrompt';
 import { canUseFeature } from '../../../config/plans';
+import { parseLocalDate } from '../../../lib/date';
 
 interface DashboardRouterProps {
   subscription: string;
@@ -56,7 +57,7 @@ export function DashboardRouter({
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const recentExpenses = transactions.filter((t: any) => {
-      const txDate = new Date(t.date);
+      const txDate = parseLocalDate(t.date);
       return txDate >= thirtyDaysAgo && t.category !== 'Income' && t.category !== 'Ingresos';
     });
     return recentExpenses.reduce((sum: number, t: any) => sum + Math.abs(t.amount), 0);
@@ -73,7 +74,7 @@ export function DashboardRouter({
   const cashflowProphetData = React.useMemo(() => {
     const now = new Date();
     const ninetyDaysAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
-    const recentTransactions = transactions.filter((t: any) => new Date(t.date) >= ninetyDaysAgo);
+    const recentTransactions = transactions.filter((t: any) => parseLocalDate(t.date) >= ninetyDaysAgo);
     const totalExp = recentTransactions
       .filter((t: any) => t.category !== 'Income' && t.category !== 'Ingresos')
       .reduce((sum: number, t: any) => sum + Math.abs(t.amount), 0);
@@ -87,7 +88,7 @@ export function DashboardRouter({
   }, [transactions, totalBalance]);
 
   const freedomNumber = React.useMemo(
-    () => (monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0),
+    () => (monthlyBurnRate > 0 ? Math.floor(Math.max(0, totalBalance) / monthlyBurnRate) : 0),
     [monthlyBurnRate, totalBalance],
   );
 
@@ -354,7 +355,7 @@ function QuickStatsRow({ totalBalance, totalIncome, totalExpenses, currencySymbo
 // Free Dashboard - Simple, focused on basics
 function FreeDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transactions, theme, userId, t }: any) {
   const recentCount = transactions.filter((t: any) => {
-    const txDate = new Date(t.date);
+    const txDate = parseLocalDate(t.date);
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     return txDate >= thirtyDaysAgo;
   }).length;
@@ -368,7 +369,7 @@ function FreeDashboard({ totalBalance, monthlyBurnRate, currencySymbol, transact
           <h3 className="font-bold text-lg">Your Freedom Number</h3>
         </div>
         <FreedomNumberCard 
-          freedomNumber={monthlyBurnRate > 0 ? Math.floor((totalBalance > 0 ? totalBalance : 10000) / monthlyBurnRate) : 0}
+          freedomNumber={monthlyBurnRate > 0 ? Math.floor(Math.max(0, totalBalance) / monthlyBurnRate) : 0}
           monthlyBurnRate={monthlyBurnRate}
           currencySymbol={currencySymbol}
           userId={userId}

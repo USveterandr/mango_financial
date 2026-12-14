@@ -61,6 +61,10 @@ export interface Env {
   // App
   BASE_URL?: string;
 
+  // Google Play Billing (Android)
+  GOOGLE_PLAY_SERVICE_ACCOUNT_JSON?: string;
+  GOOGLE_PLAY_PACKAGE_NAME?: string;
+
   // Founding-offer launch override (ISO 8601 timestamp). When set, it wins
   // over FOUNDING_OFFER_START_ISO below. See the offer-schedule section.
   FOUNDING_OFFER_START?: string;
@@ -71,8 +75,8 @@ export interface Env {
   MANGO12_PAUSE_START?: string;
   MANGO12_START?: string;
 
-  // Apple and Google Play in-app purchases (RevenueCat). REVENUECAT_SECRET_KEY
-  // is RevenueCat's secret API key (sk_...), used to read a user's store subscriptions.
+  // Apple in-app purchases (RevenueCat). REVENUECAT_SECRET_KEY is RevenueCat's
+  // secret API key (sk_...), used to read a user's App Store subscription.
   // REVENUECAT_WEBHOOK_SECRET is the Authorization value set on the
   // RevenueCat webhook. Both are secrets in the Cloudflare dashboard.
   REVENUECAT_SECRET_KEY?: string;
@@ -237,6 +241,45 @@ const MAX_PROMPT_CHARS = 20_000;
 const MAX_IMAGE_BASE64_CHARS = 8_000_000; // about 6 MB of image or PDF
 
 // ---------- helpers ----------
+
+const ALLOWED_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'https://mango.isaac-trinidad.work',
+  'https://mango-financial.isaactrinidadllc.workers.dev',
+]);
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+};
+
+function corsHeadersFor(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin') || '';
+  if (!ALLOWED_ORIGINS.has(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Vary': 'Origin',
+  };
+}
+
+function withHeaders(response: Response, request: Request, includeCors: boolean): Response {
+  const next = new Response(response.body, response);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    next.headers.set(k, v);
+  }
+  if (includeCors) {
+    for (const [k, v] of Object.entries(corsHeadersFor(request))) {
+      next.headers.set(k, v);
+    }
+  }
+  return next;
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -1302,6 +1345,202 @@ async function handleCancelSubscription(request: Request, env: Env, db: Supabase
   });
 }
 
+// ---------- Google Play Billing (Android) ----------
+const DEFAULT_GOOGLE_PLAY_PACKAGE = 'com.mangofinance.app';
+const GOOGLE_PLAY_PRODUCT_TO_PLAN: Record<string, string> = {
+  mango_solo_monthly: 'solo',
+  mango_solo_annual: 'solo',
+  mango_family_monthly: 'family',
+  mango_family_annual: 'family',
+  mango_startup_monthly: 'startup',
+  mango_startup_annual: 'startup',
+  mango_enterprise_monthly: 'enterprise',
+  mango_enterprise_annual: 'enterprise',
+};
+const PLAY_PLAN_RANK: Record<string, number> = {
+  free: 0,
+  solo: 1,
+  family: 2,
+  startup: 3,
+  enterprise: 4,
+};
+
+function base64UrlEncode(input: Uint8Array | string): string {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function pemToArrayBuffer(pem: string): ArrayBuffer {
+  const body = pem
+    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
+    .replace(/-----END PRIVATE KEY-----/g, '')
+    .replace(/\s+/g, '');
+  const raw = atob(body);
+  const buf = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) buf[i] = raw.charCodeAt(i);
+  return buf.buffer;
+}
+
+async function getGooglePlayAccessToken(serviceAccountJson: string): Promise<string> {
+  const creds = JSON.parse(serviceAccountJson) as {
+    client_email?: string;
+    private_key?: string;
+    token_uri?: string;
+  };
+  if (!creds.client_email || !creds.private_key) {
+    throw new Error('Invalid GOOGLE_PLAY_SERVICE_ACCOUNT_JSON configuration.');
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const tokenUri = creds.token_uri || 'https://oauth2.googleapis.com/token';
+  const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payload = base64UrlEncode(JSON.stringify({
+    iss: creds.client_email,
+    scope: 'https://www.googleapis.com/auth/androidpublisher',
+    aud: tokenUri,
+    iat: now,
+    exp: now + 3600,
+  }));
+  const unsigned = `${header}.${payload}`;
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    pemToArrayBuffer(creds.private_key),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+  const assertion = `${unsigned}.${base64UrlEncode(new Uint8Array(sig))}`;
+
+  const res = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+  });
+  const data = (await res.json()) as { access_token?: string; error_description?: string };
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || 'Could not authenticate with Google Play Developer API.');
+  }
+  return data.access_token;
+}
+
+async function handleGooglePlayVerify(
+  request: Request,
+  env: Env,
+  db: SupabaseClient,
+  userId: string,
+  isComped: boolean,
+): Promise<Response> {
+  if (!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) {
+    return json({ error: 'Google Play billing verification is not configured on the server yet.' }, 503);
+  }
+
+  const body = await readJson(request);
+  const inputs: Array<{ purchaseToken: string; productId?: string }> = [];
+  if (Array.isArray(body?.purchases)) {
+    for (const p of body.purchases) {
+      if (typeof p?.purchaseToken === 'string' && p.purchaseToken) {
+        inputs.push({ purchaseToken: p.purchaseToken, productId: typeof p?.productId === 'string' ? p.productId : undefined });
+      }
+    }
+  } else if (typeof body?.purchaseToken === 'string' && body.purchaseToken) {
+    inputs.push({
+      purchaseToken: body.purchaseToken,
+      productId: typeof body?.productId === 'string' ? body.productId : undefined,
+    });
+  }
+
+  if (inputs.length === 0) {
+    return json({ error: 'purchaseToken is required.' }, 400);
+  }
+
+  const packageName = env.GOOGLE_PLAY_PACKAGE_NAME || DEFAULT_GOOGLE_PLAY_PACKAGE;
+  let accessToken: string;
+  try {
+    accessToken = await getGooglePlayAccessToken(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON);
+  } catch (err: any) {
+    console.error('Google Play OAuth failed', err?.message);
+    return json({ error: 'Could not verify purchase with Google Play.' }, 502);
+  }
+
+  let bestPlan: string | null = null;
+  let bestStatus = 'active';
+
+  for (const item of inputs) {
+    const verifyUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(item.purchaseToken)}`;
+    const res = await fetch(verifyUrl, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+      console.error('Google Play subscriptionsv2.get failed', res.status);
+      continue;
+    }
+    const sub = (await res.json()) as {
+      subscriptionState?: string;
+      acknowledgementState?: string;
+      lineItems?: Array<{ productId?: string; expiryTime?: string }>;
+    };
+
+    const state = sub.subscriptionState || '';
+    const lineItem = sub.lineItems?.[0];
+    const expiryMs = lineItem?.expiryTime ? Date.parse(lineItem.expiryTime) : 0;
+    const isEntitled =
+      state === 'SUBSCRIPTION_STATE_ACTIVE' ||
+      state === 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD' ||
+      (state === 'SUBSCRIPTION_STATE_CANCELED' && expiryMs > Date.now());
+
+    if (!isEntitled) continue;
+
+    const resolvedProductId = lineItem?.productId || item.productId || '';
+    const mappedPlan = GOOGLE_PLAY_PRODUCT_TO_PLAN[resolvedProductId];
+    if (!mappedPlan) continue;
+
+    if (sub.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING' && resolvedProductId) {
+      const ackUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptions/${encodeURIComponent(resolvedProductId)}/tokens/${encodeURIComponent(item.purchaseToken)}:acknowledge`;
+      await fetch(ackUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      }).catch(() => {});
+    }
+
+    if (!bestPlan || (PLAY_PLAN_RANK[mappedPlan] || 0) > (PLAY_PLAN_RANK[bestPlan] || 0)) {
+      bestPlan = mappedPlan;
+      bestStatus = state === 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD' ? 'past_due' : 'active';
+    }
+  }
+
+  if (!bestPlan) {
+    return json({ error: 'No active Google Play subscription found for this purchase.' }, 400);
+  }
+
+  if (!isComped) {
+    const { error } = await db
+      .from('user_profiles')
+      .update({
+        subscription: bestPlan,
+        subscription_status: bestStatus,
+        // Marks Play billing so Stripe events and admin plan changes leave it alone.
+        billing_provider: 'google',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', userId);
+    if (error) {
+      console.error('Supabase user_profiles update failed after Google Play verify', error.message);
+      return json({ error: 'Purchase verified, but failed to update your profile. Please tap Restore Purchases.' }, 500);
+    }
+  }
+
+  return json({ ok: true, plan: isComped ? 'enterprise' : bestPlan, status: bestStatus });
+}
+
 // The referrer's "clock": how many people they referred, how much $6 credit
 // they earned and have coming, and when each pending credit lands. Stripe is
 // the record: referred subscriptions carry referred_by_userId and
@@ -1765,10 +2004,8 @@ async function handleAdminDeleteUser(request: Request, env: Env, db: SupabaseCli
 // user_profiles.subscription from what is actually active.
 //
 // Product IDs (see src/lib/iap.ts):
-//   App Store:   mango.<plan>.<monthly|annual>
-//   Google Play: subscription mango.<plan>, base plan monthly|annual, which
-//                RevenueCat reports as mango.<plan>:<monthly|annual> or just
-//                mango.<plan> with product_plan_identifier set.
+//   App Store: mango.<plan>.<monthly|annual>
+// Google Play does not go through RevenueCat: see handleGooglePlayVerify.
 
 const APPLE_PLANS = new Set(['solo', 'family', 'startup', 'enterprise']);
 // Higher plan wins when someone somehow holds two at once.
@@ -1776,16 +2013,15 @@ const PLAN_RANK: Record<string, number> = { solo: 1, family: 2, startup: 3, ente
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function planForStoreProduct(productId: string | undefined): string | null {
-  const m = /^mango[._]([a-z]+)(?:[._](?:monthly|annual))?(?::(?:monthly|annual))?$/.exec(productId || '');
+  const m = /^mango\.([a-z]+)\.(monthly|annual)$/.exec(productId || '');
   return m && APPLE_PLANS.has(m[1]) ? m[1] : null;
 }
 
-type StoreProvider = 'apple' | 'google';
+// billing_provider values for plans billed by a phone store; Stripe leaves these alone.
+type StoreProvider = 'apple';
 const STORE_PROVIDERS = new Set<string>(['apple', 'google']);
 function providerForStore(store: unknown): StoreProvider | null {
-  if (store === 'app_store' || store === 'mac_app_store') return 'apple';
-  if (store === 'play_store') return 'google';
-  return null;
+  return store === 'app_store' || store === 'mac_app_store' ? 'apple' : null;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -1805,7 +2041,7 @@ interface AppleState {
   status: 'active' | 'trialing' | 'expired';
 }
 
-// Reads the user's App Store and Google Play subscriptions from RevenueCat.
+// Reads the user's App Store subscriptions from RevenueCat.
 async function appleStateFor(env: Env, userId: string): Promise<AppleState> {
   const res = await fetch(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`, {
     headers: { Authorization: `Bearer ${env.REVENUECAT_SECRET_KEY}`, 'Content-Type': 'application/json' },
@@ -1828,7 +2064,7 @@ async function appleStateFor(env: Env, userId: string): Promise<AppleState> {
       best = {
         plan,
         provider,
-        productId: sub?.product_plan_identifier ? `${productId}:${sub.product_plan_identifier}` : productId,
+        productId,
         expiresAt: sub.expires_date || null,
         status: sub?.period_type === 'trial' ? 'trialing' : 'active',
       };
@@ -1837,10 +2073,9 @@ async function appleStateFor(env: Env, userId: string): Promise<AppleState> {
   return best;
 }
 
-// Applies the store state to the profile. An active Apple or Google Play plan
-// sets the plan; a lapsed one drops to free only if a store was the account's
-// billing source, so a Stripe (web) subscriber is never downgraded by this.
-// apple_product_id / apple_expires_at hold the store product for either store.
+// Applies the App Store state to the profile. An active Apple plan sets the
+// plan; a lapsed one drops to free only if Apple was the account's billing
+// source, so Stripe (web) and Google Play subscribers are never downgraded by this.
 async function applyAppleState(db: SupabaseClient, userId: string, state: AppleState): Promise<string | null> {
   const { data: profile, error: readErr } = await db
     .from('user_profiles')
@@ -1866,7 +2101,7 @@ async function applyAppleState(db: SupabaseClient, userId: string, state: AppleS
     return state.plan;
   }
 
-  if (STORE_PROVIDERS.has(profile.billing_provider || '')) {
+  if (profile.billing_provider === 'apple') {
     const stripeLive = Boolean(profile.stripe_subscription_id) &&
       ['active', 'trialing', 'past_due'].includes(profile.subscription_status || '');
     const update: Record<string, unknown> = {
@@ -1935,7 +2170,7 @@ async function handleRevenueCatSync(env: Env, db: SupabaseClient, userId: string
     return json({ plan });
   } catch (err: any) {
     console.error('RevenueCat sync failed', err?.message);
-    return json({ error: 'Mango could not confirm your store purchase yet. Please try Restore Purchases in a minute.' }, 502);
+    return json({ error: 'Mango could not confirm your App Store purchase yet. Please try Restore Purchases in a minute.' }, 502);
   }
 }
 
@@ -1946,9 +2181,18 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
+    if (!path.startsWith('/api/')) {
+      return withHeaders(await env.ASSETS.fetch(request), request, false);
+    }
 
-    try {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: { ...SECURITY_HEADERS, ...corsHeadersFor(request) },
+      });
+    }
+
+    const handleApi = async (): Promise<Response> => {
       if (path === '/api/health' && request.method === 'GET') {
         return json({
           ok: true,
@@ -2042,6 +2286,8 @@ export default {
           return await handlePortal(request, env, db, userId, isComped);
         case '/api/revenuecat/sync':
           return await handleRevenueCatSync(env, db, userId);
+        case '/api/google-play/verify':
+          return await handleGooglePlayVerify(request, env, db, userId, isComped);
         case '/api/claim-founding-offer':
           return await handleClaimFoundingOffer(request, env, db, userId);
         case '/api/admin/create-user':
@@ -2056,9 +2302,13 @@ export default {
         default:
           return json({ error: 'Not found' }, 404);
       }
+    };
+
+    try {
+      return withHeaders(await handleApi(), request, true);
     } catch (err: any) {
       console.error('Unhandled API error', path, err?.message);
-      return json({ error: 'Something went wrong. Please try again.' }, 500);
+      return withHeaders(json({ error: 'Something went wrong. Please try again.' }, 500), request, true);
     }
   },
 

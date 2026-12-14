@@ -22,10 +22,6 @@ export function isIOSApp(): boolean {
   return Capacitor.getPlatform() === 'ios';
 }
 
-export function isAndroidApp(): boolean {
-  return Capacitor.getPlatform() === 'android';
-}
-
 /** Address for links sent by email: the site on native, this page on the web. */
 export function emailRedirectUrl(): string {
   return isNativeApp() ? `${WEB_ORIGIN}/` : `${window.location.origin}/`;

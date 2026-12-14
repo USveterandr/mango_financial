@@ -43,6 +43,20 @@ export function toDateKey(dateStr?: string | null): string {
 }
 
 /**
+ * Parses a transaction date into a local Date without UTC-midnight off-by-one shifts.
+ * Bare YYYY-MM-DD and YYYY-MM-DDT00:00:00Z strings resolve to local noon of that date.
+ */
+export function parseLocalDate(dateStr?: string | null): Date {
+  if (!dateStr) return new Date(NaN);
+  const trimmed = dateStr.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed) || /^\d{4}-\d{2}-\d{2}T00:00:00(?:\.0+)?Z$/i.test(trimmed)) {
+    const [y, m, d] = trimmed.slice(0, 10).split('-').map(Number);
+    return new Date(y, m - 1, d, 12, 0, 0);
+  }
+  return new Date(trimmed);
+}
+
+/**
  * Formats a transaction date for display without UTC-midnight off-by-one shifts.
  */
 export function formatTxDate(dateStr?: string | null, locale?: string): string {

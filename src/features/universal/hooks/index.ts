@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { parseLocalDate } from '../../../lib/date';
 
 export interface Transaction {
   id: string;
@@ -18,7 +19,7 @@ export function useFreedomNumber(
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     
     const recentExpenses = transactions.filter((t) => {
-      const txDate = new Date(t.date);
+      const txDate = parseLocalDate(t.date);
       return txDate >= thirtyDaysAgo && t.type === 'expense';
     });
     
@@ -73,7 +74,7 @@ export function useCashflowProphet(
     const fourteenDaysFromNow = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
     
     const recentTransactions = transactions.filter((t) => {
-      const txDate = new Date(t.date);
+      const txDate = parseLocalDate(t.date);
       return txDate >= ninetyDaysAgo;
     });
     

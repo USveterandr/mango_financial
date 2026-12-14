@@ -13,12 +13,21 @@ echo "=========================================="
 
 # 1. Check for Java 17 or 21
 if [ -z "${JAVA_HOME:-}" ]; then
-  if [ -x "/usr/libexec/java_home" ]; then
-    export JAVA_HOME="$(/usr/libexec/java_home -v 21 2>/dev/null || /usr/libexec/java_home -v 17 2>/dev/null || /usr/libexec/java_home)"
-    echo "ℹ️  Found JAVA_HOME: $JAVA_HOME"
-  else
-    echo "⚠️  JAVA_HOME is not set. Please set JAVA_HOME before building."
+  if [ -d "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" ]; then
+    export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+    echo "ℹ️  Found JAVA_HOME (Homebrew OpenJDK 21): $JAVA_HOME"
+  elif [ -x "/usr/libexec/java_home" ]; then
+    export JAVA_HOME="$(/usr/libexec/java_home -v 21 2>/dev/null || /usr/libexec/java_home -v 17 2>/dev/null || /usr/libexec/java_home 2>/dev/null || true)"
+    [ -n "${JAVA_HOME:-}" ] && echo "ℹ️  Found JAVA_HOME: $JAVA_HOME"
   fi
+fi
+if [ -z "${JAVA_HOME:-}" ]; then
+  echo "⚠️  JAVA_HOME is not set. Please install OpenJDK 21 or set JAVA_HOME before building."
+fi
+
+if [ -z "${ANDROID_HOME:-}" ] && [ -d "/opt/homebrew/share/android-commandlinetools" ]; then
+  export ANDROID_HOME="/opt/homebrew/share/android-commandlinetools"
+  export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 fi
 
 # 2. Build the production web bundle

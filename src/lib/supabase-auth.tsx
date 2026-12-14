@@ -155,17 +155,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearAuthError = React.useCallback(() => setAuthError(null), []);
 
+  const ensureConfigured = () => {
+    if (!isSupabaseConfigured) {
+      throw new Error('Sign-in is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env (or your host build variables) and rebuild.');
+    }
+  };
+
   const signUp = async (email: string, password: string) => {
+    ensureConfigured();
     const { error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: emailRedirectUrl() } });
     if (error) throw error;
   };
 
   const signIn = async (email: string, password: string) => {
+    ensureConfigured();
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw error;
   };
 
   const signInWithGoogle = async () => {
+    ensureConfigured();
     if (isNativeApp()) {
       await nativeOAuthSignIn(supabase, 'google', { access_type: 'offline', prompt: 'consent' });
       return;
@@ -184,6 +193,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithApple = async () => {
+    ensureConfigured();
     if (isNativeApp()) {
       await nativeOAuthSignIn(supabase, 'apple');
       return;
@@ -196,6 +206,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const sendPasswordReset = async (email: string) => {
+    ensureConfigured();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: emailRedirectUrl(),
     });
@@ -203,6 +214,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updatePassword = async (password: string) => {
+    ensureConfigured();
     const { error } = await supabase.auth.updateUser({ password });
     if (error) throw error;
     setIsPasswordRecovery(false);

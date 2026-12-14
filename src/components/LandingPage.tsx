@@ -25,12 +25,12 @@ const PLAN_ORDER: { id: string; name: string }[] = [
 ];
 const FEATURED_PLAN_ID = 'family';
 
-// What /api/promo/mango12 returns when the MANGO12 coupon is live and capped.
+// What /api/founding-offer-status maps to for the top offer banner.
 interface PromoStatus {
   code: string;
-  total: number;
-  remaining: number;
-  months: number | null;
+  total: number | null;
+  remaining: number | null;
+  months: number;
 }
 
 interface LandingPageProps {
@@ -39,18 +39,45 @@ interface LandingPageProps {
 }
 
 export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
-  // Launch promo counter. The numbers come from the coupon in Stripe; if the
-  // lookup fails or the promo is not running, the banner shows the trial only.
+  // Launch promo counter. The numbers come from /api/founding-offer-status;
+  // if the lookup fails or no promo is running, the banner shows the trial only.
   const [promo, setPromo] = useState<PromoStatus | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/promo/mango12')
+    fetch('/api/founding-offer-status')
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
-        if (cancelled || !data || data.available !== true) return;
-        if (typeof data.total !== 'number' || typeof data.remaining !== 'number' || data.remaining <= 0) return;
-        setPromo({ code: String(data.code), total: data.total, remaining: data.remaining, months: typeof data.months === 'number' ? data.months : null });
+        if (cancelled || !data) return;
+        if (data.phase === 'mango12') {
+          const m12 = data.mango12;
+          if (!m12 || (m12.status !== 'active' && m12.status !== 'available')) return;
+          if (typeof m12.total === 'number' && typeof m12.claimed === 'number') {
+            const remaining = m12.total - m12.claimed;
+            if (remaining <= 0) return;
+            setPromo({ code: 'MANGO12', total: m12.total, remaining, months: 12 });
+          } else if (m12.status === 'available') {
+            setPromo({ code: 'MANGO12', total: null, remaining: null, months: 12 });
+          }
+          return;
+        }
+        if (data.phase === 'founding' && data.launched) {
+          const m5 = data.mango5;
+          if (m5 && typeof m5.total === 'number' && typeof m5.claimed === 'number') {
+            const remaining = m5.total - m5.claimed;
+            if (remaining > 0) {
+              setPromo({ code: 'MANGO5', total: m5.total, remaining, months: 5 });
+              return;
+            }
+          }
+          const m3 = data.mango3;
+          if (m3 && typeof m3.total === 'number' && typeof m3.claimed === 'number') {
+            const remaining = m3.total - m3.claimed;
+            if (remaining > 0) {
+              setPromo({ code: 'MANGO3', total: m3.total, remaining, months: 3 });
+            }
+          }
+        }
       })
       .catch(() => {
         // No counter without real numbers.
@@ -66,7 +93,9 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
       <div className="bg-slate-900 border-b border-white/10 text-slate-200 text-xs sm:text-sm font-semibold py-2.5 px-4 text-center">
         {promo && promo.months ? (
           <span>
-            Founding offer: {promo.months} months free on any plan for the first {promo.total} members. {promo.remaining} spots left. Code{' '}
+            {promo.total !== null && promo.remaining !== null
+              ? `Founding offer: ${promo.months} months free on any plan for the first ${promo.total} members. ${promo.remaining} spots left. Code `
+              : `Founding offer: ${promo.months} months free on any plan. Code `}
             <strong className="text-amber-300">{promo.code}</strong>.
           </span>
         ) : (

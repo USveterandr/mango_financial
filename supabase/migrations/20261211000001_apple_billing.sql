@@ -1,8 +1,8 @@
 -- Apple in-app purchases (iPhone app, through RevenueCat).
 --
 -- billing_provider says which store bills the current paid plan ('apple',
--- 'google' or 'stripe'/NULL; the apple_* columns hold either store's product). Mango's server sets these after RevenueCat confirms a
--- purchase; the billing guard below keeps the app from writing them.
+-- 'google' or 'stripe'/NULL). Mango's server sets these after RevenueCat
+-- (Apple) or the Google Play API (Android) confirms a purchase; the billing guard below keeps the app from writing them.
 -- Safe to run more than once.
 
 ALTER TABLE public.user_profiles ADD COLUMN IF NOT EXISTS billing_provider text;

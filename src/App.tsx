@@ -1,8 +1,8 @@
 import React, { Component, Suspense, lazy, useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { MangoLogo } from './components/MangoLogo';
-import { useAuth } from './lib/supabase-auth';
+import { useAuth, isSupabaseConfigured } from './lib/supabase-auth';
 import { isIOSApp } from './lib/native-auth';
-import { APPLE_MANAGE_SUBSCRIPTIONS_URL, GOOGLE_MANAGE_SUBSCRIPTIONS_URL, storeProductId, storePrices, buyPlanInStore, initStorePurchases, resetStorePurchases, restoreStorePurchases, storeBilling } from './lib/iap';
+import { APPLE_MANAGE_SUBSCRIPTIONS_URL, storeProductId, storePrices, buyPlanInStore, initStorePurchases, resetStorePurchases, restoreStorePurchases, storeBilling } from './lib/iap';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
 import { getProfessionConfig } from './config/professions';
@@ -10,9 +10,11 @@ import { detectDeviceCurrency, detectDeviceCountry, getCountryInfo, setPreferred
 import { AppPreferences, type AppPreferencesValue, type NumberFormatMode } from './components/settings/AppPreferences';
 import * as db from './lib/db';
 import { findDuplicate } from './lib/duplicates';
-import { localTodayISO, toLocalNoonISO, toDateKey, formatTxDate } from './lib/date';
+import { localTodayISO, toLocalNoonISO, toDateKey, formatTxDate, parseLocalDate } from './lib/date';
+import { downloadCsv } from './lib/csv';
 import { supabase } from './lib/supabase-auth';
 import { aiGenerate, aiGenerateMultimodal, aiOpenRouter, apiGet, apiPost } from './lib/api';
+import { isNativeAndroid, purchaseWithGooglePlay, restoreGooglePlayPurchases, openGooglePlaySubscriptions } from './lib/play-billing';
 import { prepareReceiptImage, receiptScanErrorMessage } from './lib/receipt-image';
 import { parseScanResult } from './lib/receipt-parse';
 import { classifyTransaction } from './lib/categorize';
@@ -113,7 +115,8 @@ import {
   Monitor,
   Flame,
   AlertTriangle,
-  BarChart3
+  BarChart3,
+  Download
 } from 'lucide-react';
 import { TransactionList } from './TransactionList';
 const EmployeesTab = lazy(() => import('./components/BusinessFeatures').then(m => ({ default: m.EmployeesTab })));
@@ -545,6 +548,12 @@ function AuthModal() {
         {mode === 'reset' ? 'Reset Password' : isSignUp ? 'Create Account' : 'Sign In'}
       </h2>
 
+      {!isSupabaseConfigured && (
+        <div className="mb-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs" role="alert">
+          Sign-in is not configured in this build. Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env</code> (or your host build settings) and rebuild.
+        </div>
+      )}
+
       {mode !== 'reset' && (<>
       {showAppleSignIn && (
       <button
@@ -749,9 +758,9 @@ function AppContent() {
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'annual'>('monthly');
   // iPhone app: App Store prices by product id, in the shopper's currency.
   const [appStorePrices, setAppStorePrices] = useState<Record<string, string>>({});
-  // Phone apps bill through their store: Apple on iPhone, Google Play on Android.
-  const appStore = storeBilling();
-  const inAppBilling = appStore !== null;
+  // iPhone bills through Apple (RevenueCat). Android uses Google Play Billing
+  // directly (src/lib/play-billing.ts, isNativeAndroid checks below).
+  const inAppBilling = storeBilling() === 'apple';
   const [referralCopied, setReferralCopied] = useState(false);
   const [referralStats, setReferralStats] = useState<ReferralStats | null>(null);
   const [foundingOffer, setFoundingOffer] = useState<FoundingOfferStatus | null>(null);
@@ -1164,6 +1173,9 @@ function AppContent() {
     }
     if (Object.keys(profileUpdates).length > 0) {
       updateProfile(profileUpdates);
+      if (profileUpdates.profession) {
+        applyProfessionBudgetPresets(profileUpdates.profession);
+      }
     }
   };
 
@@ -1176,7 +1188,7 @@ function AppContent() {
     }
   };
 
-  // Phone apps: link store purchases to this Mango account and load prices.
+  // iPhone app: link App Store purchases to this Mango account and load prices.
   useEffect(() => {
     if (!user || !inAppBilling) return;
     let cancelled = false;
@@ -1196,7 +1208,7 @@ function AppContent() {
     }
   };
 
-  const handleRestorePurchases = async () => {
+  const handleRestoreApplePurchases = async () => {
     setIsCheckoutLoading(true);
     setLimitWarning(null);
     try {
@@ -1465,15 +1477,11 @@ function AppContent() {
     }
 
     let filteredTx = txData;
-    let dateRangeStr = `between ${start} and ${end}`;
-    
-    const startDateObj = new Date(start);
-    const endDateObj = new Date(end);
-    endDateObj.setHours(23, 59, 59, 999);
+    const dateRangeStr = `between ${start} and ${end}`;
 
     filteredTx = txData.filter(tx => {
-      const txDate = new Date(tx.date);
-      return txDate >= startDateObj && txDate <= endDateObj;
+      const key = toDateKey(tx.date);
+      return Boolean(key) && key >= start && key <= end;
     });
 
     if (!filteredTx || filteredTx.length === 0) {
@@ -1530,20 +1538,49 @@ function AppContent() {
     }
   };
 
-  const applyProfessionBudgetPresets = async (profId: string) => {
+  const applyProfessionBudgetPresets = async (profId: string, syncExistingBudgets = false) => {
     if (!user) return;
     const presets = getProfessionConfig(profId).categories;
     const existingNames = new Set(categories.map((c) => c.name.trim().toLowerCase()));
     const toAdd = presets
       .filter((p) => !existingNames.has(p.name.trim().toLowerCase()))
       .map((p) => ({ id: crypto.randomUUID(), name: p.name, color: p.color, budget: p.budget }));
-    if (toAdd.length === 0) return;
+
+    const presetMap = new Map(presets.map((p) => [p.name.trim().toLowerCase(), p]));
+    const toUpdate = syncExistingBudgets
+      ? categories.filter((c) => {
+          const p = presetMap.get(c.name.trim().toLowerCase());
+          return p && p.budget > 0 && c.budget !== p.budget;
+        })
+      : [];
+
+    if (toAdd.length === 0 && toUpdate.length === 0) return;
+
     setCategories((prev) => {
-      const updated = [...prev, ...toAdd];
+      const updated = prev
+        .map((c) => {
+          if (!syncExistingBudgets) return c;
+          const p = presetMap.get(c.name.trim().toLowerCase());
+          return p && p.budget > 0 ? { ...c, budget: p.budget } : c;
+        })
+        .concat(toAdd);
       try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
       return updated;
     });
-    await Promise.all(toAdd.map((cat) => db.insertCategory({ ...cat, user_id: user.id })));
+
+    await Promise.all([
+      ...toAdd.map((cat) => db.insertCategory({ ...cat, user_id: user.id })),
+      ...toUpdate.map((cat) => {
+        const p = presetMap.get(cat.name.trim().toLowerCase())!;
+        return db.updateCategoryBudget(cat.id, p.budget);
+      }),
+    ]);
+  };
+
+  const handleSelectProfession = async (profId: string) => {
+    if (!user) return;
+    await updateProfile({ profession: profId });
+    await applyProfessionBudgetPresets(profId);
   };
 
   const handleCompleteOnboarding = async (data: OnboardingData) => {
@@ -1572,13 +1609,13 @@ function AppContent() {
     }
   };
 
-  // Stripe checkout - redirects user to Stripe payment page
+  // Native Android uses Google Play Billing; web uses Stripe Checkout.
   const handleSubscribe = async (planId: string, noCard = false) => {
     if (!user || planId === 'free' || planId === userProfile?.subscription) return;
-    
+
     setIsCheckoutLoading(true);
     setLimitWarning(null);
-    // Phone apps: store rules require in-app purchase (Apple / Google Play), not Stripe.
+    // iPhone app: App Store rules require Apple in-app purchase, not Stripe.
     if (inAppBilling) {
       try {
         const outcome = await buyPlanInStore(planId, billingPeriod);
@@ -1592,6 +1629,22 @@ function AppContent() {
       return;
     }
     try {
+      if (isNativeAndroid()) {
+        const purchase = await purchaseWithGooglePlay(planId, billingPeriod, user.id);
+        const verified = await apiPost<{ ok: boolean; plan: string; status: string }>('/api/google-play/verify', {
+          purchaseToken: purchase.purchaseToken,
+          productId: purchase.productId,
+          orderId: purchase.orderId,
+        });
+        if (verified.plan) {
+          setUserProfile((prev) =>
+            prev ? { ...prev, subscription: verified.plan as any } : prev
+          );
+        }
+        setIsPricingModalOpen(false);
+        return;
+      }
+
       const referralCode = localStorage.getItem('mango_referral') || undefined;
       const data = await apiPost<{ url?: string }>('/api/create-checkout-session', { planId, noCard, billingPeriod, promoCode: appliedPromo || undefined, referralCode });
       if (data.url) {
@@ -1600,6 +1653,9 @@ function AppContent() {
         setLimitWarning(t.checkoutFailed);
       }
     } catch (error: any) {
+      if (error?.code === 'USER_CANCELED' || /cancel/i.test(error?.message || '')) {
+        return;
+      }
       if (error?.status === 409) {
         // Already subscribed: change plans in Stripe's customer portal instead.
         setIsCheckoutLoading(false);
@@ -1613,13 +1669,18 @@ function AppContent() {
     }
   };
 
-  // Open Stripe customer portal for managing subscription
+  // Open Google Play subscriptions on Android or Stripe customer portal on web
   const handleManageSubscription = async () => {
     if (!user) return;
-    // Plans bought in a store are changed or cancelled in that store's settings.
-    if (userProfile?.billingProvider === 'apple' || userProfile?.billingProvider === 'google') {
+    // iPhone App Store plans are changed or cancelled in Apple's settings.
+    if (userProfile?.billingProvider === 'apple') {
       const { Browser } = await import('@capacitor/browser');
-      await Browser.open({ url: userProfile.billingProvider === 'google' ? GOOGLE_MANAGE_SUBSCRIPTIONS_URL : APPLE_MANAGE_SUBSCRIPTIONS_URL });
+      await Browser.open({ url: APPLE_MANAGE_SUBSCRIPTIONS_URL });
+      return;
+    }
+    // Google Play plans (Android app, or bought there earlier) are managed in Play.
+    if (isNativeAndroid() || userProfile?.billingProvider === 'google') {
+      openGooglePlaySubscriptions();
       return;
     }
     setIsCheckoutLoading(true);
@@ -1633,6 +1694,37 @@ function AppContent() {
     } catch (error: any) {
       console.error('Portal error:', error);
       window.navigator.vibrate?.([100, 50, 100]);
+      setLimitWarning(error?.message || t.checkoutFailed);
+    } finally {
+      setIsCheckoutLoading(false);
+    }
+  };
+
+  const handleRestorePurchases = async () => {
+    if (!user || !isNativeAndroid()) return;
+    setIsCheckoutLoading(true);
+    setLimitWarning(null);
+    try {
+      const purchases = await restoreGooglePlayPurchases();
+      if (purchases.length === 0) {
+        setLimitWarning(
+          language === 'es'
+            ? 'No se encontraron suscripciones activas en Google Play para esta cuenta.'
+            : 'No active Google Play subscriptions were found for this account.'
+        );
+        return;
+      }
+      const verified = await apiPost<{ ok: boolean; plan: string; status: string }>('/api/google-play/verify', {
+        purchases,
+      });
+      if (verified.plan) {
+        setUserProfile((prev) =>
+          prev ? { ...prev, subscription: verified.plan as any } : prev
+        );
+        setIsPricingModalOpen(false);
+      }
+    } catch (error: any) {
+      console.error('Restore purchases error:', error);
       setLimitWarning(error?.message || t.checkoutFailed);
     } finally {
       setIsCheckoutLoading(false);
@@ -1705,12 +1797,9 @@ function AppContent() {
     // per month (counted by transaction date in the current month). Paid plans
     // keep the total cap.
     const planId = userProfile?.subscription || 'free';
+    const currentMonthKey = localTodayISO().slice(0, 7);
     const txCount = planId === 'free'
-      ? transactions.filter((tx) => {
-          const d = new Date(tx.date);
-          const n = new Date();
-          return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth();
-        }).length
+      ? transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonthKey)).length
       : transactions.length;
     const txCheck = canUseFeature(planId, 'transactions', txCount);
     if (!txCheck.allowed) {
@@ -1961,13 +2050,28 @@ function AppContent() {
       return merged;
     });
 
-    await db.insertTransactions(
-      newTxs.map(tx => ({
-        ...tx,
-        payment_method: tx.paymentMethod || 'cash',
-        user_id: uid,
-      }))
-    );
+    try {
+      await db.insertTransactions(
+        newTxs.map(tx => ({
+          id: tx.id,
+          amount: tx.amount,
+          description: tx.description,
+          category: tx.category,
+          date: tx.date,
+          payment_method: tx.paymentMethod || 'cash',
+          user_id: uid,
+          ...(tx.currency ? { currency: tx.currency } : {}),
+        }))
+      );
+    } catch (saveErr) {
+      const newIds = new Set(newTxs.map(n => n.id));
+      setTransactions(prev => {
+        const rolledBack = prev.filter(p => !newIds.has(p.id));
+        try { localStorage.setItem(`transactions_${uid}`, JSON.stringify(rolledBack)); } catch { /* storage blocked */ }
+        return rolledBack;
+      });
+      throw saveErr;
+    }
 
     if (userProfile) {
       updateProfile({ xp: (userProfile.xp || 0) + newTxs.length * 10 }).catch(() => {});
@@ -2117,8 +2221,20 @@ function AppContent() {
 
       if (allScannedTxs.length > 0) {
         setOcrProgress(100);
-        setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + Math.max(1, succeededFiles) }));
-        await persistAutoScannedTransactions(user.id, allScannedTxs, transactions, succeededFiles, false);
+        try {
+          await persistAutoScannedTransactions(user.id, allScannedTxs, transactions, succeededFiles, false);
+          setMonthlyUsage(prev => ({ ...prev, receiptScans: prev.receiptScans + Math.max(1, succeededFiles) }));
+        } catch (saveErr) {
+          console.error('Error saving scanned transactions:', saveErr);
+          (errorAudio.current?.cloneNode(true) as HTMLAudioElement | null)?.play().catch(() => {});
+          window.navigator.vibrate?.([100, 50, 100]);
+          setLimitWarning(
+            language === 'es'
+              ? 'Se escaneó el documento, pero no se pudieron guardar las transacciones. Inténtalo de nuevo.'
+              : "Scanned your document, but couldn't save the transactions. Please try again."
+          );
+          return;
+        }
         if (succeededFiles < validFiles.length) {
           setLimitWarning(
             language === 'es'
@@ -2221,9 +2337,14 @@ function AppContent() {
 
       await db.insertTransactions(
         toSave.map(tx => ({
-          ...tx,
+          id: tx.id,
+          amount: tx.amount,
+          description: tx.description,
+          category: tx.category,
+          date: tx.date,
           payment_method: tx.paymentMethod || 'cash',
-          user_id: user.id
+          user_id: user.id,
+          ...(tx.currency ? { currency: tx.currency } : {}),
         }))
       );
       
@@ -2336,7 +2457,7 @@ function AppContent() {
           deletingIdsRef.current.delete(id);
           if (deletedTx) {
             setTransactions(prev => {
-              const updated = [deletedTx, ...prev].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+              const updated = [deletedTx, ...prev].sort((a, b) => toDateKey(b.date).localeCompare(toDateKey(a.date)));
               localStorage.setItem(`transactions_${user.id}`, JSON.stringify(updated));
               return updated;
             });
@@ -2357,21 +2478,21 @@ function AppContent() {
       return;
     }
 
+    const newCat = {
+      id: crypto.randomUUID(),
+      name: newCategoryName,
+      color: newCategoryColor,
+      budget: parseFloat(newCategoryBudget) || 0,
+    };
+
+    // Optimistic update
+    setCategories(prev => {
+      const updated = [...prev, newCat];
+      try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
+      return updated;
+    });
+
     try {
-      const newCat = {
-        id: crypto.randomUUID(),
-        name: newCategoryName,
-        color: newCategoryColor,
-        budget: parseFloat(newCategoryBudget) || 0,
-      };
-
-      // Optimistic update
-      setCategories(prev => {
-        const updated = [...prev, newCat];
-        localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated));
-        return updated;
-      });
-
       await db.insertCategory({
         id: newCat.id,
         name: newCat.name,
@@ -2383,26 +2504,63 @@ function AppContent() {
       setNewCategoryBudget('');
     } catch (error) {
       console.error('Error adding category:', error);
+      setCategories(prev => {
+        const rolledBack = prev.filter(c => c.id !== newCat.id);
+        try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(rolledBack)); } catch { /* storage blocked */ }
+        return rolledBack;
+      });
+      setLimitWarning(language === 'es' ? 'No se pudo guardar la categoría. Inténtalo de nuevo.' : 'Could not save category. Please try again.');
     }
   };
 
   const handleUpdateCategoryBudget = async (id: string, budget: number) => {
+    if (!user) return;
+    const previousCat = categories.find(c => c.id === id);
+    if (!previousCat || previousCat.budget === budget) return;
+
+    setCategories(prev => {
+      const updated = prev.map(c => c.id === id ? { ...c, budget } : c);
+      try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
+      return updated;
+    });
+
     try {
       await db.updateCategoryBudget(id, budget);
     } catch (error) {
       console.error('Error updating category budget:', error);
+      setCategories(prev => {
+        const rolledBack = prev.map(c => c.id === id ? previousCat : c);
+        try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(rolledBack)); } catch { /* storage blocked */ }
+        return rolledBack;
+      });
+      setLimitWarning(language === 'es' ? 'No se pudo actualizar el presupuesto.' : 'Could not update category budget.');
     }
   };
 
   const handleDeleteCategory = async (id: string) => {
+    if (!user) return;
     setConfirmDialog({
       message: t.confirmDeleteCategory,
       onConfirm: async () => {
         setConfirmDialog(null);
+        const deletedCat = categories.find(c => c.id === id);
+        setCategories(prev => {
+          const updated = prev.filter(c => c.id !== id);
+          try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(updated)); } catch { /* storage blocked */ }
+          return updated;
+        });
         try {
           await db.deleteCategory(id);
         } catch (error) {
           console.error('Error deleting category:', error);
+          if (deletedCat) {
+            setCategories(prev => {
+              const rolledBack = [...prev, deletedCat];
+              try { localStorage.setItem(`categories_${user.id}`, JSON.stringify(rolledBack)); } catch { /* storage blocked */ }
+              return rolledBack;
+            });
+          }
+          setLimitWarning(language === 'es' ? 'No se pudo eliminar la categoría.' : 'Could not delete category.');
         }
       }
     });
@@ -2681,17 +2839,37 @@ function AppContent() {
 
   const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory, otherCurrencyMetrics } = financialMetrics;
 
-  const currentMonth = new Date().toISOString().substring(0, 7);
+  const currentMonth = localTodayISO().substring(0, 7);
 
   // Memoize monthly burn rate (30-day expenses) scoped to primary currency
   const monthlyBurnRate = useMemo(() => {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     return transactions.filter(t => {
-      const txDate = new Date(t.date);
+      const txDate = parseLocalDate(t.date);
       const txCurr = (t.currency || currency || 'USD').toUpperCase();
       return txCurr === primaryCurrencyCode && txDate >= thirtyDaysAgo && t.category !== 'Income' && t.category !== 'Ingresos';
     }).reduce((sum, t) => sum + Math.abs(t.amount), 0);
   }, [transactions, primaryCurrencyCode, currency]);
+
+  const handleExportFilteredCsv = useCallback(() => {
+    if (filteredTransactions.length === 0) return;
+    const rows = filteredTransactions.map(tx => {
+      const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
+      const signedAmount = isInc ? Math.abs(Number(tx.amount) || 0) : -Math.abs(Number(tx.amount) || 0);
+      return [
+        toDateKey(tx.date) || String(tx.date).slice(0, 10),
+        tx.description,
+        tx.category,
+        tx.paymentMethod || '',
+        (tx.currency || currency || 'USD').toUpperCase(),
+        Math.round(signedAmount * 100) / 100,
+      ];
+    });
+    downloadCsv(`mango-transactions-${localTodayISO()}.csv`, [
+      ['Date', 'Business / Description', 'Category', 'Payment Method', 'Currency', 'Amount'],
+      ...rows,
+    ]);
+  }, [filteredTransactions, currency]);
 
   // Memoize theme and translations
   const theme = useMemo(() => THEMES[userProfile?.profession || 'eco'] || THEMES.eco, [userProfile?.profession]);
@@ -2727,7 +2905,7 @@ function AppContent() {
     return () => clearInterval(id);
   }, []);
   useEffect(() => {
-    if (!user) return;
+    if (!user || isNativeAndroid()) return;
     let cancelled = false;
     apiGet<SubscriptionInfo>('/api/subscription')
       .then((data) => { if (!cancelled) setSubscriptionInfo(data); })
@@ -2955,8 +3133,8 @@ function AppContent() {
                           ? `Tu prueba termina en ${trialCountdown} — Reclama MANGO5 (5 meses gratis) antes de que cierre`
                           : `Free trial ends in ${trialCountdown} — Claim MANGO5 (5 months free) before your window closes`)
                       : (language === 'es'
-                          ? `Plan gratis: ${Math.max(0, 9 - transactions.filter((tx) => { const d = new Date(tx.date); const n = new Date(); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth(); }).length)} de 9 gastos este mes · Desbloquea escaneo con IA (MANGO12)`
-                          : `Free plan: ${Math.max(0, 9 - transactions.filter((tx) => { const d = new Date(tx.date); const n = new Date(); return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth(); }).length)} of 9 free entries left · Unlock AI scan (7-day free trial)`)}
+                          ? `Plan gratis: ${Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)} de 9 gastos este mes · Desbloquea escaneo con IA (MANGO12)`
+                          : `Free plan: ${Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)} of 9 free entries left · Unlock AI scan (7-day free trial)`)}
                   </span>
                 </div>
                 <span className="shrink-0 px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-black uppercase tracking-wider">
@@ -3290,71 +3468,88 @@ function AppContent() {
 
         {/* Budget Progress Section */}
         <div id="tutorial-budget" className="space-y-4 sm:space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <TrendingUp size={20} className={theme.text} />
               <h3 className="font-bold text-lg">{t.budgetProgress}</h3>
-            </div>
-            
-            <div className="flex flex-col items-start sm:items-end gap-1.5">
-              <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-gray-100 dark:border-slate-800 shadow-sm">
-                {Object.keys(THEMES).map((prof) => {
-                  const Icon = THEMES[prof].icon;
-                  return (
-                    <motion.button
-                      key={prof}
-                      whileTap={{ scale: 0.9 }}
-                      whileHover={{ scale: 1.05 }}
-                      onClick={() => updateProfile({ profession: prof })}
-                      className={cn(
-                        "w-10 h-10 rounded-lg transition-all flex items-center justify-center",
-                        userProfile?.profession === prof 
-                          ? `${THEMES[prof].primary} text-white shadow-lg ${THEMES[prof].shadow}` 
-                          : `bg-white dark:bg-slate-800 ${THEMES[prof].text} hover:bg-gray-50 dark:hover:bg-slate-700 border border-gray-100 dark:border-slate-700`
-                      )}
-                      title={t[prof as keyof typeof t] as string}
-                    >
-                      <Icon size={18} />
-                    </motion.button>
-                  );
-                })}
-              </div>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mr-1 flex flex-wrap items-center gap-2">
-                {t.selectProfession}: 
-                <span className={cn("transition-colors duration-500", theme.text)}>
-                  {t[userProfile?.profession as keyof typeof t] as string}
-                </span>
-                {(() => {
-                  const profPresets = getProfessionConfig(userProfile?.profession).categories;
-                  const existing = new Set(categories.map((c) => c.name.trim().toLowerCase()));
-                  const hasMissing = profPresets.some((p) => !existing.has(p.name.trim().toLowerCase()));
-                  return hasMissing ? (
-                    <button
-                      type="button"
-                      onClick={() => applyProfessionBudgetPresets(userProfile?.profession || 'eco')}
-                      className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 normal-case tracking-normal font-semibold transition-colors"
-                    >
-                      {language === 'es' ? '+ Aplicar categorías' : '+ Apply preset budgets'}
-                    </button>
-                  ) : null;
-                })()}
-                {themeUpdateSuccess && (
-                  <motion.span 
-                    initial={{ opacity: 0, x: -5 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    className="text-emerald-500 lowercase font-medium"
-                  >
-                    ✓ updated
-                  </motion.span>
-                )}
-              </p>
-              {userProfile?.profession && (
-                <p className="text-[9px] text-gray-400 italic mr-1 max-w-[180px] text-right leading-tight">
-                  {(t.themeDescriptions as any)[userProfile.profession]}
-                </p>
+              {themeUpdateSuccess && (
+                <motion.span 
+                  initial={{ opacity: 0, x: -5 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold"
+                >
+                  ✓ {language === 'es' ? 'Actualizado' : 'Updated'}
+                </motion.span>
               )}
             </div>
+            
+            <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-gray-100 dark:border-slate-800 shadow-sm">
+              {Object.keys(THEMES).map((prof) => {
+                const Icon = THEMES[prof].icon;
+                const isActive = (userProfile?.profession || 'eco') === prof;
+                const shortLabel = prof === 'creative' ? (language === 'es' ? 'Creativo' : 'Creative')
+                  : prof === 'corporate' ? (language === 'es' ? 'Finanzas' : 'Finance')
+                  : prof === 'eco' ? 'Eco'
+                  : prof === 'tech' ? 'Tech'
+                  : (language === 'es' ? 'Médico' : 'Medical');
+                return (
+                  <motion.button
+                    key={prof}
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => handleSelectProfession(prof)}
+                    className={cn(
+                      "min-h-[44px] px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs font-bold",
+                      isActive
+                        ? `${THEMES[prof].primary} text-white shadow-md ${THEMES[prof].shadow}` 
+                        : `bg-transparent text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800`
+                    )}
+                    title={t[prof as keyof typeof t] as string}
+                  >
+                    <Icon size={16} />
+                    <span>{shortLabel}</span>
+                  </motion.button>
+                );
+              })}
+            </div>
           </div>
+
+          {/* Profession Focus & Smart Preset Banner */}
+          {(() => {
+            const profConfig = getProfessionConfig(userProfile?.profession);
+            const profPresets = profConfig.categories;
+            const existingMap = new Map(categories.map((c) => [c.name.trim().toLowerCase(), c]));
+            const needsPresetSync = profPresets.some((p) => {
+              const match = existingMap.get(p.name.trim().toLowerCase());
+              return !match || (p.budget > 0 && match.budget !== p.budget);
+            });
+            return (
+              <div className="bg-white/80 dark:bg-slate-900/80 border border-gray-100 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-xs font-bold text-gray-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+                    <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider text-white", theme.primary)}>
+                      {language === 'es' ? profConfig.labelEs : profConfig.labelEn}
+                    </span>
+                    <span className="text-gray-500 dark:text-slate-400 font-medium">
+                      {language === 'es' ? profConfig.descriptionEs : profConfig.descriptionEn}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-gray-500 dark:text-slate-400">
+                    <span className="font-semibold text-gray-700 dark:text-slate-300">{language === 'es' ? 'Enfoque IA:' : 'AI Focus:'}</span> {profConfig.aiFocus}
+                  </p>
+                </div>
+                {needsPresetSync && (
+                  <button
+                    type="button"
+                    onClick={() => applyProfessionBudgetPresets(profConfig.id, true)}
+                    className="min-h-[44px] shrink-0 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors shadow-sm"
+                  >
+                    {language === 'es' ? 'Aplicar presupuestos recomendados' : 'Apply recommended budgets'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
             <AnimatePresence mode="popLayout">
               {isFetching ? (
@@ -3749,6 +3944,16 @@ function AppContent() {
                       ))}
                     </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={handleExportFilteredCsv}
+                    disabled={filteredTransactions.length === 0}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-40 cursor-pointer"
+                    title="Export visible transactions to CSV"
+                  >
+                    <Download size={14} />
+                    <span>{language === 'es' ? 'Exportar CSV' : 'Export CSV'}</span>
+                  </button>
                   <div className="flex items-center gap-2 text-sm text-gray-500">
                     <PieChart size={16} />
                     <span>{filteredTransactions.length} {t.total}</span>
@@ -5205,7 +5410,7 @@ function AppContent() {
                 </div>
 
                 <div className="p-8 overflow-y-auto custom-scrollbar">
-                  {userProfile?.subscription === 'free' && promoAvailable && mango12BannerVisible(foundingOffer) && (
+                  {!isNativeAndroid() && userProfile?.subscription === 'free' && promoAvailable && mango12BannerVisible(foundingOffer) && (
                     <motion.button
                       whileHover={{ scale: 1.01 }}
                       whileTap={{ scale: 0.99 }}
@@ -5237,7 +5442,7 @@ function AppContent() {
                       <p className="text-sm text-gray-600 mt-1">{t.trialEndedBody}</p>
                     </div>
                   )}
-                  {subscriptionInfo?.status === 'trialing' && trialCountdown && !subscriptionInfo.cancelAtPeriodEnd && (
+                  {!isNativeAndroid() && subscriptionInfo?.status === 'trialing' && trialCountdown && !subscriptionInfo.cancelAtPeriodEnd && (
                     <div className="mb-6 p-5 rounded-2xl border border-amber-200 bg-amber-50">
                       <div className="flex items-center justify-between gap-3">
                         <div>
@@ -5252,7 +5457,7 @@ function AppContent() {
                       </div>
                     </div>
                   )}
-                  {subscriptionInfo?.hasSubscription && subscriptionInfo.cancelAtPeriodEnd && (
+                  {!isNativeAndroid() && subscriptionInfo?.hasSubscription && subscriptionInfo.cancelAtPeriodEnd && (
                     <div className="mb-6 p-5 rounded-2xl border border-gray-200 bg-gray-50">
                       <div className="flex items-center justify-between gap-3">
                         <div>
@@ -5338,7 +5543,7 @@ function AppContent() {
 
                         <button
                           onClick={() => userProfile?.subscription === plan.id ? handleManageSubscription() : handleSubscribe(plan.id)}
-                          disabled={isCheckoutLoading || userProfile?.subscription === plan.id}
+                          disabled={isCheckoutLoading}
                           className={cn(
                             "w-full py-2 rounded-xl font-bold text-sm transition-all",
                             userProfile?.subscription === plan.id 
@@ -5353,7 +5558,7 @@ function AppContent() {
                               : t.subscribe}
                         </button>
 
-                        {userProfile?.subscription !== plan.id && !inAppBilling && (
+                        {!inAppBilling && !isNativeAndroid() && userProfile?.subscription !== plan.id && (
                           <div className="mt-3 text-center">
                             <button
                               onClick={() => handleSubscribe(plan.id, true)}
@@ -5377,20 +5582,16 @@ function AppContent() {
                   {inAppBilling && (
                     <div className="mt-6 text-center space-y-3">
                       <button
-                        onClick={handleRestorePurchases}
+                        onClick={handleRestoreApplePurchases}
                         disabled={isCheckoutLoading}
                         className="text-sm font-semibold text-gray-700 underline underline-offset-2"
                       >
                         {language === 'es' ? 'Restaurar compras' : 'Restore Purchases'}
                       </button>
                       <p className="text-[11px] leading-snug text-gray-400 max-w-xl mx-auto">
-                        {appStore === 'google'
-                          ? (language === 'es'
-                            ? 'El pago se carga a tu cuenta de Google Play al confirmar. La suscripción se renueva automáticamente hasta que la canceles. Adminístrala o cancélala en Google Play, en Pagos y suscripciones.'
-                            : 'Payment is charged to your Google Play account at confirmation. The subscription renews automatically until you cancel it. Manage or cancel it in Google Play under Payments & subscriptions.')
-                          : (language === 'es'
-                            ? 'El pago se carga a tu cuenta de Apple al confirmar. La suscripción se renueva automáticamente salvo que la canceles al menos 24 horas antes del fin del período. Adminístrala en Ajustes de tu cuenta de Apple.'
-                            : 'Payment is charged to your Apple ID at confirmation. The subscription renews automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel it in your Apple ID settings.')}
+                        {language === 'es'
+                          ? 'El pago se carga a tu cuenta de Apple al confirmar. La suscripción se renueva automáticamente salvo que la canceles al menos 24 horas antes del fin del período. Adminístrala en Ajustes de tu cuenta de Apple.'
+                          : 'Payment is charged to your Apple ID at confirmation. The subscription renews automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel it in your Apple ID settings.'}
                         {' '}
                         <a href="https://mango.isaac-trinidad.work/terms.html" target="_blank" rel="noopener noreferrer" className="underline">{language === 'es' ? 'Términos' : 'Terms of Use'}</a>
                         {' · '}
@@ -5399,7 +5600,30 @@ function AppContent() {
                     </div>
                   )}
 
-                  {foundingOffer && !inAppBilling && (
+                  {isNativeAndroid() && (
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={handleRestorePurchases}
+                        disabled={isCheckoutLoading}
+                        className="px-4 py-2 rounded-xl border border-gray-200 dark:border-slate-700 text-xs font-semibold text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        {language === 'es' ? 'Restaurar compras' : 'Restore Purchases'}
+                      </button>
+                      {userProfile?.subscription && userProfile.subscription !== 'free' && (
+                        <button
+                          type="button"
+                          onClick={handleManageSubscription}
+                          disabled={isCheckoutLoading}
+                          className="px-4 py-2 rounded-xl border border-gray-200 dark:border-slate-700 text-xs font-semibold text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors"
+                        >
+                          {language === 'es' ? 'Administrar en Google Play' : 'Manage in Google Play'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {!inAppBilling && !isNativeAndroid() && foundingOffer && (
                     <FoundingOfferBanner
                       status={foundingOffer}
                       t={t}
@@ -5412,56 +5636,58 @@ function AppContent() {
                     />
                   )}
 
-                  {!inAppBilling && (<>
-                  <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                    <input
-                      value={promoCodeInput}
-                      onChange={(e) => { setPromoCodeInput(e.target.value); setPromoError(null); }}
-                      placeholder={t.promoPlaceholder}
-                      disabled={!!appliedPromo || isCheckoutLoading}
-                      className="flex-1 px-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-gray-400 uppercase"
-                    />
-                    {appliedPromo ? (
-                      <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied(appliedPromo, PROMO_MONTHS[appliedPromo])}</span>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          const code = promoCodeInput.trim().toUpperCase();
-                          if (!(code in PROMO_MONTHS)) {
-                            setPromoError(t.promoInvalid);
-                            return;
-                          }
-                          // Offer schedule (Isaac, Nov 18): the founding
-                          // offer (MANGO5/MANGO3) runs through Dec 6 and
-                          // MANGO12 is paused Nov 19 – Dec 6, then capped
-                          // at 100 from Dec 7. The server enforces it at
-                          // checkout; this is the early, friendly error.
-                          if (code === 'MANGO12' && foundingOffer?.mango12) {
-                            if (foundingOffer.mango12.status === 'paused') {
-                              setPromoError(t.promoMango12Paused);
-                              return;
-                            }
-                            if (foundingOffer.mango12.status === 'ended') {
-                              setPromoError(t.promoMango12Ended);
-                              return;
-                            }
-                          }
-                          if ((code === 'MANGO5' || code === 'MANGO3') && foundingOffer?.phase === 'mango12') {
-                            setPromoError(t.promoFoundingEnded);
-                            return;
-                          }
-                          setAppliedPromo(code);
-                          setPromoError(null);
-                        }}
-                        disabled={isCheckoutLoading}
-                        className="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-bold"
-                      >
-                        {t.promoApply}
-                      </button>
-                    )}
-                  </div>
-                  {promoError && <p className="mt-2 text-xs text-red-500">{promoError}</p>}
-                  </>)}
+                  {!inAppBilling && !isNativeAndroid() && (
+                    <>
+                      <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          value={promoCodeInput}
+                          onChange={(e) => { setPromoCodeInput(e.target.value); setPromoError(null); }}
+                          placeholder={t.promoPlaceholder}
+                          disabled={!!appliedPromo || isCheckoutLoading}
+                          className="flex-1 px-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-gray-400 uppercase"
+                        />
+                        {appliedPromo ? (
+                          <span className="px-4 py-2 rounded-xl bg-green-50 text-green-700 text-sm font-bold text-center">{t.promoApplied(appliedPromo, PROMO_MONTHS[appliedPromo])}</span>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              const code = promoCodeInput.trim().toUpperCase();
+                              if (!(code in PROMO_MONTHS)) {
+                                setPromoError(t.promoInvalid);
+                                return;
+                              }
+                              // Offer schedule (Isaac, Nov 18): the founding
+                              // offer (MANGO5/MANGO3) runs through Dec 6 and
+                              // MANGO12 is paused Nov 19 – Dec 6, then capped
+                              // at 100 from Dec 7. The server enforces it at
+                              // checkout; this is the early, friendly error.
+                              if (code === 'MANGO12' && foundingOffer?.mango12) {
+                                if (foundingOffer.mango12.status === 'paused') {
+                                  setPromoError(t.promoMango12Paused);
+                                  return;
+                                }
+                                if (foundingOffer.mango12.status === 'ended') {
+                                  setPromoError(t.promoMango12Ended);
+                                  return;
+                                }
+                              }
+                              if ((code === 'MANGO5' || code === 'MANGO3') && foundingOffer?.phase === 'mango12') {
+                                setPromoError(t.promoFoundingEnded);
+                                return;
+                              }
+                              setAppliedPromo(code);
+                              setPromoError(null);
+                            }}
+                            disabled={isCheckoutLoading}
+                            className="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-bold"
+                          >
+                            {t.promoApply}
+                          </button>
+                        )}
+                      </div>
+                      {promoError && <p className="mt-2 text-xs text-red-500">{promoError}</p>}
+                    </>
+                  )}
 
                   {myReferralCode && myReferralLink && (
                     <div className="mt-6 p-6 rounded-2xl border border-gray-100 bg-gray-50">

@@ -1,35 +1,27 @@
 import { apiPost } from './api';
-import { isAndroidApp, isIOSApp } from './native-auth';
+import { isIOSApp } from './native-auth';
 
-// In-app purchases for the phone apps, through RevenueCat.
+// Apple in-app purchases for the iPhone app, through RevenueCat.
 //
-// Store rules: inside the iPhone app paid plans are sold only with Apple
-// in-app purchase, and inside the Android app only with Google Play billing.
-// The web keeps Stripe checkout. All three end up in the same place: Mango's
-// server sets user_profiles.subscription (the RevenueCat webhook and
-// /api/revenuecat/sync for the stores, the Stripe webhook for the web), so a
-// plan bought anywhere works everywhere.
+// App Store rules: inside the iPhone app, paid plans are sold only with
+// in-app purchase. The Android app uses Google Play Billing directly
+// (src/lib/play-billing.ts, verified by /api/google-play/verify), and the web
+// keeps Stripe. All of them end up in user_profiles.subscription, set by
+// Mango's server, so a plan bought anywhere works everywhere.
 //
 // App Store Connect product IDs, one per plan and billing period:
 //   mango.solo.monthly       mango.solo.annual
 //   mango.family.monthly     mango.family.annual
 //   mango.startup.monthly    mango.startup.annual
 //   mango.enterprise.monthly mango.enterprise.annual
-//
-// Google Play: one subscription per plan (mango.solo, mango.family,
-// mango.startup, mango.enterprise), each with two base plans, "monthly" and
-// "annual". RevenueCat names those products mango.solo:monthly and so on.
-//
-// The worker maps both kinds back to plans (planForStoreProduct in worker/index.ts).
+// The worker maps them back to plans (planForStoreProduct in worker/index.ts).
 
 export type BillingPeriod = 'monthly' | 'annual';
-export type AppStoreKind = 'apple' | 'google';
+export type AppStoreKind = 'apple';
 
-/** Which phone store bills plans here, or null on the web (Stripe). */
+/** 'apple' in the iPhone app, where plans go through RevenueCat; otherwise null. */
 export function storeBilling(): AppStoreKind | null {
-  if (isIOSApp()) return 'apple';
-  if (isAndroidApp()) return 'google';
-  return null;
+  return isIOSApp() ? 'apple' : null;
 }
 
 /** True in the phone apps, where plans must be bought through the store. */
@@ -38,15 +30,10 @@ export function usesStorePurchases(): boolean {
 }
 
 export function storeProductId(planId: string, period: BillingPeriod): string {
-  return storeBilling() === 'google' ? `mango.${planId}:${period}` : `mango.${planId}.${period}`;
+  return `mango.${planId}.${period}`;
 }
 
 const IOS_KEY: string = import.meta.env.VITE_REVENUECAT_IOS_KEY || '';
-const ANDROID_KEY: string = import.meta.env.VITE_REVENUECAT_ANDROID_KEY || '';
-
-function storeName(): string {
-  return storeBilling() === 'google' ? 'Google Play' : 'the App Store';
-}
 
 let configuredFor: string | null = null;
 
@@ -57,12 +44,10 @@ async function purchases() {
 
 /** Links purchases to the signed-in Mango user. Call after sign-in. */
 export async function initStorePurchases(userId: string): Promise<void> {
-  const store = storeBilling();
-  if (!store) return;
-  const apiKey = store === 'google' ? ANDROID_KEY : IOS_KEY;
+  if (!usesStorePurchases()) return;
+  const apiKey = IOS_KEY;
   if (!apiKey) {
-    const name = store === 'google' ? 'VITE_REVENUECAT_ANDROID_KEY' : 'VITE_REVENUECAT_IOS_KEY';
-    console.error(`Mango: ${name} is not set, so in-app purchases are off.`);
+    console.error('Mango: VITE_REVENUECAT_IOS_KEY is not set, so in-app purchases are off.');
     return;
   }
   const Purchases = await purchases();
@@ -111,7 +96,7 @@ export async function buyPlanInStore(planId: string, period: BillingPeriod): Pro
   const pkg = Object.values(offerings.all || {})
     .flatMap((o) => o.availablePackages)
     .find((p) => p.product.identifier === productId);
-  if (!pkg) throw new Error(`This plan is not available in ${storeName()} right now. Please try again later.`);
+  if (!pkg) throw new Error(`This plan is not available in the App Store right now. Please try again later.`);
 
   try {
     await Purchases.purchasePackage({ aPackage: pkg });
@@ -123,7 +108,7 @@ export async function buyPlanInStore(planId: string, period: BillingPeriod): Pro
   return 'purchased';
 }
 
-/** Restores earlier store purchases (required by Apple, offered on Android too). */
+/** Restores earlier App Store purchases (required by Apple). */
 export async function restoreStorePurchases(): Promise<void> {
   if (configuredFor === null) throw new Error('In-app purchases are not ready yet. Please try again in a moment.');
   const Purchases = await purchases();
@@ -136,6 +121,5 @@ export async function syncStorePlan(): Promise<{ plan?: string }> {
   return apiPost<{ plan?: string }>('/api/revenuecat/sync', {});
 }
 
-/** Each store's own page for changing or cancelling subscriptions. */
+/** Apple's own page for changing or cancelling App Store subscriptions. */
 export const APPLE_MANAGE_SUBSCRIPTIONS_URL = 'https://apps.apple.com/account/subscriptions';
-export const GOOGLE_MANAGE_SUBSCRIPTIONS_URL = 'https://play.google.com/store/account/subscriptions?package=com.mangofinance.app';

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useCallback } from 'react';
 import { translations, type Language } from './translations';
 import { canUseFeature } from './config/plans';
 import { aiGenerate, aiOpenRouter } from './lib/api';
+import { parseLocalDate } from './lib/date';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { 
@@ -135,7 +136,7 @@ export const FinancialProvider: React.FC<{
     endDateObj.setHours(23, 59, 59, 999);
 
     const filteredTx = transactions.filter(tx => {
-      const txDate = new Date(tx.date);
+      const txDate = parseLocalDate(tx.date);
       return txDate >= startDateObj && txDate <= endDateObj;
     });
 
