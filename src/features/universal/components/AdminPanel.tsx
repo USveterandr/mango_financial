@@ -5,7 +5,9 @@ import {
   fetchAdminUsers,
   adminCreateUser,
   adminDeleteUser,
+  adminUpdatePlan,
   isAdminEmail,
+  presenceOf,
   type AdminOverview,
   type AdminUserRow,
 } from '../../../lib/admin';
@@ -141,6 +143,25 @@ export function AdminPanel({ t }: AdminPanelProps) {
       setDeleting(false);
     }
   };
+
+  const [planSaving, setPlanSaving] = useState<string | null>(null);
+  const handlePlanChange = async (u: AdminUserRow, plan: string) => {
+    if (plan === u.plan) return;
+    setDeleteError(null);
+    setDeleteMessage(null);
+    setPlanSaving(u.id);
+    try {
+      await adminUpdatePlan(u.id, plan);
+      setUsers(prev => prev.map(x => (x.id === u.id ? { ...x, plan, status: plan === 'free' ? 'none' : 'active' } : x)));
+      setDeleteMessage(`${u.email || u.id}: ${PLAN_LABELS[plan] || plan}`);
+    } catch (err: any) {
+      setDeleteError(err?.message || t.admin.loadError);
+    } finally {
+      setPlanSaving(null);
+    }
+  };
+
+  const onlineCount = users.filter(u => presenceOf(u.lastSeen) === 'online').length;
 
   const statCard = (label: string, value: number) => (
     <div className="bg-gray-50 dark:bg-slate-800 rounded-2xl p-4">
@@ -336,6 +357,9 @@ export function AdminPanel({ t }: AdminPanelProps) {
           </label>
         </div>
 
+        <p className="text-xs text-gray-500 dark:text-slate-400 mb-2 flex items-center gap-1.5">
+          <span className="inline-block w-2 h-2 rounded-full bg-emerald-500" /> {onlineCount} online now on this page · plan changes here are free comps and don't touch Stripe
+        </p>
         {error && <p className="text-sm text-rose-600 mb-2">{error}</p>}
         {deleteMessage && <p className="text-sm text-emerald-600 mb-2">{deleteMessage}</p>}
         {deleteError && <p className="text-sm text-rose-600 mb-2">{deleteError}</p>}
@@ -359,7 +383,14 @@ export function AdminPanel({ t }: AdminPanelProps) {
                 {users.map((u) => (
                   <tr key={u.id} className="border-b border-gray-50 dark:border-slate-800/60">
                     <td className="py-2 pr-3">
-                      <div className="font-semibold text-gray-900 dark:text-white break-all">
+                      <div className="font-semibold text-gray-900 dark:text-white break-all flex items-center gap-1.5">
+                        {!u.deleted && (
+                          <span
+                            className={`inline-block w-2 h-2 rounded-full shrink-0 ${presenceOf(u.lastSeen) === 'online' ? 'bg-emerald-500' : presenceOf(u.lastSeen) === 'recent' ? 'bg-amber-400' : 'bg-gray-300 dark:bg-slate-600'}`}
+                            title={u.lastSeen ? `Last seen ${new Date(u.lastSeen).toLocaleString()}` : 'Not seen yet'}
+                            aria-label={presenceOf(u.lastSeen) === 'online' ? 'Online now' : presenceOf(u.lastSeen) === 'recent' ? 'Seen today' : 'Offline'}
+                          />
+                        )}
                         {u.email || '—'}
                       </div>
                       {u.deleted && (
@@ -368,7 +399,23 @@ export function AdminPanel({ t }: AdminPanelProps) {
                         </span>
                       )}
                     </td>
-                    <td className="py-2 pr-3 text-gray-600 dark:text-slate-300">{PLAN_LABELS[u.plan] || u.plan}</td>
+                    <td className="py-2 pr-3 text-gray-600 dark:text-slate-300">
+                      {!u.deleted && u.email && !isAdminEmail(u.email) && u.plan !== 'noProfile' ? (
+                        <select
+                          value={u.plan}
+                          disabled={planSaving === u.id}
+                          onChange={(e) => handlePlanChange(u, e.target.value)}
+                          aria-label={`Plan for ${u.email}`}
+                          className="bg-transparent border border-gray-200 dark:border-slate-700 rounded-lg px-2 py-1 text-sm"
+                        >
+                          {PLAN_FILTERS.map(p => (
+                            <option key={p} value={p}>{PLAN_LABELS[p]}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        PLAN_LABELS[u.plan] || u.plan
+                      )}
+                    </td>
                     <td className="py-2 pr-3 text-gray-600 dark:text-slate-300">{u.status === 'none' ? '—' : u.status}</td>
                     <td className="py-2 pr-3 text-gray-600 dark:text-slate-300">{formatDate(u.signupDate)}</td>
                     <td className="py-2 pr-3 text-gray-600 dark:text-slate-300">

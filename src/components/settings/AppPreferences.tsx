@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { X, Globe, Check, Sun, Moon, Monitor, Download, Trash2, Loader2, Briefcase } from 'lucide-react';
+import { X, Globe, Check, Sun, Moon, Monitor, Download, Trash2, Loader2, Briefcase, Bell } from 'lucide-react';
+import type { NotificationPrefs } from '../../features/insights/notificationPrefs';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -37,6 +38,11 @@ interface AppPreferencesProps {
   // "Your data": download everything, or delete the account for good.
   onExportData?: () => Promise<void>;
   onDeleteAccount?: () => Promise<void>;
+  // In-app alerts: the weekly Spending Pulse reminder and budget alerts.
+  notifications?: NotificationPrefs;
+  onNotificationsChange?: (updates: Partial<NotificationPrefs>) => void;
+  // Wipes transactions, budgets, goals, subscriptions and net worth; keeps the account.
+  onResetData?: () => Promise<void>;
 }
 
 const TEXT = {
@@ -57,6 +63,17 @@ const TEXT = {
     profession: 'Profession',
     professionHint: 'Tailors your accent theme, AI insights, and suggested budget categories.',
     appearance: 'Appearance',
+    notifications: 'Notifications',
+    weeklyPulse: 'Weekly Spending Pulse',
+    weeklyPulseHint: 'Marks the Spending Pulse on your dashboard when a new week starts.',
+    resetData: 'Start over (erase my data)',
+    resetWarning: 'This erases your transactions, budgets, goals, subscriptions and net worth on every device. Your account, plan and business records stay. It can\'t be undone.',
+    resetTypeLabel: 'Type RESET to confirm',
+    resetWord: 'RESET',
+    resetConfirm: 'Erase my data',
+    resetting: 'Erasing…',
+    budgetAlerts: 'Budget alerts',
+    budgetAlertsHint: 'Tells you when an expense takes a category past 80% or 100% of its monthly budget.',
     light: 'Light',
     dark: 'Dark',
     system: 'Automatic',
@@ -91,6 +108,17 @@ const TEXT = {
     profession: 'Profesión',
     professionHint: 'Ajusta el tema, los análisis de IA y las categorías de presupuesto sugeridas.',
     appearance: 'Apariencia',
+    notifications: 'Notificaciones',
+    weeklyPulse: 'Pulso semanal de gastos',
+    weeklyPulseHint: 'Marca el Pulso de gastos en tu panel cuando empieza una semana nueva.',
+    resetData: 'Empezar de cero (borrar mis datos)',
+    resetWarning: 'Esto borra tus movimientos, presupuestos, metas, suscripciones y patrimonio en todos tus dispositivos. Tu cuenta, tu plan y los registros del negocio se quedan. No se puede deshacer.',
+    resetTypeLabel: 'Escribe BORRAR para confirmar',
+    resetWord: 'BORRAR',
+    resetConfirm: 'Borrar mis datos',
+    resetting: 'Borrando…',
+    budgetAlerts: 'Alertas de presupuesto',
+    budgetAlertsHint: 'Te avisa cuando un gasto pasa el 80% o el 100% del presupuesto mensual de una categoría.',
     light: 'Claro',
     dark: 'Oscuro',
     system: 'Automático',
@@ -110,7 +138,11 @@ const TEXT = {
   },
 };
 
-export function AppPreferences({ isOpen, onClose, value, onChange, onExportData, onDeleteAccount }: AppPreferencesProps) {
+export function AppPreferences({ isOpen, onClose, value, onChange, onExportData, onDeleteAccount, notifications, onNotificationsChange, onResetData }: AppPreferencesProps) {
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetText, setResetText] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState('');
   const tx = TEXT[value.language] || TEXT.en;
   const [dataBusy, setDataBusy] = useState<'export' | 'delete' | null>(null);
   const [dataMessage, setDataMessage] = useState<{ text: string; error: boolean } | null>(null);
@@ -353,6 +385,75 @@ export function AppPreferences({ isOpen, onClose, value, onChange, onExportData,
               </button>
             </div>
           </div>
+
+          {notifications && onNotificationsChange && (
+            <div className="space-y-2">
+              <p className={cn(sectionLabel, 'flex items-center gap-1.5')}><Bell size={14} /> {tx.notifications}</p>
+              {([
+                ['weeklyPulse', tx.weeklyPulse, tx.weeklyPulseHint],
+                ['budgetAlerts', tx.budgetAlerts, tx.budgetAlertsHint],
+              ] as const).map(([key, label, hint]) => (
+                <label key={key} className="flex items-start gap-3 p-3 rounded-xl border border-gray-200 dark:border-slate-700 cursor-pointer">
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-semibold text-gray-900 dark:text-white">{label}</span>
+                    <span className="block text-xs text-gray-500 dark:text-slate-400">{hint}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-checked={notifications[key]}
+                    checked={notifications[key]}
+                    onChange={(e) => onNotificationsChange({ [key]: e.target.checked })}
+                    className="mt-1 w-5 h-5 accent-emerald-600 shrink-0"
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+
+          {onResetData && (
+            <div className="space-y-2">
+              {!resetOpen ? (
+                <button
+                  type="button"
+                  onClick={() => { setResetOpen(true); setResetText(''); setResetError(''); }}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold border border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-all"
+                >
+                  <Trash2 size={16} /> {tx.resetData}
+                </button>
+              ) : (
+                <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 space-y-2">
+                  <p className="text-xs text-amber-800 dark:text-amber-200">{tx.resetWarning}</p>
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200">
+                    {tx.resetTypeLabel}
+                    <input value={resetText} onChange={(e) => setResetText(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm" autoCapitalize="characters" />
+                  </label>
+                  {resetError && <p className="text-xs text-red-600">{resetError}</p>}
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => setResetOpen(false)} className="flex-1 py-2 rounded-lg text-sm font-semibold bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700">{tx.cancel}</button>
+                    <button
+                      type="button"
+                      disabled={resetText.trim().toUpperCase() !== tx.resetWord || resetBusy}
+                      onClick={async () => {
+                        setResetBusy(true);
+                        setResetError('');
+                        try {
+                          await onResetData();
+                        } catch (e: any) {
+                          setResetError(e?.message || 'Something went wrong. Try again.');
+                          setResetBusy(false);
+                        }
+                      }}
+                      className="flex-1 py-2 rounded-lg text-sm font-bold bg-amber-600 text-white disabled:opacity-50 flex items-center justify-center gap-1"
+                    >
+                      {resetBusy && <Loader2 size={14} className="animate-spin" />}
+                      {resetBusy ? tx.resetting : tx.resetConfirm}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {(onExportData || onDeleteAccount) && (
             <div className="space-y-2">
