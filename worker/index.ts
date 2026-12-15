@@ -1895,6 +1895,94 @@ async function handleAdminCreateUser(request: Request, _env: Env, db: SupabaseCl
 // is NOT deleted. Then remove the auth user. The profile row stays on
 // purpose: it is the record that this account existed, so the "deleted
 // users" count stays real. Isaac's own accounts can never be deleted here.
+// ---------- account deletion ----------
+// One function for both "Delete my account" and the admin panel, so both
+// remove exactly the same things. Order: cancel billing first (if Stripe
+// refuses, nothing is deleted), then data, then files, then the login.
+// Deleting user_profiles cascades transactions, categories, goals and
+// net_worth_items; the tables below have no link to it, so they are listed.
+const USER_DATA_TABLES = [
+  'documents',
+  'payments',
+  'invoices', // cascades invoice_items and invoice_reminders
+  'recurring_invoices',
+  'invoice_sequences',
+  'clients',
+  'employees',
+  'company_info',
+  'device_tokens',
+  'scheduled_notifications',
+  'net_worth_items',
+] as const;
+const USER_FILE_BUCKETS = ['avatars', 'business-assets'] as const;
+
+type DeleteResult =
+  | { ok: true; googlePlay: boolean }
+  | { ok: false; status: number; error: string };
+
+async function deleteUserEverywhere(env: Env, db: SupabaseClient, userId: string): Promise<DeleteResult> {
+  const { data: rows } = await db
+    .from('user_profiles')
+    .select('stripe_subscription_id, billing_provider')
+    .eq('id', userId);
+  const profile = rows?.[0] as { stripe_subscription_id?: string | null; billing_provider?: string | null } | undefined;
+
+  const subscriptionId = profile?.stripe_subscription_id;
+  if (subscriptionId) {
+    const stripe = stripeFor(env);
+    if (!stripe) return { ok: false, status: 503, error: 'Billing is not reachable right now, so nothing was deleted. Please try again.' };
+    try {
+      const sub = await stripe.subscriptions.retrieve(subscriptionId);
+      if (LIVE_STATUSES.has(sub.status)) await stripe.subscriptions.cancel(subscriptionId);
+    } catch (err: any) {
+      if (err?.code !== 'resource_missing') {
+        console.error('Delete account: Stripe cancel failed', err?.message);
+        return { ok: false, status: 502, error: 'Could not cancel your subscription, so nothing was deleted. Please try again.' };
+      }
+    }
+  }
+
+  for (const table of USER_DATA_TABLES) {
+    const { error } = await db.from(table).delete().eq('user_id', userId);
+    // A table that doesn't exist on this database is fine; anything else stops us.
+    if (error && error.code !== '42P01' && !/does not exist|schema cache/i.test(error.message)) {
+      console.error('Delete account: table cleanup failed', table, error.message);
+      return { ok: false, status: 500, error: 'Could not delete all your data. Please try again.' };
+    }
+  }
+  await db.from('subscriptions').delete().eq('user_id', userId);
+
+  for (const bucket of USER_FILE_BUCKETS) {
+    const { data: files } = await db.storage.from(bucket).list(userId, { limit: 1000 });
+    if (files && files.length > 0) {
+      await db.storage.from(bucket).remove(files.map((f) => `${userId}/${f.name}`));
+    }
+  }
+
+  const { error: profileError } = await db.from('user_profiles').delete().eq('id', userId);
+  if (profileError) {
+    console.error('Delete account: profile delete failed', profileError.message);
+    return { ok: false, status: 500, error: 'Could not delete your profile. Please try again.' };
+  }
+
+  const { error: authError } = await db.auth.admin.deleteUser(userId);
+  if (authError && !/not found/i.test(authError.message)) {
+    console.error('Delete account: auth delete failed', authError.message);
+    return { ok: false, status: 500, error: 'Your data is deleted, but the login could not be removed. Please try again.' };
+  }
+
+  return { ok: true, googlePlay: profile?.billing_provider === 'google' };
+}
+
+async function handleDeleteMyAccount(request: Request, env: Env, db: SupabaseClient, userId: string, email: string | undefined): Promise<Response> {
+  const body = await readJson(request);
+  if (body?.confirm !== 'DELETE') return json({ error: 'Type DELETE to confirm.' }, 400);
+  if (email && isAdminEmail(email)) return json({ error: 'Admin accounts cannot be deleted from the app.' }, 400);
+  const result = await deleteUserEverywhere(env, db, userId);
+  if ('error' in result) return json({ error: result.error }, result.status);
+  return json({ ok: true, googlePlay: result.googlePlay });
+}
+
 async function handleAdminDeleteUser(request: Request, env: Env, db: SupabaseClient): Promise<Response> {
   const body = await readJson(request);
   const userId = typeof body?.userId === 'string' ? body.userId.trim() : '';
@@ -1903,27 +1991,8 @@ async function handleAdminDeleteUser(request: Request, env: Env, db: SupabaseCli
   if (target?.user?.email && isAdminEmail(target.user.email)) {
     return json({ error: 'Admin accounts cannot be deleted.' }, 400);
   }
-  const { data: rows } = await db.from('user_profiles').select('stripe_subscription_id').eq('id', userId);
-  const subscriptionId = rows?.[0]?.stripe_subscription_id;
-  if (subscriptionId) {
-    const stripe = stripeFor(env);
-    if (stripe) {
-      try {
-        const sub = await stripe.subscriptions.retrieve(subscriptionId);
-        if (LIVE_STATUSES.has(sub.status)) {
-          await stripe.subscriptions.cancel(subscriptionId);
-        }
-      } catch (err: any) {
-        console.error('Admin delete-user Stripe cancel failed', err?.message);
-        return json({ error: 'Could not cancel the subscription. The user was not deleted.' }, 500);
-      }
-    }
-  }
-  const { error } = await db.auth.admin.deleteUser(userId);
-  if (error) {
-    console.error('Admin delete-user failed', error.message);
-    return json({ error: 'Could not delete that user. Please try again.' }, 500);
-  }
+  const result = await deleteUserEverywhere(env, db, userId);
+  if ('error' in result) return json({ error: result.error }, result.status);
   return json({ ok: true, deleted: userId });
 }
 
@@ -2034,6 +2103,8 @@ export default {
           return await handlePortal(request, env, db, userId, isComped);
         case '/api/google-play/verify':
           return await handleGooglePlayVerify(request, env, db, userId, isComped);
+        case '/api/delete-account':
+          return await handleDeleteMyAccount(request, env, db, userId, authed.email);
         case '/api/claim-founding-offer':
           return await handleClaimFoundingOffer(request, env, db, userId);
         case '/api/admin/create-user':

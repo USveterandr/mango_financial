@@ -1024,6 +1024,29 @@ function AppContent() {
     try { localStorage.setItem(REGION_PREFS_KEY, JSON.stringify({ country, numberFormat })); } catch { /* storage blocked */ }
   }, [country, numberFormat]);
 
+  // Settings → Your data. Download is everything we store for you as one file.
+  const handleExportAllData = async () => {
+    const blob = new Blob(
+      [JSON.stringify({ exportedAt: new Date().toISOString(), profile: userProfile, categories, transactions }, null, 2)],
+      { type: 'application/json' },
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mango-data-${localTodayISO()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  // Settings → Delete my account. The server cancels Stripe, deletes data,
+  // files and the login (worker: deleteUserEverywhere), then we sign out.
+  const handleDeleteAccount = async () => {
+    await apiPost<{ ok: boolean; googlePlay: boolean }>('/api/delete-account', { confirm: 'DELETE' });
+    try { localStorage.clear(); } catch { /* private mode */ }
+    await signOut().catch(() => {});
+    window.location.replace('/');
+  };
+
   const handlePreferencesChange = (updates: Partial<AppPreferencesValue>) => {
     if (updates.country !== undefined) setCountry(updates.country);
     if (updates.numberFormat !== undefined) setNumberFormat(updates.numberFormat);
@@ -4806,6 +4829,8 @@ function AppContent() {
         onClose={() => setIsPreferencesOpen(false)}
         value={{ country, currency, numberFormat, language, themeMode, profession: userProfile?.profession || 'eco' }}
         onChange={handlePreferencesChange}
+        onExportData={handleExportAllData}
+        onDeleteAccount={handleDeleteAccount}
       />
 
       {/* After a "reset password" email link */}
