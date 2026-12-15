@@ -310,7 +310,13 @@ function SetNewPasswordSheet() {
   );
 }
 
-function AuthModal() {
+const AUTH_TEXT = {
+  en: { reset: 'Reset password', create: 'Create account', signIn: 'Sign in', signUp: 'Sign up', google: 'Continue with Google', or: 'or', resetHelp: "Enter your email and we'll send you a link to choose a new password.", email: 'Email', password: 'Password', forgot: 'Forgot password?', wait: 'Please wait…', sendReset: 'Send reset link', noAccount: "Don't have an account?", haveAccount: 'Already have an account?', resetSent: 'If that email has a Mango account, a link to choose a new password is on its way.', confirm: 'Check your email for a confirmation link.', failed: 'Sign-in failed. Please try again.', googleFailed: 'Google sign-in failed. Please try again.' },
+  es: { reset: 'Cambiar contraseña', create: 'Crear cuenta', signIn: 'Iniciar sesión', signUp: 'Registrarse', google: 'Continuar con Google', or: 'o', resetHelp: 'Escribe tu correo y te enviaremos un enlace para elegir una nueva contraseña.', email: 'Correo', password: 'Contraseña', forgot: '¿Olvidaste tu contraseña?', wait: 'Un momento…', sendReset: 'Enviar enlace', noAccount: '¿No tienes cuenta?', haveAccount: '¿Ya tienes cuenta?', resetSent: 'Si ese correo tiene una cuenta de Mango, te llegará un enlace para elegir una nueva contraseña.', confirm: 'Revisa tu correo para confirmar tu cuenta.', failed: 'No se pudo iniciar sesión. Inténtalo de nuevo.', googleFailed: 'No se pudo entrar con Google. Inténtalo de nuevo.' },
+};
+
+function AuthModal({ lang = 'en' }: { lang?: 'en' | 'es' }) {
+  const tx = AUTH_TEXT[lang];
   const { signIn, signUp, signInWithGoogle, sendPasswordReset, authError, clearAuthError } = useAuth();
   const [mode, setMode] = useState<'signIn' | 'signUp' | 'reset'>('signIn');
   const isSignUp = mode === 'signUp';
@@ -336,15 +342,15 @@ function AuthModal() {
     try {
       if (mode === 'reset') {
         await sendPasswordReset(email);
-        setNotice('If that email has a Mango account, a link to choose a new password is on its way.');
+        setNotice(tx.resetSent);
       } else if (isSignUp) {
         await signUp(email, password);
-        setNotice('Check your email for a confirmation link.');
+        setNotice(tx.confirm);
       } else {
         await signIn(email, password);
       }
     } catch (err: any) {
-      setError(err.message || 'Authentication failed');
+      setError(err.message || tx.failed);
     } finally {
       setIsLoading(false);
     }
@@ -356,7 +362,7 @@ function AuthModal() {
     try {
       await signInWithGoogle();
     } catch (err: any) {
-      setError(err.message || 'Google sign in failed');
+      setError(err.message || tx.googleFailed);
       setIsLoading(false);
     }
   };
@@ -364,7 +370,7 @@ function AuthModal() {
   return (
     <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-xl border border-gray-100 dark:border-slate-800 p-6">
       <h2 className="text-xl font-bold mb-4 text-center text-gray-900 dark:text-white">
-        {mode === 'reset' ? 'Reset Password' : isSignUp ? 'Create Account' : 'Sign In'}
+        {mode === 'reset' ? tx.reset : isSignUp ? tx.create : tx.signIn}
       </h2>
 
       {!isSupabaseConfigured && (
@@ -386,7 +392,7 @@ function AuthModal() {
           <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
           <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
         </svg>
-        Continue with Google
+        {tx.google}
       </button>
 
       <div className="relative mb-4">
@@ -394,20 +400,20 @@ function AuthModal() {
           <div className="w-full border-t border-gray-300 dark:border-slate-700"></div>
         </div>
         <div className="relative flex justify-center text-sm">
-          <span className="px-2 bg-white dark:bg-slate-900 text-gray-500 dark:text-slate-400">or</span>
+          <span className="px-2 bg-white dark:bg-slate-900 text-gray-500 dark:text-slate-400">{tx.or}</span>
         </div>
       </div>
       </>)}
 
       {mode === 'reset' && (
         <p className="text-sm text-gray-500 mb-4 text-center">
-          Enter your email and we'll send you a link to choose a new password.
+          {tx.resetHelp}
         </p>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1">{tx.email}</label>
           <input
             type="email"
             autoComplete="email"
@@ -420,14 +426,14 @@ function AuthModal() {
         {mode !== 'reset' && (
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label className="block text-sm font-medium text-gray-700">Password</label>
+            <label className="block text-sm font-medium text-gray-700">{tx.password}</label>
             {mode === 'signIn' && (
               <button
                 type="button"
                 onClick={() => { setMode('reset'); setError(''); setNotice(''); }}
                 className="text-xs text-emerald-600 font-medium hover:underline"
               >
-                Forgot password?
+                {tx.forgot}
               </button>
             )}
           </div>
@@ -449,17 +455,17 @@ function AuthModal() {
           disabled={isLoading}
           className="w-full bg-emerald-600 text-white py-2 rounded-xl font-medium hover:bg-emerald-700 disabled:opacity-50"
         >
-          {isLoading ? 'Please wait...' : mode === 'reset' ? 'Send Reset Link' : isSignUp ? 'Sign Up' : 'Sign In'}
+          {isLoading ? tx.wait : mode === 'reset' ? tx.sendReset : isSignUp ? tx.signUp : tx.signIn}
         </button>
       </form>
       <p className="mt-4 text-center text-sm text-gray-600">
-        {mode === 'signIn' ? "Don't have an account?" : 'Already have an account?'}{' '}
+        {mode === 'signIn' ? tx.noAccount : tx.haveAccount}{' '}
         <button
           type="button"
           onClick={() => { setMode(mode === 'signIn' ? 'signUp' : 'signIn'); setError(''); setNotice(''); }}
           className="text-emerald-600 font-medium hover:underline"
         >
-          {mode === 'signIn' ? 'Sign Up' : 'Sign In'}
+          {mode === 'signIn' ? tx.signUp : tx.signIn}
         </button>
       </p>
     </div>
@@ -2605,7 +2611,7 @@ function AppContent() {
               <a href="/landing" className="underline underline-offset-2">{language === 'es' ? 'Cómo funciona' : 'How it works'}</a>
             </p>
           </div>
-          <AuthModal />
+          <AuthModal lang={language === 'es' ? 'es' : 'en'} />
           <div className="mt-4">
             <InstallAppButton strings={t.install} variant="wide" />
           </div>

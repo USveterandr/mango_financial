@@ -39,7 +39,7 @@ const TEXT = {
     setBudget: 'Pon un presupuesto mensual',
     empty: 'Nada aún este mes. Escanea un recibo o agrega una compra.',
     add: 'Agregar',
-    scan: 'Escanear recibo',
+    scan: 'Escanear',
     free: (n: number) => `Plan gratis: te quedan ${n} de 9 entradas este mes.`,
     upgrade: 'Prueba Mango gratis 7 días',
   },
