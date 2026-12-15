@@ -612,22 +612,13 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   // noCard: start the 7-day trial without collecting a card. No discount —
   // the 30% off the first bill is a one-time offer for card signups only.
   const noCard = body?.noCard === true;
-  // Promo codes (MANGO12 / MANGO5 / MANGO3) are entered in the app, not in
-  // Stripe Checkout: Stripe refuses a session with both discounts and
-  // allow_promotion_codes, so the app applies the coupon directly. 100% off
-  // any plan for 12, 5 or 3 months, once per new subscriber. Offer
-  // schedule (Isaac, Nov 18): the founding offer (MANGO5 / MANGO3) runs
-  // through Dec 6, 2026 — first 99 people each (Stripe enforces the 99
-  // via the coupon's max_redemptions) and only within 24 hours of THAT
-  // user's trial start (see personalFoundingOfferEndsAt). MANGO12 is
-  // uncapped on launch day (Nov 18), paused Nov 19 – Dec 6, and from
-  // Dec 7 capped at 100 redemptions (enforced below from Stripe's
-  // times_redeemed).
+  // MANGO12 is the only promo code: 100% off for 12 months, once per new
+  // subscriber, capped at 100 redemptions from Dec 7, 2026 (checked below
+  // against Stripe's times_redeemed). It's entered in the app, not in Stripe
+  // Checkout, because Stripe refuses discounts + allow_promotion_codes.
   const promoCode = typeof body?.promoCode === 'string' ? body.promoCode.trim().toUpperCase() : '';
   const promoCoupons: Record<string, string | undefined> = {
     MANGO12: env.STRIPE_COUPON_MANGO12,
-    MANGO5: env.STRIPE_COUPON_MANGO5,
-    MANGO3: env.STRIPE_COUPON_MANGO3,
   };
   // Referral code from the ?ref= link the new user arrived on (localStorage).
   const referralCode = typeof body?.referralCode === 'string' ? body.referralCode.trim() : '';
@@ -636,24 +627,15 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   // would discount twice. A promo code still wins when given (MANGO12 on an
   // annual price means the first year free, which is correct).
   const billingPeriod: 'monthly' | 'annual' = body?.billingPeriod === 'annual' ? 'annual' : 'monthly';
+  // One plan for sale: Mango (id 'solo'). Family, Startup and Enterprise
+  // prices stay in Stripe for anyone already on them, but can't be bought.
+  if (planId !== 'solo') return json({ error: 'That plan is not available.' }, 400);
   const priceId = billingPeriod === 'annual' ? annualPriceIds(env)[planId] : priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
   if (isComped) return json({ error: 'Your Enterprise plan is complimentary — there is nothing to pay.' }, 400);
+  if (promoCode === 'MANGO5' || promoCode === 'MANGO3') return json({ error: 'That offer ended on Dec 6, 2026.' }, 400);
   if (promoCode && !(promoCode in promoCoupons)) return json({ error: 'That promo code is not recognized.' }, 400);
   if (promoCode && !promoCoupons[promoCode]) return json({ error: 'That promo code is not available yet.' }, 400);
-  // Offer schedule: MANGO5 / MANGO3 are only usable while the founding
-  // offer is live (launched Nov 18, 2026, through Dec 6). MANGO12 is
-  // uncapped on launch day (Nov 18), paused Nov 19 – Dec 6, and from
-  // Dec 7 capped at 100 redemptions.
-  if (promoCode === 'MANGO5' || promoCode === 'MANGO3') {
-    if (!foundingOfferActive(env)) {
-      return json({
-        error: Date.now() >= foundingOfferEndMs(env)
-          ? 'The founding offer has ended. MANGO12 (12 months free) is now available.'
-          : 'The founding offer has not started yet.',
-      }, 400);
-    }
-  }
   if (promoCode === 'MANGO12') {
     const phase = mango12Phase(env);
     if (phase === 'paused') {
@@ -695,21 +677,6 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
       .from('user_profiles')
       .update({ stripe_customer_id: customerId, updated_at: new Date().toISOString() })
       .eq('id', userId);
-  }
-
-  // Founding-offer deadline (per user): MANGO5 / MANGO3 are for new
-  // subscribers within 24 hours of their trial start. A user with no
-  // trial/subscription record has no clock yet — their window starts at
-  // this checkout, so they are not blocked. MANGO12 is not
-  // deadline-limited.
-  if (promoCode === 'MANGO5' || promoCode === 'MANGO3') {
-    const personalEndsAt = await personalFoundingOfferEndsAt(stripe, db, userId);
-    if (personalEndsAt !== null && Date.now() > personalEndsAt) {
-      const mango12Note = mango12Phase(env) === 'paused'
-        ? 'MANGO12 (12 months free) starts Dec 7.'
-        : 'MANGO12 (12 months free) is still available.';
-      return json({ error: `This founding offer has ended for you. ${mango12Note}` }, 400);
-    }
   }
 
   // A promo code is once per new subscriber: anyone who ever had a
@@ -971,110 +938,6 @@ async function runTrialEmailSeries(env: Env, db: SupabaseClient): Promise<void> 
   }
 }
 
-// ---------- founding-offer emails (Resend, hourly cron) ----------
-// The founding offer (MANGO5 / MANGO3) gives each new user 24 hours from
-// THEIR trial start to claim it, so the emails go to trialing users who
-// never paid a real bill, in up to three steps picked from the time
-// remaining in THAT user's own 24-hour window on each hourly cron run:
-//   > 12h left: "live" — your 24-hour clock just started, 24 hours to claim it.
-//   4–12h left: "12h" — reminder, about 12 hours left on your window.
-//   0–4h left: "lastcall" — about 4 hours left on your window.
-// Timing design, stated honestly: the cron runs hourly, so a step lands
-// within an hour of its window opening — the "12h" email may arrive when
-// 11–12 hours remain, the "last call" when 3–4 hours remain. A step is
-// never sent twice: sent flags live on the subscription metadata, same as
-// the trial series. A user who already claimed a founding offer is never
-// emailed again. Free users who never started a trial have no
-// subscription metadata to flag on and no clock running, so they are not
-// emailed. The series only runs while the founding offer is live (through
-// Dec 6); after that the offer is over and no reminders go out. The
-// "after that" line in the email is phase-aware: MANGO12 is paused
-// Nov 19 – Dec 6 and starts Dec 7, so the email says so instead of
-// claiming it is available. Like the trial series, nothing sends without
-// RESEND_API_KEY; the sequence is built ready to send once Isaac provides
-// the key and a verified sending domain.
-
-function foundingEmailContent(step: string, appUrl: string, endsAt: Date, mango12: 'available' | 'paused' | 'active'): { subject: string; html: string } {
-  const endText = endsAt.toLocaleString('en-US', {
-    timeZone: 'America/New_York',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  const link = `<p><a href="${appUrl}">Open Mango to claim it</a> / <a href="${appUrl}">Abre Mango para reclamarlo</a></p>`;
-  const mango12NoteEn = mango12 === 'paused'
-    ? 'After that, MANGO12 (12 months free) starts Dec 7.'
-    : 'After that, MANGO12 (12 months free) is still available.';
-  const mango12NoteEs = mango12 === 'paused'
-    ? 'Después, MANGO12 (12 meses gratis) empieza el 7 de diciembre.'
-    : 'Después, MANGO12 (12 meses gratis) seguirá disponible.';
-  const offer = `Use code MANGO5 for 5 months free or MANGO3 for 3 months free — 100% off any plan, for the first 99 people each. Your offer ends ${endText} Eastern. ${mango12NoteEn}<br><br>Usa el código MANGO5 para 5 meses gratis o MANGO3 para 3 meses gratis — 100% de descuento en cualquier plan, para las primeras 99 personas con cada código. Tu oferta termina el ${endText}, hora del Este. ${mango12NoteEs}`;
-  switch (step) {
-    case '12h':
-      return {
-        subject: 'About 12 hours left on your Mango founding offer',
-        html: `<p>Hi — about 12 hours are left on your founding offer. ${offer}</p>${link}`,
-      };
-    case 'lastcall':
-      return {
-        subject: 'Last call: your Mango founding offer ends in about 4 hours',
-        html: `<p>Hi — your founding offer ends in about 4 hours. ${offer}</p>${link}`,
-      };
-    default:
-      return {
-        subject: 'Your Mango founding offer: 5 or 3 months free — your 24 hours start now',
-        html: `<p>Hi — your 24-hour founding offer clock started when you began your free trial. ${offer}</p>${link}`,
-      };
-  }
-}
-
-async function runFoundingOfferEmailSeries(env: Env, db: SupabaseClient): Promise<void> {
-  if (!foundingOfferActive(env)) return; // not in the founding window (not launched, or past Dec 6)
-  const stripe = stripeFor(env);
-  if (!stripe) return;
-  if (!env.RESEND_API_KEY) {
-    console.warn('Founding-offer email series skipped: RESEND_API_KEY is not set');
-    return;
-  }
-  const appUrl = env.BASE_URL || 'https://mango.isaac-trinidad.work';
-  const hourMs = 3600 * 1000;
-
-  const sendForSubscription = async (sub: Stripe.Subscription): Promise<void> => {
-    const userId = sub.metadata?.userId;
-    if (!userId) return;
-    // No trial start means no founding-offer clock for this user.
-    if (!sub.trial_start) return;
-    const personalEndsAtMs = sub.trial_start * 1000 + FOUNDING_OFFER_HOURS * hourMs;
-    const remainingMs = personalEndsAtMs - Date.now();
-    if (remainingMs <= 0) return; // this user's window has closed
-    const step = remainingMs > 12 * hourMs ? 'live' : remainingMs > 4 * hourMs ? '12h' : 'lastcall';
-    const flag = `founding_email_${step}`;
-    if (sub.metadata?.[flag] === 'true') return;
-    // Already claimed a founding offer — nothing left to remind them about.
-    if ((sub.discounts && sub.discounts.length > 0) || sub.metadata?.founding_offer_claimed) return;
-    // Only accounts that never paid a real bill; a renewal failure on a
-    // paying account is Stripe dunning, not this series.
-    const customerId = idOf(sub.customer);
-    const paid = await stripe.invoices.list({ customer: customerId, status: 'paid', limit: 1 });
-    if (paid.data.some((inv) => (inv.amount_paid || 0) > 0)) return;
-    const { data } = await db.auth.admin.getUserById(userId);
-    const email = data?.user?.email;
-    if (!email) return;
-    const content = foundingEmailContent(step, appUrl, new Date(personalEndsAtMs), mango12Phase(env));
-    const sent = await sendEmail(env, email, content.subject, content.html);
-    if (sent) {
-      await stripe.subscriptions.update(sub.id, { metadata: { ...sub.metadata, [flag]: 'true' } });
-      console.log('Founding-offer email sent', step, email);
-    }
-  };
-
-  // Only trialing subscriptions have a running 24-hour clock. Trial-ended
-  // users are past their personal window, so they are not emailed.
-  const trialing = await stripe.subscriptions.list({ status: 'trialing', limit: 100 });
-  for (const sub of trialing.data) await sendForSubscription(sub);
-}
-
 function subscriptionOfInvoice(invoice: any): string | undefined {
   // Newer API versions move the subscription under parent.subscription_details.
   return idOf(invoice?.parent?.subscription_details?.subscription) || idOf(invoice?.subscription);
@@ -1120,101 +983,6 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
   await stripe.subscriptions.update(subscriptionId, { metadata: update });
 }
 
-// Claim MANGO5 / MANGO3 on an existing trialing subscription, within the
-// user's own 24-hour window (trial start + 24h) and while the founding
-// offer is live (through Dec 6). This is the path for a user who started
-// their free trial without a promo code and comes back to claim the
-// founding offer before their personal clock runs out. MANGO12 is not
-// claimed here — it is applied at checkout instead (uncapped Nov 18,
-// paused Nov 19 – Dec 6, capped at 100 from Dec 7).
-async function handleClaimFoundingOffer(
-  request: Request,
-  env: Env,
-  db: SupabaseClient,
-  userId: string,
-): Promise<Response> {
-  const stripe = stripeFor(env);
-  if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
-  if (!foundingOfferActive(env)) {
-    return json({
-      error: Date.now() >= foundingOfferEndMs(env)
-        ? 'The founding offer has ended. MANGO12 (12 months free) is now available.'
-        : 'The founding offer has not started yet.',
-    }, 400);
-  }
-  const body = await readJson(request);
-  const promoCode = typeof body?.promoCode === 'string' ? body.promoCode.trim().toUpperCase() : '';
-  if (promoCode !== 'MANGO5' && promoCode !== 'MANGO3') {
-    return json({ error: 'That code is not part of the founding offer.' }, 400);
-  }
-  const couponId = promoCode === 'MANGO5' ? env.STRIPE_COUPON_MANGO5 : env.STRIPE_COUPON_MANGO3;
-  if (!couponId) return json({ error: 'That promo code is not available yet.' }, 400);
-
-  // The user's current subscription — the one their trial started on.
-  const { data: rows } = await db
-    .from('user_profiles')
-    .select('stripe_customer_id, stripe_subscription_id')
-    .eq('id', userId);
-  const row = rows?.[0];
-  const subscriptionId = row?.stripe_subscription_id;
-  if (!subscriptionId) {
-    return json({ error: 'Start your free trial first, then claim the founding offer.' }, 400);
-  }
-  let sub: Stripe.Subscription;
-  try {
-    sub = await stripe.subscriptions.retrieve(subscriptionId);
-  } catch {
-    return json({ error: 'Could not find your subscription. Please try again.' }, 500);
-  }
-  // The founding offer is for a new subscriber's first trial. If this
-  // customer already had another subscription, they are not new.
-  const customerId = idOf(sub.customer);
-  if (customerId) {
-    const list = await stripe.subscriptions.list({ customer: customerId, limit: 2 });
-    if (list.data.length > 1) return json({ error: `${promoCode} is for new subscribers only.` }, 400);
-  }
-  // Already claimed? A discount on the subscription, or the claim flag.
-  if ((sub.discounts && sub.discounts.length > 0) || sub.metadata?.founding_offer_claimed) {
-    return json({ error: 'You have already claimed a founding offer.' }, 400);
-  }
-  // Personal deadline: trial start + 24 hours. No trial_start means this
-  // subscription never trialed, so there is no founding-offer clock.
-  if (!sub.trial_start) return json({ error: 'This offer is for new trial users.' }, 400);
-  const personalEndsAt = sub.trial_start * 1000 + FOUNDING_OFFER_HOURS * 3600 * 1000;
-  if (Date.now() > personalEndsAt) {
-    const mango12Note = mango12Phase(env) === 'paused'
-      ? 'MANGO12 (12 months free) starts Dec 7.'
-      : 'MANGO12 (12 months free) is still available.';
-    return json({ error: `This founding offer has ended for you. ${mango12Note}` }, 400);
-  }
-  // The 99 cap: Stripe enforces max_redemptions, but check first so the
-  // error is clean instead of a Stripe failure.
-  let coupon: Stripe.Coupon;
-  try {
-    coupon = await stripe.coupons.retrieve(couponId);
-  } catch {
-    return json({ error: 'That promo code is not available yet.' }, 400);
-  }
-  const maxRedemptions = typeof coupon.max_redemptions === 'number' ? coupon.max_redemptions : 99;
-  const claimed = typeof coupon.times_redeemed === 'number' ? coupon.times_redeemed : 0;
-  if (claimed >= maxRedemptions) return json({ error: 'This code has been fully claimed.' }, 400);
-  // Apply the coupon to the trialing subscription. A 100%-off coupon on a
-  // trial means the first months after the trial are free.
-  try {
-    await stripe.subscriptions.update(sub.id, {
-      discounts: [{ coupon: couponId }],
-      metadata: {
-        ...sub.metadata,
-        founding_offer_claimed: promoCode,
-        founding_offer_claimed_at: new Date().toISOString(),
-      },
-    });
-  } catch (err: any) {
-    console.error('Claim founding offer failed', err?.message);
-    return json({ error: 'Could not apply that code. Please try again.' }, 500);
-  }
-  return json({ ok: true, promoCode, months: promoCode === 'MANGO5' ? 5 : 3 });
-}
 
 // Founding-offer status (GET, public): the current offer phase, the
 // requesting user's PERSONAL deadline (their trial start + 24h), and how
@@ -2101,8 +1869,6 @@ export default {
           return await handleGooglePlayVerify(request, env, db, userId, isComped);
         case '/api/delete-account':
           return await handleDeleteMyAccount(request, env, db, userId, authed.email);
-        case '/api/claim-founding-offer':
-          return await handleClaimFoundingOffer(request, env, db, userId);
         case '/api/admin/create-user':
           if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
           return await handleAdminCreateUser(request, env, db);
@@ -2136,6 +1902,5 @@ export default {
       return;
     }
     await runTrialEmailSeries(env, db);
-    await runFoundingOfferEmailSeries(env, db);
   },
 };

@@ -182,153 +182,26 @@ export interface SubscriptionInfo {
   cancelAtPeriodEnd?: boolean;
 }
 
-// Founding-offer status (GET /api/founding-offer-status, public): the
-// current offer phase, the requesting user's PERSONAL deadline (their
-// trial start + 24h), and Stripe's real redemption counts. Phase is
-// 'founding' while the founding offer is the offer (Nov 18 – Dec 6) and
-// 'mango12' from Dec 7. MANGO12's status is 'available' on launch day
-// (Nov 18, uncapped), 'paused' Nov 19 – Dec 6, 'active' from Dec 7 while
-// under the 100 cap, and 'ended' once 100 people have signed up with it.
-// claimed is null when the coupon isn't configured or the lookup failed —
-// the UI hides that counter instead of showing a number. personalEndsAt
-// is null for visitors and users who have not started a trial.
+// MANGO12 status (GET /api/founding-offer-status, public): 100% off for 12
+// months, once per new subscriber, capped at 100 from Dec 7, 2026. claimed
+// is Stripe's real redemption count, or null when unknown (counter hidden).
 export interface FoundingOfferStatus {
-  launched: boolean;
-  phase: 'founding' | 'mango12';
-  foundingEndsAt: string | null;
-  mango12StartsAt: string | null;
   mango12: { status: 'available' | 'paused' | 'active' | 'ended'; claimed: number | null; total: number };
-  personalEndsAt: string | null;
-  personalStarted: boolean;
-  mango5: { claimed: number | null; total: number };
-  mango3: { claimed: number | null; total: number };
 }
 
-// Offer banner: shows the CURRENT offer for the phase (Isaac, Nov 18).
-// Founding phase (Nov 18 – Dec 6): the 24-hour clock is PER USER — it
-// starts when they start their free trial and ends 24 hours later. While
-// the user's own window is running, show a ticking HH:MM:SS countdown of
-// THEIR remaining time, plus Claim buttons (trialing users only) that apply
-// MANGO5 / MANGO3 to their existing subscription. A visitor, or a user who
-// has not started a trial, sees the offer without a timer and a note that
-// the clock starts when they start their free trial. The banner hides the
-// moment the user's window passes. The countdown counts to the server's
-// personalEndsAt and never resets. MANGO12 phase (from Dec 7): no
-// countdown — MANGO12 ends when 100 people have signed up with it, so
-// the banner shows the real "X of 100 claimed" count from Stripe.
-function FoundingOfferBanner({
-  status,
-  t,
-  isTrialing,
-  onClaimed,
-}: {
-  status: FoundingOfferStatus;
-  t: typeof translations.en;
-  isTrialing: boolean;
-  onClaimed: () => void;
-}) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [claiming, setClaiming] = useState<string | null>(null);
-  const [claimedCode, setClaimedCode] = useState<string | null>(null);
-  const [claimMessage, setClaimMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  // MANGO12 phase (from Dec 7): no countdown — MANGO12 ends when 100
-  // people have signed up with it. Show the real count from Stripe; hide
-  // the counter when the count is unknown. When all 100 are claimed, say
-  // so plainly instead of promoting it.
-  if (status.phase === 'mango12') {
-    const mango12 = status.mango12 ?? { status: 'active' as const, claimed: null as number | null, total: 100 };
-    const ended = mango12.status === 'ended';
-    return (
-      <div className="mb-6 p-5 rounded-2xl border border-emerald-200 bg-emerald-50">
-        <p className="font-bold text-gray-900">{ended ? t.mango12OfferEnded : t.mango12OfferTitle}</p>
-        {!ended && (
-          <>
-            <p className="text-sm text-gray-600 mt-1">{t.mango12OfferBody}</p>
-            {mango12.claimed !== null && (
-              <p className="text-sm text-gray-600 mt-1">
-                {t.mango12OfferClaimed(mango12.claimed, mango12.total)}
-              </p>
-            )}
-          </>
-        )}
-      </div>
-    );
-  }
-  if (!status.launched) return null;
-  const hasPersonalClock = status.personalStarted && status.personalEndsAt;
-  let remaining: { hours: number; minutes: number; seconds: number } | null = null;
-  if (hasPersonalClock) {
-    const ms = new Date(status.personalEndsAt as string).getTime() - nowMs;
-    if (ms <= 0) return null; // this user's window has closed
-    const totalSeconds = Math.floor(ms / 1000);
-    remaining = {
-      hours: Math.floor(totalSeconds / 3600),
-      minutes: Math.floor((totalSeconds % 3600) / 60),
-      seconds: totalSeconds % 60,
-    };
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const counts: Array<{ code: string; claimed: number; total: number }> = [
-    { code: 'MANGO5', claimed: status.mango5.claimed, total: status.mango5.total },
-    { code: 'MANGO3', claimed: status.mango3.claimed, total: status.mango3.total },
-  ].filter((c): c is { code: string; claimed: number; total: number } => c.claimed !== null);
-
-  const claim = async (code: 'MANGO5' | 'MANGO3') => {
-    setClaiming(code);
-    setClaimMessage(null);
-    try {
-      const res = await apiPost<{ ok: boolean; promoCode: string; months: number }>('/api/claim-founding-offer', { promoCode: code });
-      setClaimedCode(res.promoCode);
-      setClaimMessage({ ok: true, text: t.foundingOfferClaimSuccess(res.promoCode, res.months) });
-      onClaimed();
-    } catch (err) {
-      setClaimMessage({ ok: false, text: err instanceof Error ? err.message : t.foundingOfferClaimError });
-    } finally {
-      setClaiming(null);
-    }
-  };
-
+function FoundingOfferBanner({ status, t }: { status: FoundingOfferStatus; t: typeof translations.en; isTrialing?: boolean; onClaimed?: () => void }) {
+  const mango12 = status.mango12 ?? { status: 'active' as const, claimed: null as number | null, total: 100 };
+  const ended = mango12.status === 'ended';
   return (
     <div className="mb-6 p-5 rounded-2xl border border-emerald-200 bg-emerald-50">
-      {remaining ? (
-        <p className="font-bold text-gray-900">{t.foundingOfferTitle} {pad(remaining.hours)}:{pad(remaining.minutes)}:{pad(remaining.seconds)}</p>
-      ) : (
-        <p className="font-bold text-gray-900">{t.foundingOfferTitleNoTimer}</p>
-      )}
-      <p className="text-sm text-gray-600 mt-1">{t.foundingOfferBody}</p>
-      <p className="text-sm text-gray-600 mt-1">{t.foundingOfferEndsDec6}</p>
-      {!remaining && (
-        <p className="text-sm text-gray-600 mt-1">{t.foundingOfferStartsWithTrial}</p>
-      )}
-      {counts.length > 0 && (
-        <p className="text-sm text-gray-600 mt-1">
-          {counts.map((c) => t.foundingOfferClaimed(c.code, c.claimed, c.total)).join(' · ')}
-        </p>
-      )}
-      {isTrialing && remaining && !claimedCode && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            onClick={() => claim('MANGO5')}
-            disabled={claiming !== null}
-            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
-          >
-            {claiming === 'MANGO5' ? t.foundingOfferClaiming : t.foundingOfferClaimButton('MANGO5')}
-          </button>
-          <button
-            onClick={() => claim('MANGO3')}
-            disabled={claiming !== null}
-            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
-          >
-            {claiming === 'MANGO3' ? t.foundingOfferClaiming : t.foundingOfferClaimButton('MANGO3')}
-          </button>
-        </div>
-      )}
-      {claimMessage && (
-        <p className={`text-sm mt-2 ${claimMessage.ok ? 'text-green-700' : 'text-red-600'}`}>{claimMessage.text}</p>
+      <p className="font-bold text-gray-900">{ended ? t.mango12OfferEnded : t.mango12OfferTitle}</p>
+      {!ended && (
+        <>
+          <p className="text-sm text-gray-600 mt-1">{t.mango12OfferBody}</p>
+          {mango12.claimed !== null && (
+            <p className="text-sm text-gray-600 mt-1">{t.mango12OfferClaimed(mango12.claimed, mango12.total)}</p>
+          )}
+        </>
       )}
     </div>
   );
@@ -359,13 +232,8 @@ function trialRemainingText(trialEndsAt: string | null | undefined, nowMs: numbe
   return `${minutes}m`;
 }
 
-// Promo codes: 100% off any plan for 12, 5 or 3 months, once per new
-// subscriber. Offer schedule (Isaac, Nov 18): MANGO5 and MANGO3 are the
-// founding offer through Dec 6, capped at the first 99 people each.
-// MANGO12 is uncapped on launch day (Nov 18), paused Nov 19 – Dec 6, and
-// from Dec 7 capped at 100 redemptions. The server enforces the schedule;
-// this map only drives the "applied" label.
-const PROMO_MONTHS: Record<string, number> = { MANGO12: 12, MANGO5: 5, MANGO3: 3 };
+// MANGO12 is the only promo code. The server enforces the cap.
+const PROMO_MONTHS: Record<string, number> = { MANGO12: 12 };
 
 export default function App() {
   return (
@@ -5131,11 +4999,8 @@ function AppContent() {
                                 setPromoError(t.promoInvalid);
                                 return;
                               }
-                              // Offer schedule (Isaac, Nov 18): the founding
-                              // offer (MANGO5/MANGO3) runs through Dec 6 and
-                              // MANGO12 is paused Nov 19 – Dec 6, then capped
-                              // at 100 from Dec 7. The server enforces it at
-                              // checkout; this is the early, friendly error.
+                              // The server enforces MANGO12's cap at checkout;
+                              // this is the early, friendly error.
                               if (code === 'MANGO12' && foundingOffer?.mango12) {
                                 if (foundingOffer.mango12.status === 'paused') {
                                   setPromoError(t.promoMango12Paused);
@@ -5145,10 +5010,6 @@ function AppContent() {
                                   setPromoError(t.promoMango12Ended);
                                   return;
                                 }
-                              }
-                              if ((code === 'MANGO5' || code === 'MANGO3') && foundingOffer?.phase === 'mango12') {
-                                setPromoError(t.promoFoundingEnded);
-                                return;
                               }
                               setAppliedPromo(code);
                               setPromoError(null);
