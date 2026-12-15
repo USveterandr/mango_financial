@@ -20,6 +20,7 @@ import { referralCodeFor, referralLinkFor, type ReferralStats } from './lib/refe
 import { getReferralMilestone } from './lib/gamification';
 import { monthAnswer, totalsByCurrency } from './lib/budget';
 import { MonthAnswerCard } from './components/MonthAnswerCard';
+import { ComingIn2027, COMING_2027_FEATURES } from './components/ComingIn2027';
 import { GamificationPanel } from './features/universal/components/GamificationPanel';
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
@@ -2426,23 +2427,16 @@ function AppContent() {
     return names[key];
   };
 
-  // Tabs: open the tab, or the upgrade warning when the plan doesn't include it
+  // Only the dashboard is open today. Employees, invoices and payroll are
+  // "Coming in 2027" (their code stays in components/BusinessFeatures.tsx).
   const handleNavigateTab = (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => {
-    const gates = {
-      employees: { feature: 'sharedBudgets', plan: 'family', en: 'Employees', es: 'Empleados' },
-      invoices: { feature: 'invoicing', plan: 'startup', en: 'Invoices', es: 'Facturas' },
-      payroll: { feature: 'invoicing', plan: 'startup', en: 'Payroll', es: 'Nómina' },
-    } as const;
-    const gate = tab === 'dashboard' ? null : gates[tab];
-    if (gate && !canUseFeature(userProfile?.subscription || 'free', gate.feature).allowed) {
-      setIsMobileMenuOpen(false);
-      setUpgradePrompt({ feature: language === 'es' ? gate.es : gate.en, plan: gate.plan });
-      return;
-    }
+    if (tab !== 'dashboard') return;
     setActiveTab(tab);
   };
 
   const handleOpenFeature = useCallback((feature: string) => {
+    // Business, family and team tools are "Coming in 2027": nothing opens.
+    if (COMING_2027_FEATURES.has(feature)) return;
     setActiveFeature(feature);
     switch (feature) {
       case 'vendorNegotiator':
@@ -4998,12 +4992,10 @@ function AppContent() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  {/* One plan. Family, business and team tools are listed as coming in 2027. */}
+                  <div className="grid grid-cols-1 gap-4 max-w-sm mx-auto">
                     {[
-                      { id: 'solo', name: t.soloSaver, trial: true, features: t.features.solo },
-                      { id: 'family', name: t.familyFinance, trial: true, features: t.features.family },
-                      { id: 'startup', name: t.startupSage, trial: true, features: t.features.startup },
-                      { id: 'enterprise', name: t.enterpriseEdge, trial: true, features: t.features.enterprise },
+                      { id: 'solo', name: 'Mango', trial: true, features: t.features.solo },
                     ].map((plan) => {
                       const annualPrice = PLAN_PRICES[plan.id].annual;
                       // Annual price divided by 12, rounded to cents:
@@ -5080,6 +5072,8 @@ function AppContent() {
                       );
                     })}
                   </div>
+
+                  <ComingIn2027 language={language === 'es' ? 'es' : 'en'} />
 
                   {isNativeAndroid() && (
                     <div className="mt-6 flex flex-wrap items-center justify-center gap-3">

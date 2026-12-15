@@ -214,7 +214,7 @@ export const translations = {
       medical: "Trustworthy rose for healthcare focus."
     },
     features: {
-      solo: ["1 user", "Up to 5 accounts", "Basic insights", "Receipt Scanning", "Budget Tracking"],
+      solo: ["Unlimited transactions", "30 receipt or statement scans a month", "Monthly budgets by category", "USD and DOP kept separate", "English and Spanish", "Ask Enrique, the AI assistant"],
       family: ["5 users", "Up to 15 accounts", "Advanced forecasts", "Shared Budgets", "Priority Support"],
       startup: ["10 users", "Up to 50 accounts", "Business analytics", "Invoicing (50/mo)", "API Access"],
       enterprise: ["Unlimited users", "Unlimited accounts", "Custom AI models", "Invoicing (Unlimited)", "SLA & White-labeling"]
@@ -890,7 +890,7 @@ export const translations = {
       medical: "Rosa confiable para enfoque en salud."
     },
     features: {
-      solo: ["1 Usuario", "1 Conexión Bancaria", "Perspectivas de IA", "Escaneo de Recibos"],
+      solo: ["Transacciones ilimitadas", "30 escaneos de recibos o estados de cuenta al mes", "Presupuestos mensuales por categoría", "USD y DOP por separado", "Inglés y español", "Pregúntale a Enrique, el asistente de IA"],
       family: ["5 Usuarios", "10 Conexiones", "IA Avanzada (Pronósticos)", "Presupuestos Compartidos"],
       startup: ["10 Usuarios", "50 Conexiones", "IA de Negocios (Flujo de Caja)", "Facturación y Pagos", "Informes Fiscales"],
       enterprise: ["Usuarios Ilimitados", "Conexiones Ilimitadas", "Modelos de IA a Medida", "SLA y Marca Blanca"]
