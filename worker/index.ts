@@ -74,8 +74,10 @@ export interface Env {
   MANGO12_START?: string;
 }
 
-// Taken from OpenRouter's public model list on Nov 12, 2026. Override with OPENROUTER_MODEL.
-const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
+// From OpenRouter's model list on Dec 15, 2026: reads text, images and PDF
+// files (the old default, gemini-omni-1.2-flash, takes no PDF files) and costs
+// about half as much. Override with OPENROUTER_MODEL.
+const DEFAULT_OPENROUTER_MODEL = 'google/gemini-3.8-flash';
 
 // Free trial lengths shown on Mango's pricing page (src/config/plans.ts).
 // Every plan gets the same 7-day trial.
