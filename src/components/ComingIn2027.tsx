@@ -10,6 +10,7 @@ const ITEMS = {
       'Invoices and clients for freelancers and small businesses',
       'Business reports, employees and payroll summaries',
       'Round-ups into savings',
+      'Cash-flow forecast from your real account balance',
     ],
   },
   es: {
@@ -19,6 +20,7 @@ const ITEMS = {
       'Facturas y clientes para independientes y pequeños negocios',
       'Informes de negocio, empleados y resúmenes de nómina',
       'Redondeos hacia tus ahorros',
+      'Pronóstico de flujo de caja con tu saldo real',
     ],
   },
 };
@@ -49,6 +51,7 @@ export const COMING_2027_FEATURES = new Set([
   'departmentalBuckets',
   'fridayMeeting',
   'roundUps',
+  'cashflowProphet',
   'apiAccess',
   'whiteLabel',
   'dedicatedManager',

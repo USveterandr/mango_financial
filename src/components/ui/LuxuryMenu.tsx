@@ -475,7 +475,7 @@ export function LuxuryMenu({
                       );
                     })}
                     <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider px-2 mt-6 mb-2">Coming in 2027</p>
-                    {allFeatures.filter((f) => COMING_2027_FEATURES.has(f.featureKey) && f.featureKey !== 'roundUps').map((feature) => (
+                    {allFeatures.filter((f) => COMING_2027_FEATURES.has(f.featureKey)).map((feature) => (
                       <div key={feature.label} className="flex items-center gap-3 px-3 py-2.5 opacity-60" aria-disabled="true">
                         <feature.icon size={18} className="text-gray-400 shrink-0" />
                         <span className="flex-1 text-sm text-gray-600 dark:text-slate-300">{feature.label}</span>

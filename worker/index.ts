@@ -26,8 +26,6 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY?: string;
 
   // AI
-  GEMINI_API_KEY?: string;
-  GEMINI_MODEL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
 
@@ -76,8 +74,6 @@ export interface Env {
   MANGO12_START?: string;
 }
 
-// gemini-2.0-flash was shut down by Google on June 1, 2026. Override with GEMINI_MODEL.
-const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
 // Taken from OpenRouter's public model list on Nov 12, 2026. Override with OPENROUTER_MODEL.
 const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
 
@@ -401,18 +397,6 @@ async function readJson(request: Request): Promise<any> {
 
 // ---------- AI ----------
 
-// Says why Gemini refused, in plain words, without passing on Google's own text.
-function geminiErrorMessage(status: number, data: any): string {
-  const reason = `${data?.error?.status || ''} ${JSON.stringify(data?.error?.details || '')}`;
-  if (/API_KEY_INVALID|API key not valid/i.test(reason + (data?.error?.message || ''))) {
-    return 'Google rejected the AI key. Check GEMINI_API_KEY.';
-  }
-  if (status === 403) return "Google refused the AI key. Its Google Cloud project may have billing turned off or the API disabled.";
-  if (status === 429) return "The AI key's free quota is used up for now. Try again later.";
-  if (status === 404) return 'The AI model was not found.';
-  if (status === 400) return 'Google could not read this request.';
-  return 'The AI service did not answer. Please try again.';
-}
 
 interface AiRequestPayload {
   prompt: string;
@@ -447,7 +431,7 @@ function parseAiPayload(body: any): { payload?: AiRequestPayload; error?: Respon
 }
 
 async function callOpenRouter(request: Request, env: Env, payload: AiRequestPayload): Promise<Response> {
-  if (!env.OPENROUTER_API_KEY) return json({ error: 'The backup AI service is not set up yet.' }, 503);
+  if (!env.OPENROUTER_API_KEY) return json({ error: 'The AI service is not set up yet.' }, 503);
 
   const { prompt, systemPrompt, multimodal, scan } = payload;
   const userContent: any = multimodal
@@ -503,79 +487,11 @@ async function callOpenRouter(request: Request, env: Env, payload: AiRequestPayl
   return json({ text, truncated: choice?.finish_reason === 'length' });
 }
 
-async function handleGemini(request: Request, env: Env, userId: string): Promise<Response> {
-  if (!env.GEMINI_API_KEY && !env.OPENROUTER_API_KEY) {
-    return json({ error: 'The AI coach is not set up yet.' }, 503);
-  }
-  if (!(await allowed(env.AI_LIMITER, userId))) {
-    return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
-  }
-
-  const parsed = parseAiPayload(await readJson(request));
-  if (parsed.error || !parsed.payload) return parsed.error!;
-  const payload = parsed.payload;
-
-  // If Gemini is not configured, go straight to OpenRouter.
-  if (!env.GEMINI_API_KEY) {
-    return await callOpenRouter(request, env, payload);
-  }
-
-  const { prompt, systemPrompt, multimodal, scan } = payload;
-  const parts: any[] = [];
-  if (multimodal) {
-    parts.push({ inlineData: { mimeType: multimodal.mimeType, data: multimodal.data } });
-  }
-  parts.push({ text: prompt });
-
-  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  let upstream: Response;
-  try {
-    upstream = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-          generationConfig: multimodal
-            ? { temperature: 0.1, maxOutputTokens: 4096, responseMimeType: 'application/json' }
-            : scan
-              ? { temperature: 0.1, maxOutputTokens: 4096 }
-              : { temperature: 0.7, maxOutputTokens: 2048 },
-        }),
-      },
-    );
-  } catch (err: any) {
-    console.error('Gemini fetch error', err?.message);
-    if (env.OPENROUTER_API_KEY) {
-      console.warn('Falling back to OpenRouter after Gemini network error');
-      return await callOpenRouter(request, env, payload);
-    }
-    return json({ error: 'The AI service did not answer. Please try again.' }, 502);
-  }
-
-  const data: any = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) {
-    console.error('Gemini error', upstream.status, data?.error?.status, data?.error?.message);
-    const shouldFallback =
-      Boolean(env.OPENROUTER_API_KEY) &&
-      (upstream.status === 429 || upstream.status === 403 || upstream.status === 404 || upstream.status >= 500);
-    if (shouldFallback) {
-      console.warn('Falling back to OpenRouter after Gemini status', upstream.status);
-      return await callOpenRouter(request, env, payload);
-    }
-    return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
-  }
-  const candidate = data?.candidates?.[0];
-  const text = (candidate?.content?.parts || [])
-    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('');
-  return json({ text, truncated: candidate?.finishReason === 'MAX_TOKENS' });
-}
-
+// All AI (receipt and statement reading, Enrique, insights) goes through
+// OpenRouter. Gemini direct was removed on Dec 15, 2026: its Google Cloud
+// project ("budgetwise") was suspended.
 async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
-  if (!env.OPENROUTER_API_KEY) return json({ error: 'The backup AI service is not set up yet.' }, 503);
+  if (!env.OPENROUTER_API_KEY) return json({ error: 'The AI service is not set up yet.' }, 503);
   if (!(await allowed(env.AI_LIMITER, userId))) {
     return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
   }
@@ -1783,7 +1699,6 @@ export default {
         return json({
           ok: true,
           database: Boolean((env.SUPABASE_URL || env.VITE_SUPABASE_URL) && env.SUPABASE_SERVICE_ROLE_KEY),
-          gemini: Boolean(env.GEMINI_API_KEY),
           openrouter: Boolean(env.OPENROUTER_API_KEY),
           stripe: Boolean(env.STRIPE_SECRET_KEY),
           stripeMode: stripeMode(env),
@@ -1858,7 +1773,7 @@ export default {
 
       switch (path) {
         case '/api/ai/generate':
-          return await handleGemini(request, env, userId);
+          return await handleOpenRouter(request, env, userId);
         case '/api/ai/openrouter':
           return await handleOpenRouter(request, env, userId);
         case '/api/create-checkout-session':
