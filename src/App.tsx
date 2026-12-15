@@ -1466,7 +1466,7 @@ function AppContent() {
     setLimitWarning(null);
     try {
       if (isNativeAndroid()) {
-        const purchase = await purchaseWithGooglePlay(planId, billingPeriod, user.id);
+        const purchase = await purchaseWithGooglePlay(billingPeriod === 'annual' ? 'annual' : 'monthly', user.id);
         const verified = await apiPost<{ ok: boolean; plan: string; status: string }>('/api/google-play/verify', {
           purchaseToken: purchase.purchaseToken,
           productId: purchase.productId,

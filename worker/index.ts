@@ -1336,23 +1336,9 @@ async function handleCancelSubscription(request: Request, env: Env, db: Supabase
 
 // ---------- Google Play Billing (Android) ----------
 const DEFAULT_GOOGLE_PLAY_PACKAGE = 'com.mangofinance.app';
-const GOOGLE_PLAY_PRODUCT_TO_PLAN: Record<string, string> = {
-  mango_solo_monthly: 'solo',
-  mango_solo_annual: 'solo',
-  mango_family_monthly: 'family',
-  mango_family_annual: 'family',
-  mango_startup_monthly: 'startup',
-  mango_startup_annual: 'startup',
-  mango_enterprise_monthly: 'enterprise',
-  mango_enterprise_annual: 'enterprise',
-};
-const PLAY_PLAN_RANK: Record<string, number> = {
-  free: 0,
-  solo: 1,
-  family: 2,
-  startup: 3,
-  enterprise: 4,
-};
+// Google Play sells one product, mango_pro = Mango (the Solo plan).
+const GOOGLE_PLAY_PRODUCT_TO_PLAN: Record<string, string> = { mango_pro: 'solo' };
+const PLAY_PLAN_RANK: Record<string, number> = { free: 0, solo: 1, family: 2, startup: 3, enterprise: 4 };
 
 function base64UrlEncode(input: Uint8Array | string): string {
   const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
@@ -1472,7 +1458,16 @@ async function handleGooglePlayVerify(
       subscriptionState?: string;
       acknowledgementState?: string;
       lineItems?: Array<{ productId?: string; expiryTime?: string }>;
+      externalAccountIdentifiers?: { obfuscatedExternalAccountId?: string };
     };
+
+    // The app tags each purchase with the Mango user id. A token bought by
+    // another account can't unlock this one.
+    const owner = sub.externalAccountIdentifiers?.obfuscatedExternalAccountId;
+    if (owner && owner !== userId) {
+      console.warn('Google Play token belongs to a different Mango user');
+      continue;
+    }
 
     const state = sub.subscriptionState || '';
     const lineItem = sub.lineItems?.[0];
@@ -1516,6 +1511,7 @@ async function handleGooglePlayVerify(
       .update({
         subscription: bestPlan,
         subscription_status: bestStatus,
+        billing_provider: 'google',
         updated_at: new Date().toISOString(),
       })
       .eq('id', userId);
