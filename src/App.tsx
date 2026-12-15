@@ -18,6 +18,8 @@ import { parseScanResult } from './lib/receipt-parse';
 import { classifyTransaction } from './lib/categorize';
 import { referralCodeFor, referralLinkFor, type ReferralStats } from './lib/referral';
 import { getReferralMilestone } from './lib/gamification';
+import { monthAnswer, totalsByCurrency } from './lib/budget';
+import { MonthAnswerCard } from './components/MonthAnswerCard';
 import { GamificationPanel } from './features/universal/components/GamificationPanel';
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
@@ -2550,35 +2552,27 @@ function AppContent() {
 
   const primaryCurrencyCode = (selectedCurrencyFilter !== 'ALL' ? selectedCurrencyFilter : currency || 'USD').toUpperCase();
 
-  // Memoize all financial metrics strictly separated by currency (never mix USD & DOP)
+  // All totals come from src/lib/budget.ts (one source of truth). They use every
+  // transaction, so typing in the search box never changes your totals.
   const financialMetrics = useMemo(() => {
-    let balance = 0, income = 0, expenses = 0;
-    const now = new Date();
-    const currentMonthStr = localTodayISO(now).substring(0, 7);
-    const monthSpending: Record<string, number> = {};
-    const secondary: Record<string, { balance: number; income: number; expenses: number }> = {};
+    const rows = totalsByCurrency(transactions, primaryCurrencyCode);
+    const main = rows.find((r) => r.currency === primaryCurrencyCode)!;
+    const month = monthAnswer(transactions, categories, primaryCurrencyCode);
+    const currentMonthSpendingByCategory: Record<string, number> = {};
+    for (const c of month.byCategory) if (c.spent > 0) currentMonthSpendingByCategory[c.name] = c.spent;
+    return {
+      totalBalance: main.net,
+      totalIncome: main.income,
+      totalExpenses: main.expenses,
+      currentMonthSpendingByCategory,
+      monthSummary: month,
+      otherCurrencyMetrics: rows
+        .filter((r) => r.currency !== primaryCurrencyCode)
+        .map((r) => ({ code: r.currency, balance: r.net, income: r.income, expenses: r.expenses })),
+    };
+  }, [transactions, categories, primaryCurrencyCode]);
 
-    for (const tx of filteredTransactions) {
-      const amt = typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0;
-      const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
-      const txCurr = (tx.currency || currency || 'USD').toUpperCase();
-
-      if (txCurr === primaryCurrencyCode) {
-        if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
-        const txMonth = toDateKey(tx.date).substring(0, 7);
-        if (txMonth === currentMonthStr && !isInc) {
-          monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
-        }
-      } else {
-        if (!secondary[txCurr]) secondary[txCurr] = { balance: 0, income: 0, expenses: 0 };
-        if (isInc) { secondary[txCurr].income += amt; secondary[txCurr].balance += amt; } else { secondary[txCurr].expenses += amt; secondary[txCurr].balance -= amt; }
-      }
-    }
-    const otherCurrencyMetrics = Object.entries(secondary).map(([code, vals]) => ({ code, ...vals }));
-    return { totalBalance: balance, totalIncome: income, totalExpenses: expenses, currentMonthSpendingByCategory: monthSpending, otherCurrencyMetrics };
-  }, [filteredTransactions, primaryCurrencyCode, currency]);
-
-  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory, otherCurrencyMetrics } = financialMetrics;
+  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory, otherCurrencyMetrics, monthSummary } = financialMetrics;
 
   const currentMonth = localTodayISO().substring(0, 7);
 
@@ -2839,215 +2833,21 @@ function AppContent() {
       <main className="app-container w-full max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8 space-y-4 sm:space-y-6 pb-safe">
         {activeTab === 'dashboard' && (
           <>
-            {/* Live FOMO / Urgency Banner (Free & Trialing users) */}
-            {(userProfile?.subscription === 'free' || (subscriptionInfo?.status === 'trialing' && trialCountdown)) && (
-              <button
-                type="button"
-                onClick={() => setIsPricingModalOpen(true)}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white shadow-lg shadow-orange-500/20 flex items-center justify-between gap-3 text-left transition-transform active:scale-[0.99]"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Sparkles size={16} className="shrink-0 animate-pulse" />
-                  <span className="text-xs sm:text-sm font-bold truncate">
-                    {subscriptionInfo?.status === 'trialing' && trialCountdown
-                      ? (language === 'es'
-                          ? `Tu prueba termina en ${trialCountdown} — Reclama MANGO5 (5 meses gratis) antes de que cierre`
-                          : `Free trial ends in ${trialCountdown} — Claim MANGO5 (5 months free) before your window closes`)
-                      : (language === 'es'
-                          ? `Plan gratis: ${Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)} de 9 gastos este mes · Desbloquea escaneo con IA (MANGO12)`
-                          : `Free plan: ${Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)} of 9 free entries left · Unlock AI scan (7-day free trial)`)}
-                  </span>
-                </div>
-                <span className="shrink-0 px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-black uppercase tracking-wider">
-                  {language === 'es' ? 'Ver oferta' : 'Claim'} →
-                </span>
-              </button>
-            )}
-
-            {/* One-Tap Quick Action Strip (Simple & Easy to Use) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setIsAddTransactionModalOpen(true)}
-                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
-              >
-                <span className={cn('w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0', theme.primary)}>
-                  <Plus size={16} />
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
-                  {t.addTransaction}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => document.getElementById('receipt-upload')?.click()}
-                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
-              >
-                <span className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
-                  <Camera size={16} />
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
-                  {t.scanReceipt}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsMoneyToolsOpen(true)}
-                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
-              >
-                <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                  <Wallet size={16} />
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
-                  Money Tools
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => { setIsSubscriptionsOpen(true); handleDetectSubscriptions(); }}
-                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
-              >
-                <span className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
-                  <CreditCard size={16} />
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
-                  {t.subscriptions.title}
-                </span>
-              </button>
-            </div>
-
-            {/* 🧭 DAILY MONEY COMMAND CENTER */}
-            <AnimatePresence mode="wait">
-              {isFetching ? (
-                <motion.div
-                  key="skeleton-hero"
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  className="relative overflow-hidden rounded-[2.5rem] border border-gray-100 dark:border-slate-800/50 bg-white/40 dark:bg-slate-900/40 p-8 h-48 animate-pulse"
-                >
-                  <div className="space-y-4">
-                    <div className="h-3 w-32 bg-gray-200 dark:bg-slate-800 rounded-full" />
-                    <div className="h-12 w-64 bg-gray-200 dark:bg-slate-800 rounded-xl" />
-                    <div className="h-10 w-full max-w-lg bg-gray-200 dark:bg-slate-800 rounded-2xl" />
-                  </div>
-                </motion.div>
-              ) : (
-            <motion.div 
-              key="content-hero"
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-              className="relative overflow-hidden rounded-[2.5rem] border border-white/20 bg-white/40 p-8 shadow-2xl backdrop-blur-[40px] dark:border-slate-800/50 dark:bg-slate-900/40"
-            >
-              <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-black uppercase tracking-[0.2em] text-[10px]">
-                    <Flame size={18} className="fill-current" />
-                    {t.financialStatus}
-                  </div>
-                  <h2 className="text-4xl sm:text-5xl font-black tracking-tighter tabular-nums text-slate-900 dark:text-white">
-                    {totalBalance >= 0 ? '+' : '-'}{formatCurrency(Math.abs(totalIncome - totalExpenses))}
-                    <span className="text-slate-400 text-xl font-light ml-3 tracking-normal">
-                      {totalIncome > totalExpenses ? t.ahead : t.behind}
-                    </span>
-                  </h2>
-                  {(() => {
-                    const totalMonthlyBudget = categories
-                      .filter((c) => c.name !== 'Income' && c.name !== 'Ingresos' && c.budget > 0)
-                      .reduce((sum, c) => sum + c.budget, 0);
-                    const totalMonthlySpent = Object.values(currentMonthSpendingByCategory).reduce((s, v) => s + v, 0);
-                    const today = new Date();
-                    const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-                    const daysLeft = Math.max(1, daysInMonth - today.getDate() + 1);
-                    const safeDaily = (totalMonthlyBudget - totalMonthlySpent) / daysLeft;
-                    const savingsRate = totalIncome > 0 ? Math.round(((totalIncome - totalExpenses) / totalIncome) * 100) : null;
-                    return (totalMonthlyBudget > 0 || savingsRate !== null) ? (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {totalMonthlyBudget > 0 && (
-                          <span className={cn(
-                            'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tabular-nums',
-                            safeDaily >= 0
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                          )}>
-                            {language === 'es' ? 'Seguro gastar hoy:' : 'Safe to spend today:'}{' '}
-                            {safeDaily >= 0 ? formatCurrency(safeDaily) : formatCurrency(0)}
-                          </span>
-                        )}
-                        {savingsRate !== null && (
-                          <span className={cn(
-                            'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tabular-nums',
-                            savingsRate >= 20
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : savingsRate >= 0
-                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                          )}>
-                            {language === 'es' ? 'Tasa de ahorro:' : 'Savings rate:'} {savingsRate}%
-                          </span>
-                        )}
-                      </div>
-                    ) : null;
-                  })()}
-                  <motion.div 
-                    initial={{ opacity: 0 }} 
-                    animate={{ opacity: 1 }} 
-                    className="flex items-center gap-3 rounded-2xl bg-emerald-500/10 p-4 border border-emerald-500/20 backdrop-blur-sm max-w-lg"
-                  >
-                    <Sparkles size={20} className="text-emerald-500 shrink-0" />
-                    <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300 leading-relaxed">
-                      <span className="font-black uppercase mr-2">Oracle Intelligence:</span>
-                      {(() => {
-                        const entries = Object.entries(currentMonthSpendingByCategory);
-                        const fallbackEntries = entries.length > 0 ? entries : Object.entries(
-                          filteredTransactions.reduce<Record<string, number>>((acc, tx) => {
-                            if (tx.category !== 'Income' && tx.category !== 'Ingresos') {
-                              acc[tx.category] = (acc[tx.category] || 0) + (typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0);
-                            }
-                            return acc;
-                          }, {})
-                        );
-                        if (fallbackEntries.length === 0) {
-                          return language === 'es'
-                            ? 'Aún no hay gastos registrados. Agrega uno o escanea un recibo para ver tu análisis.'
-                            : 'No expenses logged yet — add one or scan a receipt for live insights.';
-                        }
-                        const [topCat, topAmt] = fallbackEntries.sort((a, b) => b[1] - a[1])[0];
-                        const catLabel = (t.categories_list as any)[topCat] || topCat;
-                        return language === 'es'
-                          ? (<>Tu mayor gasto es <span className="text-rose-500 font-bold underline decoration-rose-500/30">{catLabel}</span> ({formatCurrency(topAmt)}). {totalIncome >= totalExpenses ? `Vas adelante por ${formatCurrency(totalIncome - totalExpenses)}.` : `Revisa ${catLabel} para equilibrar tu presupuesto.`}</>)
-                          : (<>Top spending is <span className="text-rose-500 font-bold underline decoration-rose-500/30">{catLabel}</span> ({formatCurrency(topAmt)}). {totalIncome >= totalExpenses ? `You're pacing ahead by ${formatCurrency(totalIncome - totalExpenses)}.` : `Trimming ${catLabel} helps close your ${formatCurrency(totalExpenses - totalIncome)} gap.`}</>);
-                      })()}
-                    </p>
-                  </motion.div>
-                </div>
-                <button
-                  onClick={() => document.getElementById('tutorial-budget')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                  className={cn("px-10 py-5 text-white font-black rounded-2xl shadow-2xl transition-all hover:scale-105 active:scale-95 uppercase tracking-widest text-[11px] ring-offset-2 ring-emerald-500/50 hover:ring-4", theme.primary, theme.shadow)}>
-                  {t.fixMyBudget}
-                </button>
-              </div>
-              {/* Hypnotic Gradient Blobs */}
-              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/10 blur-[80px] animate-pulse" />
-              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-violet-500/10 blur-[80px] animate-pulse" />
-            </motion.div>
-            )}
-            </AnimatePresence>
-
-            {/* 🥭 MONEY TOOLS */}
-            <button
-              onClick={() => setIsMoneyToolsOpen(true)}
-              className="w-full text-left rounded-3xl border border-emerald-100 dark:border-emerald-900/50 bg-gradient-to-r from-emerald-50 to-amber-50 dark:from-emerald-900/20 dark:to-amber-900/10 p-4 sm:p-5 flex items-center gap-4 hover:shadow-lg transition-all"
-            >
-              <span className="w-12 h-12 shrink-0 rounded-2xl bg-emerald-600 text-white flex items-center justify-center"><Wallet size={22} /></span>
-              <span className="flex-1 min-w-0">
-                <span className="block font-bold text-gray-900 dark:text-slate-100">Money Tools</span>
-                <span className="block text-xs text-gray-500 dark:text-slate-400 truncate">9 tools: debt payoff, leak detector, savings autopilot and more</span>
-              </span>
-              <ChevronRight size={20} className="text-gray-400 shrink-0" />
-            </button>
+            <MonthAnswerCard
+              answer={monthSummary}
+              language={language === 'es' ? 'es' : 'en'}
+              format={(n, c) => formatCurrency(n, c)}
+              categoryLabel={(name) => (t.categories_list as Record<string, string>)[name] || name}
+              freeEntriesLeft={
+                userProfile?.subscription === 'free' && subscriptionInfo?.status !== 'trialing'
+                  ? Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)
+                  : null
+              }
+              onAdd={() => setIsAddTransactionModalOpen(true)}
+              onScan={() => document.getElementById('receipt-upload')?.click()}
+              onSetBudget={() => document.getElementById('tutorial-budget')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              onUpgrade={() => setIsPricingModalOpen(true)}
+            />
 
             {/* 📊 KEY METRICS (Compact) */}
             <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
