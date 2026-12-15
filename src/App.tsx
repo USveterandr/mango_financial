@@ -2594,7 +2594,16 @@ function AppContent() {
               <MangoLogo size={44} title="Mango" />
             </div>
             <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
-            <p className="text-sm text-gray-500 dark:text-slate-400 mt-1 font-medium">Your Money, AI-Powered.</p>
+            <p className="text-base text-gray-700 dark:text-slate-300 mt-2 font-medium">
+              {language === 'es'
+                ? 'Toma foto a tus recibos. Mira en qué se fue tu dinero y cuánto te queda del presupuesto.'
+                : 'Snap your receipts. See where your money went and what’s left in your budget.'}
+            </p>
+            <p className="text-xs text-gray-500 dark:text-slate-400 mt-1">
+              {language === 'es' ? '7 días gratis · sin conectar tu banco · English o español' : '7 days free · no bank login · English o español'}
+              {' · '}
+              <a href="/landing" className="underline underline-offset-2">{language === 'es' ? 'Cómo funciona' : 'How it works'}</a>
+            </p>
           </div>
           <AuthModal />
           <div className="mt-4">
