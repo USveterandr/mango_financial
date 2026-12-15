@@ -172,7 +172,7 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                         item.put("title", details.getTitle());
                         item.put("description", details.getDescription());
 
-                        ProductDetails.SubscriptionOfferDetails selectedOffer = selectPreferredOffer(details);
+                        ProductDetails.SubscriptionOfferDetails selectedOffer = selectPreferredOffer(details, null);
                         if (selectedOffer != null) {
                             item.put("offerToken", selectedOffer.getOfferToken());
                             List<ProductDetails.PricingPhase> phases = selectedOffer.getPricingPhases().getPricingPhaseList();
@@ -198,6 +198,7 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
     @PluginMethod
     public void purchaseSubscription(PluginCall call) {
         String productId = call.getString("productId");
+        String basePlanId = call.getString("basePlanId");
         String userId = call.getString("userId");
         if (productId == null || productId.isEmpty()) {
             call.reject("productId is required.");
@@ -236,10 +237,10 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                 }
 
                 ProductDetails details = productDetailsList.get(0);
-                ProductDetails.SubscriptionOfferDetails offer = selectPreferredOffer(details);
+                ProductDetails.SubscriptionOfferDetails offer = selectPreferredOffer(details, basePlanId);
                 if (offer == null) {
                     clearPendingCall();
-                    call.reject("No active subscription offer found for: " + productId);
+                    call.reject("No active offer found for " + productId + " base plan " + basePlanId);
                     return;
                 }
 
@@ -371,9 +372,20 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
     }
 
     @Nullable
-    private ProductDetails.SubscriptionOfferDetails selectPreferredOffer(ProductDetails details) {
-        List<ProductDetails.SubscriptionOfferDetails> offers = details.getSubscriptionOfferDetails();
-        if (offers == null || offers.isEmpty()) return null;
+    private ProductDetails.SubscriptionOfferDetails selectPreferredOffer(ProductDetails details, @Nullable String basePlanId) {
+        List<ProductDetails.SubscriptionOfferDetails> all = details.getSubscriptionOfferDetails();
+        if (all == null || all.isEmpty()) return null;
+
+        // Only offers on the requested base plan (monthly or annual). Play only
+        // returns offers the user is eligible for, so a free-trial offer here
+        // means this user may still take the trial.
+        List<ProductDetails.SubscriptionOfferDetails> offers = new java.util.ArrayList<>();
+        for (ProductDetails.SubscriptionOfferDetails offer : all) {
+            if (basePlanId == null || basePlanId.isEmpty() || basePlanId.equals(offer.getBasePlanId())) {
+                offers.add(offer);
+            }
+        }
+        if (offers.isEmpty()) return null;
 
         // Prefer an offer with a free-trial phase if the user is eligible.
         for (ProductDetails.SubscriptionOfferDetails offer : offers) {

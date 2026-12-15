@@ -85,8 +85,8 @@ export const PLAN_CONFIGS: Record<PlanId, PlanConfig> = {
   },
   'solo': {
     id: 'solo',
-    maxTransactions: 500,
-    maxCategories: 15,
+    maxTransactions: -1,
+    maxCategories: 50,
     maxReceiptScansPerMonth: 30,
     maxAiInsightsPerMonth: 30,
     aiTier: 'basic',

@@ -20,6 +20,9 @@ import { parseScanResult } from './lib/receipt-parse';
 import { classifyTransaction } from './lib/categorize';
 import { referralCodeFor, referralLinkFor, type ReferralStats } from './lib/referral';
 import { getReferralMilestone } from './lib/gamification';
+import { monthAnswer, totalsByCurrency } from './lib/budget';
+import { MonthAnswerCard } from './components/MonthAnswerCard';
+import { ComingIn2027, COMING_2027_FEATURES } from './components/ComingIn2027';
 import { GamificationPanel } from './features/universal/components/GamificationPanel';
 import { FreedomNumberCard } from './features/universal/components/FreedomNumberCard';
 import { CashflowProphet } from './features/universal/components/CashflowProphet';
@@ -198,153 +201,26 @@ export interface SubscriptionInfo {
   cancelAtPeriodEnd?: boolean;
 }
 
-// Founding-offer status (GET /api/founding-offer-status, public): the
-// current offer phase, the requesting user's PERSONAL deadline (their
-// trial start + 24h), and Stripe's real redemption counts. Phase is
-// 'founding' while the founding offer is the offer (Nov 18 – Dec 6) and
-// 'mango12' from Dec 7. MANGO12's status is 'available' on launch day
-// (Nov 18, uncapped), 'paused' Nov 19 – Dec 6, 'active' from Dec 7 while
-// under the 100 cap, and 'ended' once 100 people have signed up with it.
-// claimed is null when the coupon isn't configured or the lookup failed —
-// the UI hides that counter instead of showing a number. personalEndsAt
-// is null for visitors and users who have not started a trial.
+// MANGO12 status (GET /api/founding-offer-status, public): 100% off for 12
+// months, once per new subscriber, capped at 100 from Dec 7, 2026. claimed
+// is Stripe's real redemption count, or null when unknown (counter hidden).
 export interface FoundingOfferStatus {
-  launched: boolean;
-  phase: 'founding' | 'mango12';
-  foundingEndsAt: string | null;
-  mango12StartsAt: string | null;
   mango12: { status: 'available' | 'paused' | 'active' | 'ended'; claimed: number | null; total: number };
-  personalEndsAt: string | null;
-  personalStarted: boolean;
-  mango5: { claimed: number | null; total: number };
-  mango3: { claimed: number | null; total: number };
 }
 
-// Offer banner: shows the CURRENT offer for the phase (Isaac, Nov 18).
-// Founding phase (Nov 18 – Dec 6): the 24-hour clock is PER USER — it
-// starts when they start their free trial and ends 24 hours later. While
-// the user's own window is running, show a ticking HH:MM:SS countdown of
-// THEIR remaining time, plus Claim buttons (trialing users only) that apply
-// MANGO5 / MANGO3 to their existing subscription. A visitor, or a user who
-// has not started a trial, sees the offer without a timer and a note that
-// the clock starts when they start their free trial. The banner hides the
-// moment the user's window passes. The countdown counts to the server's
-// personalEndsAt and never resets. MANGO12 phase (from Dec 7): no
-// countdown — MANGO12 ends when 100 people have signed up with it, so
-// the banner shows the real "X of 100 claimed" count from Stripe.
-function FoundingOfferBanner({
-  status,
-  t,
-  isTrialing,
-  onClaimed,
-}: {
-  status: FoundingOfferStatus;
-  t: typeof translations.en;
-  isTrialing: boolean;
-  onClaimed: () => void;
-}) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [claiming, setClaiming] = useState<string | null>(null);
-  const [claimedCode, setClaimedCode] = useState<string | null>(null);
-  const [claimMessage, setClaimMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  // MANGO12 phase (from Dec 7): no countdown — MANGO12 ends when 100
-  // people have signed up with it. Show the real count from Stripe; hide
-  // the counter when the count is unknown. When all 100 are claimed, say
-  // so plainly instead of promoting it.
-  if (status.phase === 'mango12') {
-    const mango12 = status.mango12 ?? { status: 'active' as const, claimed: null as number | null, total: 100 };
-    const ended = mango12.status === 'ended';
-    return (
-      <div className="mb-6 p-5 rounded-2xl border border-emerald-200 bg-emerald-50">
-        <p className="font-bold text-gray-900">{ended ? t.mango12OfferEnded : t.mango12OfferTitle}</p>
-        {!ended && (
-          <>
-            <p className="text-sm text-gray-600 mt-1">{t.mango12OfferBody}</p>
-            {mango12.claimed !== null && (
-              <p className="text-sm text-gray-600 mt-1">
-                {t.mango12OfferClaimed(mango12.claimed, mango12.total)}
-              </p>
-            )}
-          </>
-        )}
-      </div>
-    );
-  }
-  if (!status.launched) return null;
-  const hasPersonalClock = status.personalStarted && status.personalEndsAt;
-  let remaining: { hours: number; minutes: number; seconds: number } | null = null;
-  if (hasPersonalClock) {
-    const ms = new Date(status.personalEndsAt as string).getTime() - nowMs;
-    if (ms <= 0) return null; // this user's window has closed
-    const totalSeconds = Math.floor(ms / 1000);
-    remaining = {
-      hours: Math.floor(totalSeconds / 3600),
-      minutes: Math.floor((totalSeconds % 3600) / 60),
-      seconds: totalSeconds % 60,
-    };
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const counts: Array<{ code: string; claimed: number; total: number }> = [
-    { code: 'MANGO5', claimed: status.mango5.claimed, total: status.mango5.total },
-    { code: 'MANGO3', claimed: status.mango3.claimed, total: status.mango3.total },
-  ].filter((c): c is { code: string; claimed: number; total: number } => c.claimed !== null);
-
-  const claim = async (code: 'MANGO5' | 'MANGO3') => {
-    setClaiming(code);
-    setClaimMessage(null);
-    try {
-      const res = await apiPost<{ ok: boolean; promoCode: string; months: number }>('/api/claim-founding-offer', { promoCode: code });
-      setClaimedCode(res.promoCode);
-      setClaimMessage({ ok: true, text: t.foundingOfferClaimSuccess(res.promoCode, res.months) });
-      onClaimed();
-    } catch (err) {
-      setClaimMessage({ ok: false, text: err instanceof Error ? err.message : t.foundingOfferClaimError });
-    } finally {
-      setClaiming(null);
-    }
-  };
-
+function FoundingOfferBanner({ status, t }: { status: FoundingOfferStatus; t: typeof translations.en; isTrialing?: boolean; onClaimed?: () => void }) {
+  const mango12 = status.mango12 ?? { status: 'active' as const, claimed: null as number | null, total: 100 };
+  const ended = mango12.status === 'ended';
   return (
     <div className="mb-6 p-5 rounded-2xl border border-emerald-200 bg-emerald-50">
-      {remaining ? (
-        <p className="font-bold text-gray-900">{t.foundingOfferTitle} {pad(remaining.hours)}:{pad(remaining.minutes)}:{pad(remaining.seconds)}</p>
-      ) : (
-        <p className="font-bold text-gray-900">{t.foundingOfferTitleNoTimer}</p>
-      )}
-      <p className="text-sm text-gray-600 mt-1">{t.foundingOfferBody}</p>
-      <p className="text-sm text-gray-600 mt-1">{t.foundingOfferEndsDec6}</p>
-      {!remaining && (
-        <p className="text-sm text-gray-600 mt-1">{t.foundingOfferStartsWithTrial}</p>
-      )}
-      {counts.length > 0 && (
-        <p className="text-sm text-gray-600 mt-1">
-          {counts.map((c) => t.foundingOfferClaimed(c.code, c.claimed, c.total)).join(' · ')}
-        </p>
-      )}
-      {isTrialing && remaining && !claimedCode && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            onClick={() => claim('MANGO5')}
-            disabled={claiming !== null}
-            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
-          >
-            {claiming === 'MANGO5' ? t.foundingOfferClaiming : t.foundingOfferClaimButton('MANGO5')}
-          </button>
-          <button
-            onClick={() => claim('MANGO3')}
-            disabled={claiming !== null}
-            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
-          >
-            {claiming === 'MANGO3' ? t.foundingOfferClaiming : t.foundingOfferClaimButton('MANGO3')}
-          </button>
-        </div>
-      )}
-      {claimMessage && (
-        <p className={`text-sm mt-2 ${claimMessage.ok ? 'text-green-700' : 'text-red-600'}`}>{claimMessage.text}</p>
+      <p className="font-bold text-gray-900">{ended ? t.mango12OfferEnded : t.mango12OfferTitle}</p>
+      {!ended && (
+        <>
+          <p className="text-sm text-gray-600 mt-1">{t.mango12OfferBody}</p>
+          {mango12.claimed !== null && (
+            <p className="text-sm text-gray-600 mt-1">{t.mango12OfferClaimed(mango12.claimed, mango12.total)}</p>
+          )}
+        </>
       )}
     </div>
   );
@@ -391,13 +267,8 @@ function trialRemainingText(trialEndsAt: string | null | undefined, nowMs: numbe
   return `${minutes}m`;
 }
 
-// Promo codes: 100% off any plan for 12, 5 or 3 months, once per new
-// subscriber. Offer schedule (Isaac, Nov 18): MANGO5 and MANGO3 are the
-// founding offer through Dec 6, capped at the first 99 people each.
-// MANGO12 is uncapped on launch day (Nov 18), paused Nov 19 – Dec 6, and
-// from Dec 7 capped at 100 redemptions. The server enforces the schedule;
-// this map only drives the "applied" label.
-const PROMO_MONTHS: Record<string, number> = { MANGO12: 12, MANGO5: 5, MANGO3: 3 };
+// MANGO12 is the only promo code. The server enforces the cap.
+const PROMO_MONTHS: Record<string, number> = { MANGO12: 12 };
 
 export default function App() {
   return (
@@ -474,7 +345,13 @@ function SetNewPasswordSheet() {
   );
 }
 
-function AuthModal() {
+const AUTH_TEXT = {
+  en: { reset: 'Reset password', create: 'Create account', signIn: 'Sign in', signUp: 'Sign up', google: 'Continue with Google', or: 'or', resetHelp: "Enter your email and we'll send you a link to choose a new password.", email: 'Email', password: 'Password', forgot: 'Forgot password?', wait: 'Please wait…', sendReset: 'Send reset link', noAccount: "Don't have an account?", haveAccount: 'Already have an account?', resetSent: 'If that email has a Mango account, a link to choose a new password is on its way.', confirm: 'Check your email for a confirmation link.', failed: 'Sign-in failed. Please try again.', googleFailed: 'Google sign-in failed. Please try again.' },
+  es: { reset: 'Cambiar contraseña', create: 'Crear cuenta', signIn: 'Iniciar sesión', signUp: 'Registrarse', google: 'Continuar con Google', or: 'o', resetHelp: 'Escribe tu correo y te enviaremos un enlace para elegir una nueva contraseña.', email: 'Correo', password: 'Contraseña', forgot: '¿Olvidaste tu contraseña?', wait: 'Un momento…', sendReset: 'Enviar enlace', noAccount: '¿No tienes cuenta?', haveAccount: '¿Ya tienes cuenta?', resetSent: 'Si ese correo tiene una cuenta de Mango, te llegará un enlace para elegir una nueva contraseña.', confirm: 'Revisa tu correo para confirmar tu cuenta.', failed: 'No se pudo iniciar sesión. Inténtalo de nuevo.', googleFailed: 'No se pudo entrar con Google. Inténtalo de nuevo.' },
+};
+
+function AuthModal({ lang = 'en' }: { lang?: 'en' | 'es' }) {
+  const tx = AUTH_TEXT[lang];
   const { signIn, signUp, signInWithGoogle, signInWithApple, sendPasswordReset, authError, clearAuthError } = useAuth();
   // The App Store requires Sign in with Apple next to Google in the iPhone app.
   // On the web it shows once Apple is set up in Supabase (VITE_ENABLE_APPLE_SIGNIN=true).
@@ -503,15 +380,15 @@ function AuthModal() {
     try {
       if (mode === 'reset') {
         await sendPasswordReset(email);
-        setNotice('If that email has a Mango account, a link to choose a new password is on its way.');
+        setNotice(tx.resetSent);
       } else if (isSignUp) {
         await signUp(email, password);
-        setNotice('Check your email for a confirmation link.');
+        setNotice(tx.confirm);
       } else {
         await signIn(email, password);
       }
     } catch (err: any) {
-      setError(err.message || 'Authentication failed');
+      setError(err.message || tx.failed);
     } finally {
       setIsLoading(false);
     }
@@ -525,7 +402,7 @@ function AuthModal() {
       // On the web the page has already left for Google; in the app we're back.
       setIsLoading(false);
     } catch (err: any) {
-      setError(err.message || 'Google sign in failed');
+      setError(err.message || tx.googleFailed);
       setIsLoading(false);
     }
   };
@@ -545,7 +422,7 @@ function AuthModal() {
   return (
     <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-xl border border-gray-100 dark:border-slate-800 p-6">
       <h2 className="text-xl font-bold mb-4 text-center text-gray-900 dark:text-white">
-        {mode === 'reset' ? 'Reset Password' : isSignUp ? 'Create Account' : 'Sign In'}
+        {mode === 'reset' ? tx.reset : isSignUp ? tx.create : tx.signIn}
       </h2>
 
       {!isSupabaseConfigured && (
@@ -580,7 +457,7 @@ function AuthModal() {
           <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
           <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
         </svg>
-        Continue with Google
+        {tx.google}
       </button>
 
       <div className="relative mb-4">
@@ -588,20 +465,20 @@ function AuthModal() {
           <div className="w-full border-t border-gray-300 dark:border-slate-700"></div>
         </div>
         <div className="relative flex justify-center text-sm">
-          <span className="px-2 bg-white dark:bg-slate-900 text-gray-500 dark:text-slate-400">or</span>
+          <span className="px-2 bg-white dark:bg-slate-900 text-gray-500 dark:text-slate-400">{tx.or}</span>
         </div>
       </div>
       </>)}
 
       {mode === 'reset' && (
         <p className="text-sm text-gray-500 mb-4 text-center">
-          Enter your email and we'll send you a link to choose a new password.
+          {tx.resetHelp}
         </p>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1">{tx.email}</label>
           <input
             type="email"
             autoComplete="email"
@@ -614,14 +491,14 @@ function AuthModal() {
         {mode !== 'reset' && (
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label className="block text-sm font-medium text-gray-700">Password</label>
+            <label className="block text-sm font-medium text-gray-700">{tx.password}</label>
             {mode === 'signIn' && (
               <button
                 type="button"
                 onClick={() => { setMode('reset'); setError(''); setNotice(''); }}
                 className="text-xs text-emerald-600 font-medium hover:underline"
               >
-                Forgot password?
+                {tx.forgot}
               </button>
             )}
           </div>
@@ -643,17 +520,17 @@ function AuthModal() {
           disabled={isLoading}
           className="w-full bg-emerald-600 text-white py-2 rounded-xl font-medium hover:bg-emerald-700 disabled:opacity-50"
         >
-          {isLoading ? 'Please wait...' : mode === 'reset' ? 'Send Reset Link' : isSignUp ? 'Sign Up' : 'Sign In'}
+          {isLoading ? tx.wait : mode === 'reset' ? tx.sendReset : isSignUp ? tx.signUp : tx.signIn}
         </button>
       </form>
       <p className="mt-4 text-center text-sm text-gray-600">
-        {mode === 'signIn' ? "Don't have an account?" : 'Already have an account?'}{' '}
+        {mode === 'signIn' ? tx.noAccount : tx.haveAccount}{' '}
         <button
           type="button"
           onClick={() => { setMode(mode === 'signIn' ? 'signUp' : 'signIn'); setError(''); setNotice(''); }}
           className="text-emerald-600 font-medium hover:underline"
         >
-          {mode === 'signIn' ? 'Sign Up' : 'Sign In'}
+          {mode === 'signIn' ? tx.signUp : tx.signIn}
         </button>
       </p>
     </div>
@@ -1158,6 +1035,29 @@ function AppContent() {
     try { localStorage.setItem(REGION_PREFS_KEY, JSON.stringify({ country, numberFormat })); } catch { /* storage blocked */ }
   }, [country, numberFormat]);
 
+  // Settings → Your data. Download is everything we store for you as one file.
+  const handleExportAllData = async () => {
+    const blob = new Blob(
+      [JSON.stringify({ exportedAt: new Date().toISOString(), profile: userProfile, categories, transactions }, null, 2)],
+      { type: 'application/json' },
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mango-data-${localTodayISO()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  // Settings → Delete my account. The server cancels Stripe, deletes data,
+  // files and the login (worker: deleteUserEverywhere), then we sign out.
+  const handleDeleteAccount = async () => {
+    await apiPost<{ ok: boolean; googlePlay: boolean }>('/api/delete-account', { confirm: 'DELETE' });
+    try { localStorage.clear(); } catch { /* private mode */ }
+    await signOut().catch(() => {});
+    window.location.replace('/');
+  };
+
   const handlePreferencesChange = (updates: Partial<AppPreferencesValue>) => {
     if (updates.country !== undefined) setCountry(updates.country);
     if (updates.numberFormat !== undefined) setNumberFormat(updates.numberFormat);
@@ -1630,7 +1530,7 @@ function AppContent() {
     }
     try {
       if (isNativeAndroid()) {
-        const purchase = await purchaseWithGooglePlay(planId, billingPeriod, user.id);
+        const purchase = await purchaseWithGooglePlay(billingPeriod === 'annual' ? 'annual' : 'monthly', user.id);
         const verified = await apiPost<{ ok: boolean; plan: string; status: string }>('/api/google-play/verify', {
           purchaseToken: purchase.purchaseToken,
           productId: purchase.productId,
@@ -2660,23 +2560,16 @@ function AppContent() {
     return names[key];
   };
 
-  // Tabs: open the tab, or the upgrade warning when the plan doesn't include it
+  // Only the dashboard is open today. Employees, invoices and payroll are
+  // "Coming in 2027" (their code stays in components/BusinessFeatures.tsx).
   const handleNavigateTab = (tab: 'dashboard' | 'employees' | 'invoices' | 'payroll') => {
-    const gates = {
-      employees: { feature: 'sharedBudgets', plan: 'family', en: 'Employees', es: 'Empleados' },
-      invoices: { feature: 'invoicing', plan: 'startup', en: 'Invoices', es: 'Facturas' },
-      payroll: { feature: 'invoicing', plan: 'startup', en: 'Payroll', es: 'Nómina' },
-    } as const;
-    const gate = tab === 'dashboard' ? null : gates[tab];
-    if (gate && !canUseFeature(userProfile?.subscription || 'free', gate.feature).allowed) {
-      setIsMobileMenuOpen(false);
-      setUpgradePrompt({ feature: language === 'es' ? gate.es : gate.en, plan: gate.plan });
-      return;
-    }
+    if (tab !== 'dashboard') return;
     setActiveTab(tab);
   };
 
   const handleOpenFeature = useCallback((feature: string) => {
+    // Business, family and team tools are "Coming in 2027": nothing opens.
+    if (COMING_2027_FEATURES.has(feature)) return;
     setActiveFeature(feature);
     switch (feature) {
       case 'vendorNegotiator':
@@ -2809,35 +2702,27 @@ function AppContent() {
 
   const primaryCurrencyCode = (selectedCurrencyFilter !== 'ALL' ? selectedCurrencyFilter : currency || 'USD').toUpperCase();
 
-  // Memoize all financial metrics strictly separated by currency (never mix USD & DOP)
+  // All totals come from src/lib/budget.ts (one source of truth). They use every
+  // transaction, so typing in the search box never changes your totals.
   const financialMetrics = useMemo(() => {
-    let balance = 0, income = 0, expenses = 0;
-    const now = new Date();
-    const currentMonthStr = localTodayISO(now).substring(0, 7);
-    const monthSpending: Record<string, number> = {};
-    const secondary: Record<string, { balance: number; income: number; expenses: number }> = {};
+    const rows = totalsByCurrency(transactions, primaryCurrencyCode);
+    const main = rows.find((r) => r.currency === primaryCurrencyCode)!;
+    const month = monthAnswer(transactions, categories, primaryCurrencyCode);
+    const currentMonthSpendingByCategory: Record<string, number> = {};
+    for (const c of month.byCategory) if (c.spent > 0) currentMonthSpendingByCategory[c.name] = c.spent;
+    return {
+      totalBalance: main.net,
+      totalIncome: main.income,
+      totalExpenses: main.expenses,
+      currentMonthSpendingByCategory,
+      monthSummary: month,
+      otherCurrencyMetrics: rows
+        .filter((r) => r.currency !== primaryCurrencyCode)
+        .map((r) => ({ code: r.currency, balance: r.net, income: r.income, expenses: r.expenses })),
+    };
+  }, [transactions, categories, primaryCurrencyCode]);
 
-    for (const tx of filteredTransactions) {
-      const amt = typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0;
-      const isInc = tx.category === 'Income' || tx.category === 'Ingresos';
-      const txCurr = (tx.currency || currency || 'USD').toUpperCase();
-
-      if (txCurr === primaryCurrencyCode) {
-        if (isInc) { income += amt; balance += amt; } else { expenses += amt; balance -= amt; }
-        const txMonth = toDateKey(tx.date).substring(0, 7);
-        if (txMonth === currentMonthStr && !isInc) {
-          monthSpending[tx.category] = (monthSpending[tx.category] || 0) + amt;
-        }
-      } else {
-        if (!secondary[txCurr]) secondary[txCurr] = { balance: 0, income: 0, expenses: 0 };
-        if (isInc) { secondary[txCurr].income += amt; secondary[txCurr].balance += amt; } else { secondary[txCurr].expenses += amt; secondary[txCurr].balance -= amt; }
-      }
-    }
-    const otherCurrencyMetrics = Object.entries(secondary).map(([code, vals]) => ({ code, ...vals }));
-    return { totalBalance: balance, totalIncome: income, totalExpenses: expenses, currentMonthSpendingByCategory: monthSpending, otherCurrencyMetrics };
-  }, [filteredTransactions, primaryCurrencyCode, currency]);
-
-  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory, otherCurrencyMetrics } = financialMetrics;
+  const { totalBalance, totalIncome, totalExpenses, currentMonthSpendingByCategory, otherCurrencyMetrics, monthSummary } = financialMetrics;
 
   const currentMonth = localTodayISO().substring(0, 7);
 
@@ -2974,9 +2859,18 @@ function AppContent() {
               <MangoLogo size={44} title="Mango" />
             </div>
             <h1 className="text-3xl font-bold tracking-tight">{t.title}</h1>
-            <p className="text-sm text-gray-500 dark:text-slate-400 mt-1 font-medium">Your Money, AI-Powered.</p>
+            <p className="text-base text-gray-700 dark:text-slate-300 mt-2 font-medium">
+              {language === 'es'
+                ? 'Toma foto a tus recibos. Mira en qué se fue tu dinero y cuánto te queda del presupuesto.'
+                : 'Snap your receipts. See where your money went and what’s left in your budget.'}
+            </p>
+            <p className="text-xs text-gray-500 dark:text-slate-400 mt-1">
+              {language === 'es' ? '7 días gratis · sin conectar tu banco · English o español' : '7 days free · no bank login · English o español'}
+              {' · '}
+              <a href="/landing" className="underline underline-offset-2">{language === 'es' ? 'Cómo funciona' : 'How it works'}</a>
+            </p>
           </div>
-          <AuthModal />
+          <AuthModal lang={language === 'es' ? 'es' : 'en'} />
           <div className="mt-4">
             <InstallAppButton strings={t.install} variant="wide" />
           </div>
@@ -3118,215 +3012,21 @@ function AppContent() {
       <main className="app-container w-full max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-6 md:py-8 space-y-4 sm:space-y-6 pb-safe">
         {activeTab === 'dashboard' && (
           <>
-            {/* Live FOMO / Urgency Banner (Free & Trialing users) */}
-            {(userProfile?.subscription === 'free' || (subscriptionInfo?.status === 'trialing' && trialCountdown)) && (
-              <button
-                type="button"
-                onClick={() => setIsPricingModalOpen(true)}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white shadow-lg shadow-orange-500/20 flex items-center justify-between gap-3 text-left transition-transform active:scale-[0.99]"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Sparkles size={16} className="shrink-0 animate-pulse" />
-                  <span className="text-xs sm:text-sm font-bold truncate">
-                    {subscriptionInfo?.status === 'trialing' && trialCountdown
-                      ? (language === 'es'
-                          ? `Tu prueba termina en ${trialCountdown} — Reclama MANGO5 (5 meses gratis) antes de que cierre`
-                          : `Free trial ends in ${trialCountdown} — Claim MANGO5 (5 months free) before your window closes`)
-                      : (language === 'es'
-                          ? `Plan gratis: ${Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)} de 9 gastos este mes · Desbloquea escaneo con IA (MANGO12)`
-                          : `Free plan: ${Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)} of 9 free entries left · Unlock AI scan (7-day free trial)`)}
-                  </span>
-                </div>
-                <span className="shrink-0 px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-black uppercase tracking-wider">
-                  {language === 'es' ? 'Ver oferta' : 'Claim'} →
-                </span>
-              </button>
-            )}
-
-            {/* One-Tap Quick Action Strip (Simple & Easy to Use) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setIsAddTransactionModalOpen(true)}
-                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
-              >
-                <span className={cn('w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0', theme.primary)}>
-                  <Plus size={16} />
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
-                  {t.addTransaction}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => document.getElementById('receipt-upload')?.click()}
-                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
-              >
-                <span className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
-                  <Camera size={16} />
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
-                  {t.scanReceipt}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsMoneyToolsOpen(true)}
-                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
-              >
-                <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                  <Wallet size={16} />
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
-                  Money Tools
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => { setIsSubscriptionsOpen(true); handleDetectSubscriptions(); }}
-                className="min-h-[44px] px-3.5 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 shadow-sm hover:shadow-md flex items-center gap-2.5 text-left transition-all active:scale-[0.98]"
-              >
-                <span className="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
-                  <CreditCard size={16} />
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-slate-100 truncate">
-                  {t.subscriptions.title}
-                </span>
-              </button>
-            </div>
-
-            {/* 🧭 DAILY MONEY COMMAND CENTER */}
-            <AnimatePresence mode="wait">
-              {isFetching ? (
-                <motion.div
-                  key="skeleton-hero"
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  className="relative overflow-hidden rounded-[2.5rem] border border-gray-100 dark:border-slate-800/50 bg-white/40 dark:bg-slate-900/40 p-8 h-48 animate-pulse"
-                >
-                  <div className="space-y-4">
-                    <div className="h-3 w-32 bg-gray-200 dark:bg-slate-800 rounded-full" />
-                    <div className="h-12 w-64 bg-gray-200 dark:bg-slate-800 rounded-xl" />
-                    <div className="h-10 w-full max-w-lg bg-gray-200 dark:bg-slate-800 rounded-2xl" />
-                  </div>
-                </motion.div>
-              ) : (
-            <motion.div 
-              key="content-hero"
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-              className="relative overflow-hidden rounded-[2.5rem] border border-white/20 bg-white/40 p-8 shadow-2xl backdrop-blur-[40px] dark:border-slate-800/50 dark:bg-slate-900/40"
-            >
-              <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-black uppercase tracking-[0.2em] text-[10px]">
-                    <Flame size={18} className="fill-current" />
-                    {t.financialStatus}
-                  </div>
-                  <h2 className="text-4xl sm:text-5xl font-black tracking-tighter tabular-nums text-slate-900 dark:text-white">
-                    {totalBalance >= 0 ? '+' : '-'}{formatCurrency(Math.abs(totalIncome - totalExpenses))}
-                    <span className="text-slate-400 text-xl font-light ml-3 tracking-normal">
-                      {totalIncome > totalExpenses ? t.ahead : t.behind}
-                    </span>
-                  </h2>
-                  {(() => {
-                    const totalMonthlyBudget = categories
-                      .filter((c) => c.name !== 'Income' && c.name !== 'Ingresos' && c.budget > 0)
-                      .reduce((sum, c) => sum + c.budget, 0);
-                    const totalMonthlySpent = Object.values(currentMonthSpendingByCategory).reduce((s, v) => s + v, 0);
-                    const today = new Date();
-                    const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-                    const daysLeft = Math.max(1, daysInMonth - today.getDate() + 1);
-                    const safeDaily = (totalMonthlyBudget - totalMonthlySpent) / daysLeft;
-                    const savingsRate = totalIncome > 0 ? Math.round(((totalIncome - totalExpenses) / totalIncome) * 100) : null;
-                    return (totalMonthlyBudget > 0 || savingsRate !== null) ? (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {totalMonthlyBudget > 0 && (
-                          <span className={cn(
-                            'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tabular-nums',
-                            safeDaily >= 0
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                          )}>
-                            {language === 'es' ? 'Seguro gastar hoy:' : 'Safe to spend today:'}{' '}
-                            {safeDaily >= 0 ? formatCurrency(safeDaily) : formatCurrency(0)}
-                          </span>
-                        )}
-                        {savingsRate !== null && (
-                          <span className={cn(
-                            'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tabular-nums',
-                            savingsRate >= 20
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : savingsRate >= 0
-                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                          )}>
-                            {language === 'es' ? 'Tasa de ahorro:' : 'Savings rate:'} {savingsRate}%
-                          </span>
-                        )}
-                      </div>
-                    ) : null;
-                  })()}
-                  <motion.div 
-                    initial={{ opacity: 0 }} 
-                    animate={{ opacity: 1 }} 
-                    className="flex items-center gap-3 rounded-2xl bg-emerald-500/10 p-4 border border-emerald-500/20 backdrop-blur-sm max-w-lg"
-                  >
-                    <Sparkles size={20} className="text-emerald-500 shrink-0" />
-                    <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300 leading-relaxed">
-                      <span className="font-black uppercase mr-2">Oracle Intelligence:</span>
-                      {(() => {
-                        const entries = Object.entries(currentMonthSpendingByCategory);
-                        const fallbackEntries = entries.length > 0 ? entries : Object.entries(
-                          filteredTransactions.reduce<Record<string, number>>((acc, tx) => {
-                            if (tx.category !== 'Income' && tx.category !== 'Ingresos') {
-                              acc[tx.category] = (acc[tx.category] || 0) + (typeof tx.amount === 'number' ? tx.amount : parseFloat(tx.amount) || 0);
-                            }
-                            return acc;
-                          }, {})
-                        );
-                        if (fallbackEntries.length === 0) {
-                          return language === 'es'
-                            ? 'Aún no hay gastos registrados. Agrega uno o escanea un recibo para ver tu análisis.'
-                            : 'No expenses logged yet — add one or scan a receipt for live insights.';
-                        }
-                        const [topCat, topAmt] = fallbackEntries.sort((a, b) => b[1] - a[1])[0];
-                        const catLabel = (t.categories_list as any)[topCat] || topCat;
-                        return language === 'es'
-                          ? (<>Tu mayor gasto es <span className="text-rose-500 font-bold underline decoration-rose-500/30">{catLabel}</span> ({formatCurrency(topAmt)}). {totalIncome >= totalExpenses ? `Vas adelante por ${formatCurrency(totalIncome - totalExpenses)}.` : `Revisa ${catLabel} para equilibrar tu presupuesto.`}</>)
-                          : (<>Top spending is <span className="text-rose-500 font-bold underline decoration-rose-500/30">{catLabel}</span> ({formatCurrency(topAmt)}). {totalIncome >= totalExpenses ? `You're pacing ahead by ${formatCurrency(totalIncome - totalExpenses)}.` : `Trimming ${catLabel} helps close your ${formatCurrency(totalExpenses - totalIncome)} gap.`}</>);
-                      })()}
-                    </p>
-                  </motion.div>
-                </div>
-                <button
-                  onClick={() => document.getElementById('tutorial-budget')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                  className={cn("px-10 py-5 text-white font-black rounded-2xl shadow-2xl transition-all hover:scale-105 active:scale-95 uppercase tracking-widest text-[11px] ring-offset-2 ring-emerald-500/50 hover:ring-4", theme.primary, theme.shadow)}>
-                  {t.fixMyBudget}
-                </button>
-              </div>
-              {/* Hypnotic Gradient Blobs */}
-              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-500/10 blur-[80px] animate-pulse" />
-              <div className="absolute -left-20 -bottom-20 h-64 w-64 rounded-full bg-violet-500/10 blur-[80px] animate-pulse" />
-            </motion.div>
-            )}
-            </AnimatePresence>
-
-            {/* 🥭 MONEY TOOLS */}
-            <button
-              onClick={() => setIsMoneyToolsOpen(true)}
-              className="w-full text-left rounded-3xl border border-emerald-100 dark:border-emerald-900/50 bg-gradient-to-r from-emerald-50 to-amber-50 dark:from-emerald-900/20 dark:to-amber-900/10 p-4 sm:p-5 flex items-center gap-4 hover:shadow-lg transition-all"
-            >
-              <span className="w-12 h-12 shrink-0 rounded-2xl bg-emerald-600 text-white flex items-center justify-center"><Wallet size={22} /></span>
-              <span className="flex-1 min-w-0">
-                <span className="block font-bold text-gray-900 dark:text-slate-100">Money Tools</span>
-                <span className="block text-xs text-gray-500 dark:text-slate-400 truncate">10 tools: what-if scenarios, debt payoff, leak detector and more</span>
-              </span>
-              <ChevronRight size={20} className="text-gray-400 shrink-0" />
-            </button>
+            <MonthAnswerCard
+              answer={monthSummary}
+              language={language === 'es' ? 'es' : 'en'}
+              format={(n, c) => formatCurrency(n, c)}
+              categoryLabel={(name) => (t.categories_list as Record<string, string>)[name] || name}
+              freeEntriesLeft={
+                userProfile?.subscription === 'free' && subscriptionInfo?.status !== 'trialing'
+                  ? Math.max(0, 9 - transactions.filter((tx) => toDateKey(tx.date).startsWith(currentMonth)).length)
+                  : null
+              }
+              onAdd={() => setIsAddTransactionModalOpen(true)}
+              onScan={() => document.getElementById('receipt-upload')?.click()}
+              onSetBudget={() => document.getElementById('tutorial-budget')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              onUpgrade={() => setIsPricingModalOpen(true)}
+            />
 
             {/* Financial health, net worth, budget and planning */}
             <HealthAndWealthStrip
@@ -5325,6 +5025,8 @@ function AppContent() {
         onClose={() => setIsPreferencesOpen(false)}
         value={{ country, currency, numberFormat, language, themeMode, profession: userProfile?.profession || 'eco' }}
         onChange={handlePreferencesChange}
+        onExportData={handleExportAllData}
+        onDeleteAccount={handleDeleteAccount}
         notifications={notificationPrefs}
         onNotificationsChange={handleNotificationPrefsChange}
         onResetData={user ? handleResetData : undefined}
@@ -5495,12 +5197,10 @@ function AppContent() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  {/* One plan. Family, business and team tools are listed as coming in 2027. */}
+                  <div className="grid grid-cols-1 gap-4 max-w-sm mx-auto">
                     {[
-                      { id: 'solo', name: t.soloSaver, trial: true, features: t.features.solo },
-                      { id: 'family', name: t.familyFinance, trial: true, features: t.features.family },
-                      { id: 'startup', name: t.startupSage, trial: true, features: t.features.startup },
-                      { id: 'enterprise', name: t.enterpriseEdge, trial: true, features: t.features.enterprise },
+                      { id: 'solo', name: 'Mango', trial: true, features: t.features.solo },
                     ].map((plan) => {
                       const annualPrice = PLAN_PRICES[plan.id].annual;
                       // Annual price divided by 12, rounded to cents:
@@ -5579,6 +5279,7 @@ function AppContent() {
                     })}
                   </div>
 
+                  <ComingIn2027 language={language === 'es' ? 'es' : 'en'} />
                   {inAppBilling && (
                     <div className="mt-6 text-center space-y-3">
                       <button
@@ -5656,11 +5357,8 @@ function AppContent() {
                                 setPromoError(t.promoInvalid);
                                 return;
                               }
-                              // Offer schedule (Isaac, Nov 18): the founding
-                              // offer (MANGO5/MANGO3) runs through Dec 6 and
-                              // MANGO12 is paused Nov 19 – Dec 6, then capped
-                              // at 100 from Dec 7. The server enforces it at
-                              // checkout; this is the early, friendly error.
+                              // The server enforces MANGO12's cap at checkout;
+                              // this is the early, friendly error.
                               if (code === 'MANGO12' && foundingOffer?.mango12) {
                                 if (foundingOffer.mango12.status === 'paused') {
                                   setPromoError(t.promoMango12Paused);
@@ -5670,10 +5368,6 @@ function AppContent() {
                                   setPromoError(t.promoMango12Ended);
                                   return;
                                 }
-                              }
-                              if ((code === 'MANGO5' || code === 'MANGO3') && foundingOffer?.phase === 'mango12') {
-                                setPromoError(t.promoFoundingEnded);
-                                return;
                               }
                               setAppliedPromo(code);
                               setPromoError(null);

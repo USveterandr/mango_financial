@@ -1,6 +1,6 @@
 # Mango
 
-> Mango is a personal budgeting app. Track spending, scan receipts and bank statements, and manage your monthly budget on the web. Every plan includes a 7-day free trial.
+> Mango is a bilingual (English/Spanish) budgeting app. Snap receipts or upload bank statements, see where your money went, and know if you're on budget this month. US dollars and Dominican pesos are kept separate. No bank login. 7-day free trial.
 
 ## Pages
 
@@ -17,8 +17,9 @@
 
 ## Pricing
 
-- Solo: $9.97/month
-- Family: $16.97/month
-- Startup: $29.97/month
-- Enterprise: $79.97/month
-- Every plan includes a 7-day free trial. Add a card at checkout and get 30% off your first bill. A free plan is also available: 9 transactions a month, added by hand.
+One paid plan, Mango: $9.97/month or $83.75/year (30% off paying 12 months up front). 7-day free trial. A free plan is also available: 9 transactions a month, added by hand.
+
+- On the web, add a card when you start your trial and your first monthly bill is 30% off. You can also try without a card.
+- Promo code MANGO12: 100% off for 12 months, once per new subscriber, first 100 people from Dec 7, 2026.
+- Referrals: when someone you refer pays for 3 months, you get a $6 credit. Free months don't count.
+- Coming in 2027: family sharing, and invoices and reports for small businesses.

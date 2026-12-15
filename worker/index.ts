@@ -26,8 +26,6 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY?: string;
 
   // AI
-  GEMINI_API_KEY?: string;
-  GEMINI_MODEL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
 
@@ -83,10 +81,10 @@ export interface Env {
   REVENUECAT_WEBHOOK_SECRET?: string;
 }
 
-// gemini-2.0-flash was shut down by Google on June 1, 2026. Override with GEMINI_MODEL.
-const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
-// Taken from OpenRouter's public model list on Nov 12, 2026. Override with OPENROUTER_MODEL.
-const DEFAULT_OPENROUTER_MODEL = 'google/gemini-omni-1.2-flash';
+// From OpenRouter's model list on Dec 15, 2026: reads text, images and PDF
+// files (the old default, gemini-omni-1.2-flash, takes no PDF files) and costs
+// about half as much. Override with OPENROUTER_MODEL.
+const DEFAULT_OPENROUTER_MODEL = 'google/gemini-3.8-flash';
 
 // Free trial lengths shown on Mango's pricing page (src/config/plans.ts).
 // Every plan gets the same 7-day trial.
@@ -408,18 +406,6 @@ async function readJson(request: Request): Promise<any> {
 
 // ---------- AI ----------
 
-// Says why Gemini refused, in plain words, without passing on Google's own text.
-function geminiErrorMessage(status: number, data: any): string {
-  const reason = `${data?.error?.status || ''} ${JSON.stringify(data?.error?.details || '')}`;
-  if (/API_KEY_INVALID|API key not valid/i.test(reason + (data?.error?.message || ''))) {
-    return 'Google rejected the AI key. Check GEMINI_API_KEY.';
-  }
-  if (status === 403) return "Google refused the AI key. Its Google Cloud project may have billing turned off or the API disabled.";
-  if (status === 429) return "The AI key's free quota is used up for now. Try again later.";
-  if (status === 404) return 'The AI model was not found.';
-  if (status === 400) return 'Google could not read this request.';
-  return 'The AI service did not answer. Please try again.';
-}
 
 interface AiRequestPayload {
   prompt: string;
@@ -454,7 +440,7 @@ function parseAiPayload(body: any): { payload?: AiRequestPayload; error?: Respon
 }
 
 async function callOpenRouter(request: Request, env: Env, payload: AiRequestPayload): Promise<Response> {
-  if (!env.OPENROUTER_API_KEY) return json({ error: 'The backup AI service is not set up yet.' }, 503);
+  if (!env.OPENROUTER_API_KEY) return json({ error: 'The AI service is not set up yet.' }, 503);
 
   const { prompt, systemPrompt, multimodal, scan } = payload;
   const userContent: any = multimodal
@@ -510,79 +496,11 @@ async function callOpenRouter(request: Request, env: Env, payload: AiRequestPayl
   return json({ text, truncated: choice?.finish_reason === 'length' });
 }
 
-async function handleGemini(request: Request, env: Env, userId: string): Promise<Response> {
-  if (!env.GEMINI_API_KEY && !env.OPENROUTER_API_KEY) {
-    return json({ error: 'The AI coach is not set up yet.' }, 503);
-  }
-  if (!(await allowed(env.AI_LIMITER, userId))) {
-    return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
-  }
-
-  const parsed = parseAiPayload(await readJson(request));
-  if (parsed.error || !parsed.payload) return parsed.error!;
-  const payload = parsed.payload;
-
-  // If Gemini is not configured, go straight to OpenRouter.
-  if (!env.GEMINI_API_KEY) {
-    return await callOpenRouter(request, env, payload);
-  }
-
-  const { prompt, systemPrompt, multimodal, scan } = payload;
-  const parts: any[] = [];
-  if (multimodal) {
-    parts.push({ inlineData: { mimeType: multimodal.mimeType, data: multimodal.data } });
-  }
-  parts.push({ text: prompt });
-
-  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  let upstream: Response;
-  try {
-    upstream = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-          generationConfig: multimodal
-            ? { temperature: 0.1, maxOutputTokens: 4096, responseMimeType: 'application/json' }
-            : scan
-              ? { temperature: 0.1, maxOutputTokens: 4096 }
-              : { temperature: 0.7, maxOutputTokens: 2048 },
-        }),
-      },
-    );
-  } catch (err: any) {
-    console.error('Gemini fetch error', err?.message);
-    if (env.OPENROUTER_API_KEY) {
-      console.warn('Falling back to OpenRouter after Gemini network error');
-      return await callOpenRouter(request, env, payload);
-    }
-    return json({ error: 'The AI service did not answer. Please try again.' }, 502);
-  }
-
-  const data: any = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) {
-    console.error('Gemini error', upstream.status, data?.error?.status, data?.error?.message);
-    const shouldFallback =
-      Boolean(env.OPENROUTER_API_KEY) &&
-      (upstream.status === 429 || upstream.status === 403 || upstream.status === 404 || upstream.status >= 500);
-    if (shouldFallback) {
-      console.warn('Falling back to OpenRouter after Gemini status', upstream.status);
-      return await callOpenRouter(request, env, payload);
-    }
-    return json({ error: geminiErrorMessage(upstream.status, data), aiStatus: upstream.status }, 502);
-  }
-  const candidate = data?.candidates?.[0];
-  const text = (candidate?.content?.parts || [])
-    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('');
-  return json({ text, truncated: candidate?.finishReason === 'MAX_TOKENS' });
-}
-
+// All AI (receipt and statement reading, Enrique, insights) goes through
+// OpenRouter. Gemini direct was removed on Dec 15, 2026: its Google Cloud
+// project ("budgetwise") was suspended.
 async function handleOpenRouter(request: Request, env: Env, userId: string): Promise<Response> {
-  if (!env.OPENROUTER_API_KEY) return json({ error: 'The backup AI service is not set up yet.' }, 503);
+  if (!env.OPENROUTER_API_KEY) return json({ error: 'The AI service is not set up yet.' }, 503);
   if (!(await allowed(env.AI_LIMITER, userId))) {
     return json({ error: 'Too many AI requests. Please try again in a minute.' }, 429);
   }
@@ -619,22 +537,13 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   // noCard: start the 7-day trial without collecting a card. No discount —
   // the 30% off the first bill is a one-time offer for card signups only.
   const noCard = body?.noCard === true;
-  // Promo codes (MANGO12 / MANGO5 / MANGO3) are entered in the app, not in
-  // Stripe Checkout: Stripe refuses a session with both discounts and
-  // allow_promotion_codes, so the app applies the coupon directly. 100% off
-  // any plan for 12, 5 or 3 months, once per new subscriber. Offer
-  // schedule (Isaac, Nov 18): the founding offer (MANGO5 / MANGO3) runs
-  // through Dec 6, 2026 — first 99 people each (Stripe enforces the 99
-  // via the coupon's max_redemptions) and only within 24 hours of THAT
-  // user's trial start (see personalFoundingOfferEndsAt). MANGO12 is
-  // uncapped on launch day (Nov 18), paused Nov 19 – Dec 6, and from
-  // Dec 7 capped at 100 redemptions (enforced below from Stripe's
-  // times_redeemed).
+  // MANGO12 is the only promo code: 100% off for 12 months, once per new
+  // subscriber, capped at 100 redemptions from Dec 7, 2026 (checked below
+  // against Stripe's times_redeemed). It's entered in the app, not in Stripe
+  // Checkout, because Stripe refuses discounts + allow_promotion_codes.
   const promoCode = typeof body?.promoCode === 'string' ? body.promoCode.trim().toUpperCase() : '';
   const promoCoupons: Record<string, string | undefined> = {
     MANGO12: env.STRIPE_COUPON_MANGO12,
-    MANGO5: env.STRIPE_COUPON_MANGO5,
-    MANGO3: env.STRIPE_COUPON_MANGO3,
   };
   // Referral code from the ?ref= link the new user arrived on (localStorage).
   const referralCode = typeof body?.referralCode === 'string' ? body.referralCode.trim() : '';
@@ -643,24 +552,15 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
   // would discount twice. A promo code still wins when given (MANGO12 on an
   // annual price means the first year free, which is correct).
   const billingPeriod: 'monthly' | 'annual' = body?.billingPeriod === 'annual' ? 'annual' : 'monthly';
+  // One plan for sale: Mango (id 'solo'). Family, Startup and Enterprise
+  // prices stay in Stripe for anyone already on them, but can't be bought.
+  if (planId !== 'solo') return json({ error: 'That plan is not available.' }, 400);
   const priceId = billingPeriod === 'annual' ? annualPriceIds(env)[planId] : priceIds(env)[planId];
   if (!priceId) return json({ error: 'That plan is not available yet.' }, 400);
   if (isComped) return json({ error: 'Your Enterprise plan is complimentary — there is nothing to pay.' }, 400);
+  if (promoCode === 'MANGO5' || promoCode === 'MANGO3') return json({ error: 'That offer ended on Dec 6, 2026.' }, 400);
   if (promoCode && !(promoCode in promoCoupons)) return json({ error: 'That promo code is not recognized.' }, 400);
   if (promoCode && !promoCoupons[promoCode]) return json({ error: 'That promo code is not available yet.' }, 400);
-  // Offer schedule: MANGO5 / MANGO3 are only usable while the founding
-  // offer is live (launched Nov 18, 2026, through Dec 6). MANGO12 is
-  // uncapped on launch day (Nov 18), paused Nov 19 – Dec 6, and from
-  // Dec 7 capped at 100 redemptions.
-  if (promoCode === 'MANGO5' || promoCode === 'MANGO3') {
-    if (!foundingOfferActive(env)) {
-      return json({
-        error: Date.now() >= foundingOfferEndMs(env)
-          ? 'The founding offer has ended. MANGO12 (12 months free) is now available.'
-          : 'The founding offer has not started yet.',
-      }, 400);
-    }
-  }
   if (promoCode === 'MANGO12') {
     const phase = mango12Phase(env);
     if (phase === 'paused') {
@@ -702,21 +602,6 @@ async function handleCheckout(request: Request, env: Env, db: SupabaseClient, us
       .from('user_profiles')
       .update({ stripe_customer_id: customerId, updated_at: new Date().toISOString() })
       .eq('id', userId);
-  }
-
-  // Founding-offer deadline (per user): MANGO5 / MANGO3 are for new
-  // subscribers within 24 hours of their trial start. A user with no
-  // trial/subscription record has no clock yet — their window starts at
-  // this checkout, so they are not blocked. MANGO12 is not
-  // deadline-limited.
-  if (promoCode === 'MANGO5' || promoCode === 'MANGO3') {
-    const personalEndsAt = await personalFoundingOfferEndsAt(stripe, db, userId);
-    if (personalEndsAt !== null && Date.now() > personalEndsAt) {
-      const mango12Note = mango12Phase(env) === 'paused'
-        ? 'MANGO12 (12 months free) starts Dec 7.'
-        : 'MANGO12 (12 months free) is still available.';
-      return json({ error: `This founding offer has ended for you. ${mango12Note}` }, 400);
-    }
   }
 
   // A promo code is once per new subscriber: anyone who ever had a
@@ -982,110 +867,6 @@ async function runTrialEmailSeries(env: Env, db: SupabaseClient): Promise<void> 
   }
 }
 
-// ---------- founding-offer emails (Resend, hourly cron) ----------
-// The founding offer (MANGO5 / MANGO3) gives each new user 24 hours from
-// THEIR trial start to claim it, so the emails go to trialing users who
-// never paid a real bill, in up to three steps picked from the time
-// remaining in THAT user's own 24-hour window on each hourly cron run:
-//   > 12h left: "live" — your 24-hour clock just started, 24 hours to claim it.
-//   4–12h left: "12h" — reminder, about 12 hours left on your window.
-//   0–4h left: "lastcall" — about 4 hours left on your window.
-// Timing design, stated honestly: the cron runs hourly, so a step lands
-// within an hour of its window opening — the "12h" email may arrive when
-// 11–12 hours remain, the "last call" when 3–4 hours remain. A step is
-// never sent twice: sent flags live on the subscription metadata, same as
-// the trial series. A user who already claimed a founding offer is never
-// emailed again. Free users who never started a trial have no
-// subscription metadata to flag on and no clock running, so they are not
-// emailed. The series only runs while the founding offer is live (through
-// Dec 6); after that the offer is over and no reminders go out. The
-// "after that" line in the email is phase-aware: MANGO12 is paused
-// Nov 19 – Dec 6 and starts Dec 7, so the email says so instead of
-// claiming it is available. Like the trial series, nothing sends without
-// RESEND_API_KEY; the sequence is built ready to send once Isaac provides
-// the key and a verified sending domain.
-
-function foundingEmailContent(step: string, appUrl: string, endsAt: Date, mango12: 'available' | 'paused' | 'active'): { subject: string; html: string } {
-  const endText = endsAt.toLocaleString('en-US', {
-    timeZone: 'America/New_York',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  const link = `<p><a href="${appUrl}">Open Mango to claim it</a> / <a href="${appUrl}">Abre Mango para reclamarlo</a></p>`;
-  const mango12NoteEn = mango12 === 'paused'
-    ? 'After that, MANGO12 (12 months free) starts Dec 7.'
-    : 'After that, MANGO12 (12 months free) is still available.';
-  const mango12NoteEs = mango12 === 'paused'
-    ? 'Después, MANGO12 (12 meses gratis) empieza el 7 de diciembre.'
-    : 'Después, MANGO12 (12 meses gratis) seguirá disponible.';
-  const offer = `Use code MANGO5 for 5 months free or MANGO3 for 3 months free — 100% off any plan, for the first 99 people each. Your offer ends ${endText} Eastern. ${mango12NoteEn}<br><br>Usa el código MANGO5 para 5 meses gratis o MANGO3 para 3 meses gratis — 100% de descuento en cualquier plan, para las primeras 99 personas con cada código. Tu oferta termina el ${endText}, hora del Este. ${mango12NoteEs}`;
-  switch (step) {
-    case '12h':
-      return {
-        subject: 'About 12 hours left on your Mango founding offer',
-        html: `<p>Hi — about 12 hours are left on your founding offer. ${offer}</p>${link}`,
-      };
-    case 'lastcall':
-      return {
-        subject: 'Last call: your Mango founding offer ends in about 4 hours',
-        html: `<p>Hi — your founding offer ends in about 4 hours. ${offer}</p>${link}`,
-      };
-    default:
-      return {
-        subject: 'Your Mango founding offer: 5 or 3 months free — your 24 hours start now',
-        html: `<p>Hi — your 24-hour founding offer clock started when you began your free trial. ${offer}</p>${link}`,
-      };
-  }
-}
-
-async function runFoundingOfferEmailSeries(env: Env, db: SupabaseClient): Promise<void> {
-  if (!foundingOfferActive(env)) return; // not in the founding window (not launched, or past Dec 6)
-  const stripe = stripeFor(env);
-  if (!stripe) return;
-  if (!env.RESEND_API_KEY) {
-    console.warn('Founding-offer email series skipped: RESEND_API_KEY is not set');
-    return;
-  }
-  const appUrl = env.BASE_URL || 'https://mango.isaac-trinidad.work';
-  const hourMs = 3600 * 1000;
-
-  const sendForSubscription = async (sub: Stripe.Subscription): Promise<void> => {
-    const userId = sub.metadata?.userId;
-    if (!userId) return;
-    // No trial start means no founding-offer clock for this user.
-    if (!sub.trial_start) return;
-    const personalEndsAtMs = sub.trial_start * 1000 + FOUNDING_OFFER_HOURS * hourMs;
-    const remainingMs = personalEndsAtMs - Date.now();
-    if (remainingMs <= 0) return; // this user's window has closed
-    const step = remainingMs > 12 * hourMs ? 'live' : remainingMs > 4 * hourMs ? '12h' : 'lastcall';
-    const flag = `founding_email_${step}`;
-    if (sub.metadata?.[flag] === 'true') return;
-    // Already claimed a founding offer — nothing left to remind them about.
-    if ((sub.discounts && sub.discounts.length > 0) || sub.metadata?.founding_offer_claimed) return;
-    // Only accounts that never paid a real bill; a renewal failure on a
-    // paying account is Stripe dunning, not this series.
-    const customerId = idOf(sub.customer);
-    const paid = await stripe.invoices.list({ customer: customerId, status: 'paid', limit: 1 });
-    if (paid.data.some((inv) => (inv.amount_paid || 0) > 0)) return;
-    const { data } = await db.auth.admin.getUserById(userId);
-    const email = data?.user?.email;
-    if (!email) return;
-    const content = foundingEmailContent(step, appUrl, new Date(personalEndsAtMs), mango12Phase(env));
-    const sent = await sendEmail(env, email, content.subject, content.html);
-    if (sent) {
-      await stripe.subscriptions.update(sub.id, { metadata: { ...sub.metadata, [flag]: 'true' } });
-      console.log('Founding-offer email sent', step, email);
-    }
-  };
-
-  // Only trialing subscriptions have a running 24-hour clock. Trial-ended
-  // users are past their personal window, so they are not emailed.
-  const trialing = await stripe.subscriptions.list({ status: 'trialing', limit: 100 });
-  for (const sub of trialing.data) await sendForSubscription(sub);
-}
-
 function subscriptionOfInvoice(invoice: any): string | undefined {
   // Newer API versions move the subscription under parent.subscription_details.
   return idOf(invoice?.parent?.subscription_details?.subscription) || idOf(invoice?.subscription);
@@ -1131,101 +912,6 @@ async function maybeGrantReferralReward(stripe: Stripe, db: SupabaseClient, invo
   await stripe.subscriptions.update(subscriptionId, { metadata: update });
 }
 
-// Claim MANGO5 / MANGO3 on an existing trialing subscription, within the
-// user's own 24-hour window (trial start + 24h) and while the founding
-// offer is live (through Dec 6). This is the path for a user who started
-// their free trial without a promo code and comes back to claim the
-// founding offer before their personal clock runs out. MANGO12 is not
-// claimed here — it is applied at checkout instead (uncapped Nov 18,
-// paused Nov 19 – Dec 6, capped at 100 from Dec 7).
-async function handleClaimFoundingOffer(
-  request: Request,
-  env: Env,
-  db: SupabaseClient,
-  userId: string,
-): Promise<Response> {
-  const stripe = stripeFor(env);
-  if (!stripe) return json({ error: 'Payments are not set up yet.' }, 503);
-  if (!foundingOfferActive(env)) {
-    return json({
-      error: Date.now() >= foundingOfferEndMs(env)
-        ? 'The founding offer has ended. MANGO12 (12 months free) is now available.'
-        : 'The founding offer has not started yet.',
-    }, 400);
-  }
-  const body = await readJson(request);
-  const promoCode = typeof body?.promoCode === 'string' ? body.promoCode.trim().toUpperCase() : '';
-  if (promoCode !== 'MANGO5' && promoCode !== 'MANGO3') {
-    return json({ error: 'That code is not part of the founding offer.' }, 400);
-  }
-  const couponId = promoCode === 'MANGO5' ? env.STRIPE_COUPON_MANGO5 : env.STRIPE_COUPON_MANGO3;
-  if (!couponId) return json({ error: 'That promo code is not available yet.' }, 400);
-
-  // The user's current subscription — the one their trial started on.
-  const { data: rows } = await db
-    .from('user_profiles')
-    .select('stripe_customer_id, stripe_subscription_id')
-    .eq('id', userId);
-  const row = rows?.[0];
-  const subscriptionId = row?.stripe_subscription_id;
-  if (!subscriptionId) {
-    return json({ error: 'Start your free trial first, then claim the founding offer.' }, 400);
-  }
-  let sub: Stripe.Subscription;
-  try {
-    sub = await stripe.subscriptions.retrieve(subscriptionId);
-  } catch {
-    return json({ error: 'Could not find your subscription. Please try again.' }, 500);
-  }
-  // The founding offer is for a new subscriber's first trial. If this
-  // customer already had another subscription, they are not new.
-  const customerId = idOf(sub.customer);
-  if (customerId) {
-    const list = await stripe.subscriptions.list({ customer: customerId, limit: 2 });
-    if (list.data.length > 1) return json({ error: `${promoCode} is for new subscribers only.` }, 400);
-  }
-  // Already claimed? A discount on the subscription, or the claim flag.
-  if ((sub.discounts && sub.discounts.length > 0) || sub.metadata?.founding_offer_claimed) {
-    return json({ error: 'You have already claimed a founding offer.' }, 400);
-  }
-  // Personal deadline: trial start + 24 hours. No trial_start means this
-  // subscription never trialed, so there is no founding-offer clock.
-  if (!sub.trial_start) return json({ error: 'This offer is for new trial users.' }, 400);
-  const personalEndsAt = sub.trial_start * 1000 + FOUNDING_OFFER_HOURS * 3600 * 1000;
-  if (Date.now() > personalEndsAt) {
-    const mango12Note = mango12Phase(env) === 'paused'
-      ? 'MANGO12 (12 months free) starts Dec 7.'
-      : 'MANGO12 (12 months free) is still available.';
-    return json({ error: `This founding offer has ended for you. ${mango12Note}` }, 400);
-  }
-  // The 99 cap: Stripe enforces max_redemptions, but check first so the
-  // error is clean instead of a Stripe failure.
-  let coupon: Stripe.Coupon;
-  try {
-    coupon = await stripe.coupons.retrieve(couponId);
-  } catch {
-    return json({ error: 'That promo code is not available yet.' }, 400);
-  }
-  const maxRedemptions = typeof coupon.max_redemptions === 'number' ? coupon.max_redemptions : 99;
-  const claimed = typeof coupon.times_redeemed === 'number' ? coupon.times_redeemed : 0;
-  if (claimed >= maxRedemptions) return json({ error: 'This code has been fully claimed.' }, 400);
-  // Apply the coupon to the trialing subscription. A 100%-off coupon on a
-  // trial means the first months after the trial are free.
-  try {
-    await stripe.subscriptions.update(sub.id, {
-      discounts: [{ coupon: couponId }],
-      metadata: {
-        ...sub.metadata,
-        founding_offer_claimed: promoCode,
-        founding_offer_claimed_at: new Date().toISOString(),
-      },
-    });
-  } catch (err: any) {
-    console.error('Claim founding offer failed', err?.message);
-    return json({ error: 'Could not apply that code. Please try again.' }, 500);
-  }
-  return json({ ok: true, promoCode, months: promoCode === 'MANGO5' ? 5 : 3 });
-}
 
 // Founding-offer status (GET, public): the current offer phase, the
 // requesting user's PERSONAL deadline (their trial start + 24h), and how
@@ -1347,23 +1033,9 @@ async function handleCancelSubscription(request: Request, env: Env, db: Supabase
 
 // ---------- Google Play Billing (Android) ----------
 const DEFAULT_GOOGLE_PLAY_PACKAGE = 'com.mangofinance.app';
-const GOOGLE_PLAY_PRODUCT_TO_PLAN: Record<string, string> = {
-  mango_solo_monthly: 'solo',
-  mango_solo_annual: 'solo',
-  mango_family_monthly: 'family',
-  mango_family_annual: 'family',
-  mango_startup_monthly: 'startup',
-  mango_startup_annual: 'startup',
-  mango_enterprise_monthly: 'enterprise',
-  mango_enterprise_annual: 'enterprise',
-};
-const PLAY_PLAN_RANK: Record<string, number> = {
-  free: 0,
-  solo: 1,
-  family: 2,
-  startup: 3,
-  enterprise: 4,
-};
+// Google Play sells one product, mango_pro = Mango (the Solo plan).
+const GOOGLE_PLAY_PRODUCT_TO_PLAN: Record<string, string> = { mango_pro: 'solo' };
+const PLAY_PLAN_RANK: Record<string, number> = { free: 0, solo: 1, family: 2, startup: 3, enterprise: 4 };
 
 function base64UrlEncode(input: Uint8Array | string): string {
   const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
@@ -1483,7 +1155,16 @@ async function handleGooglePlayVerify(
       subscriptionState?: string;
       acknowledgementState?: string;
       lineItems?: Array<{ productId?: string; expiryTime?: string }>;
+      externalAccountIdentifiers?: { obfuscatedExternalAccountId?: string };
     };
+
+    // The app tags each purchase with the Mango user id. A token bought by
+    // another account can't unlock this one.
+    const owner = sub.externalAccountIdentifiers?.obfuscatedExternalAccountId;
+    if (owner && owner !== userId) {
+      console.warn('Google Play token belongs to a different Mango user');
+      continue;
+    }
 
     const state = sub.subscriptionState || '';
     const lineItem = sub.lineItems?.[0];
@@ -1964,6 +1645,94 @@ async function handleAdminUpdatePlan(request: Request, _env: Env, db: SupabaseCl
 // is NOT deleted. Then remove the auth user. The profile row stays on
 // purpose: it is the record that this account existed, so the "deleted
 // users" count stays real. Isaac's own accounts can never be deleted here.
+// ---------- account deletion ----------
+// One function for both "Delete my account" and the admin panel, so both
+// remove exactly the same things. Order: cancel billing first (if Stripe
+// refuses, nothing is deleted), then data, then files, then the login.
+// Deleting user_profiles cascades transactions, categories, goals and
+// net_worth_items; the tables below have no link to it, so they are listed.
+const USER_DATA_TABLES = [
+  'documents',
+  'payments',
+  'invoices', // cascades invoice_items and invoice_reminders
+  'recurring_invoices',
+  'invoice_sequences',
+  'clients',
+  'employees',
+  'company_info',
+  'device_tokens',
+  'scheduled_notifications',
+  'net_worth_items',
+] as const;
+const USER_FILE_BUCKETS = ['avatars', 'business-assets'] as const;
+
+type DeleteResult =
+  | { ok: true; googlePlay: boolean }
+  | { ok: false; status: number; error: string };
+
+async function deleteUserEverywhere(env: Env, db: SupabaseClient, userId: string): Promise<DeleteResult> {
+  const { data: rows } = await db
+    .from('user_profiles')
+    .select('stripe_subscription_id, billing_provider')
+    .eq('id', userId);
+  const profile = rows?.[0] as { stripe_subscription_id?: string | null; billing_provider?: string | null } | undefined;
+
+  const subscriptionId = profile?.stripe_subscription_id;
+  if (subscriptionId) {
+    const stripe = stripeFor(env);
+    if (!stripe) return { ok: false, status: 503, error: 'Billing is not reachable right now, so nothing was deleted. Please try again.' };
+    try {
+      const sub = await stripe.subscriptions.retrieve(subscriptionId);
+      if (LIVE_STATUSES.has(sub.status)) await stripe.subscriptions.cancel(subscriptionId);
+    } catch (err: any) {
+      if (err?.code !== 'resource_missing') {
+        console.error('Delete account: Stripe cancel failed', err?.message);
+        return { ok: false, status: 502, error: 'Could not cancel your subscription, so nothing was deleted. Please try again.' };
+      }
+    }
+  }
+
+  for (const table of USER_DATA_TABLES) {
+    const { error } = await db.from(table).delete().eq('user_id', userId);
+    // A table that doesn't exist on this database is fine; anything else stops us.
+    if (error && error.code !== '42P01' && !/does not exist|schema cache/i.test(error.message)) {
+      console.error('Delete account: table cleanup failed', table, error.message);
+      return { ok: false, status: 500, error: 'Could not delete all your data. Please try again.' };
+    }
+  }
+  await db.from('subscriptions').delete().eq('user_id', userId);
+
+  for (const bucket of USER_FILE_BUCKETS) {
+    const { data: files } = await db.storage.from(bucket).list(userId, { limit: 1000 });
+    if (files && files.length > 0) {
+      await db.storage.from(bucket).remove(files.map((f) => `${userId}/${f.name}`));
+    }
+  }
+
+  const { error: profileError } = await db.from('user_profiles').delete().eq('id', userId);
+  if (profileError) {
+    console.error('Delete account: profile delete failed', profileError.message);
+    return { ok: false, status: 500, error: 'Could not delete your profile. Please try again.' };
+  }
+
+  const { error: authError } = await db.auth.admin.deleteUser(userId);
+  if (authError && !/not found/i.test(authError.message)) {
+    console.error('Delete account: auth delete failed', authError.message);
+    return { ok: false, status: 500, error: 'Your data is deleted, but the login could not be removed. Please try again.' };
+  }
+
+  return { ok: true, googlePlay: profile?.billing_provider === 'google' };
+}
+
+async function handleDeleteMyAccount(request: Request, env: Env, db: SupabaseClient, userId: string, email: string | undefined): Promise<Response> {
+  const body = await readJson(request);
+  if (body?.confirm !== 'DELETE') return json({ error: 'Type DELETE to confirm.' }, 400);
+  if (email && isAdminEmail(email)) return json({ error: 'Admin accounts cannot be deleted from the app.' }, 400);
+  const result = await deleteUserEverywhere(env, db, userId);
+  if ('error' in result) return json({ error: result.error }, result.status);
+  return json({ ok: true, googlePlay: result.googlePlay });
+}
+
 async function handleAdminDeleteUser(request: Request, env: Env, db: SupabaseClient): Promise<Response> {
   const body = await readJson(request);
   const userId = typeof body?.userId === 'string' ? body.userId.trim() : '';
@@ -1972,27 +1741,8 @@ async function handleAdminDeleteUser(request: Request, env: Env, db: SupabaseCli
   if (target?.user?.email && isAdminEmail(target.user.email)) {
     return json({ error: 'Admin accounts cannot be deleted.' }, 400);
   }
-  const { data: rows } = await db.from('user_profiles').select('stripe_subscription_id').eq('id', userId);
-  const subscriptionId = rows?.[0]?.stripe_subscription_id;
-  if (subscriptionId) {
-    const stripe = stripeFor(env);
-    if (stripe) {
-      try {
-        const sub = await stripe.subscriptions.retrieve(subscriptionId);
-        if (LIVE_STATUSES.has(sub.status)) {
-          await stripe.subscriptions.cancel(subscriptionId);
-        }
-      } catch (err: any) {
-        console.error('Admin delete-user Stripe cancel failed', err?.message);
-        return json({ error: 'Could not cancel the subscription. The user was not deleted.' }, 500);
-      }
-    }
-  }
-  const { error } = await db.auth.admin.deleteUser(userId);
-  if (error) {
-    console.error('Admin delete-user failed', error.message);
-    return json({ error: 'Could not delete that user. Please try again.' }, 500);
-  }
+  const result = await deleteUserEverywhere(env, db, userId);
+  if ('error' in result) return json({ error: result.error }, result.status);
   return json({ ok: true, deleted: userId });
 }
 
@@ -2197,7 +1947,6 @@ export default {
         return json({
           ok: true,
           database: Boolean((env.SUPABASE_URL || env.VITE_SUPABASE_URL) && env.SUPABASE_SERVICE_ROLE_KEY),
-          gemini: Boolean(env.GEMINI_API_KEY),
           openrouter: Boolean(env.OPENROUTER_API_KEY),
           stripe: Boolean(env.STRIPE_SECRET_KEY),
           stripeMode: stripeMode(env),
@@ -2277,7 +2026,7 @@ export default {
 
       switch (path) {
         case '/api/ai/generate':
-          return await handleGemini(request, env, userId);
+          return await handleOpenRouter(request, env, userId);
         case '/api/ai/openrouter':
           return await handleOpenRouter(request, env, userId);
         case '/api/create-checkout-session':
@@ -2288,8 +2037,8 @@ export default {
           return await handleRevenueCatSync(env, db, userId);
         case '/api/google-play/verify':
           return await handleGooglePlayVerify(request, env, db, userId, isComped);
-        case '/api/claim-founding-offer':
-          return await handleClaimFoundingOffer(request, env, db, userId);
+        case '/api/delete-account':
+          return await handleDeleteMyAccount(request, env, db, userId, authed.email);
         case '/api/admin/create-user':
           if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
           return await handleAdminCreateUser(request, env, db);
@@ -2326,6 +2075,5 @@ export default {
       return;
     }
     await runTrialEmailSeries(env, db);
-    await runFoundingOfferEmailSeries(env, db);
   },
 };

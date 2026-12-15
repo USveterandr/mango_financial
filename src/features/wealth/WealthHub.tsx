@@ -36,8 +36,8 @@ interface WealthHubProps {
 const TABS: { id: WealthTab; label: string; minRank: number; plan: string }[] = [
   { id: 'netWorth', label: 'Net worth', minRank: 1, plan: 'solo' },
   { id: 'portfolio', label: 'Portfolio', minRank: 1, plan: 'solo' },
-  { id: 'retirement', label: 'Retirement', minRank: 2, plan: 'family' },
-  { id: 'options', label: 'Stock options', minRank: 2, plan: 'family' },
+  { id: 'retirement', label: 'Retirement', minRank: 1, plan: 'solo' },
+  { id: 'options', label: 'Stock options', minRank: 1, plan: 'solo' },
 ];
 
 const ICONS: Record<string, React.ElementType> = {

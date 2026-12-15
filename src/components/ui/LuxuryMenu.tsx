@@ -1,3 +1,4 @@
+import { COMING_2027_FEATURES } from '../ComingIn2027';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -222,7 +223,7 @@ export function LuxuryMenu({
     { 
       icon: Landmark, 
       label: 'Tax Vault', 
-      description: 'Automatically set aside money for taxes',
+      description: 'See 25% of your income set aside for taxes',
       plan: 'solo',
       has: plan.id === 'solo' || plan.id === 'early-bird' || plan.id === 'family' || plan.id === 'startup' || plan.id === 'enterprise',
       featureKey: 'taxVault' as const
@@ -230,7 +231,7 @@ export function LuxuryMenu({
     { 
       icon: PiggyBank, 
       label: 'Round-Ups', 
-      description: 'Micro-investing with every purchase',
+      description: 'Round purchases up into savings',
       plan: 'solo',
       has: plan.id === 'solo' || plan.id === 'early-bird' || plan.id === 'family' || plan.id === 'startup' || plan.id === 'enterprise',
       featureKey: 'roundUps' as const
@@ -269,8 +270,8 @@ export function LuxuryMenu({
     },
     { 
       icon: Calculator, 
-      label: 'Payroll Processing', 
-      description: 'Run payroll and track compensation',
+      label: 'Payroll summaries', 
+      description: 'Totals for your team',
       plan: 'startup',
       has: plan.id === 'startup' || plan.id === 'enterprise',
       featureKey: 'payroll' as const
@@ -311,10 +312,7 @@ export function LuxuryMenu({
 
   const mainMenuItems = [
     { icon: BarChart3, label: 'Dashboard', description: 'Your financial overview', onClick: () => handleNavigate('dashboard'), active: activeTab === 'dashboard' },
-    { icon: PieChart, label: 'Budgets', description: 'Track spending by category', onClick: () => handleNavigate('dashboard') },
-    { icon: Receipt, label: 'Invoices', description: 'Manage client invoices', onClick: () => handleNavigate('invoices'), locked: !canUseFeature(userProfile?.subscription || 'free', 'invoicing').allowed, planRequired: 'Startup+' },
-    { icon: Users, label: 'Employees', description: 'Manage your team', onClick: () => handleNavigate('employees'), locked: !canUseFeature(userProfile?.subscription || 'free', 'sharedBudgets').allowed, planRequired: 'Family+' },
-    { icon: Calculator, label: 'Payroll', description: 'Process payroll runs', onClick: () => handleNavigate('payroll'), locked: !canUseFeature(userProfile?.subscription || 'free', 'invoicing').allowed, planRequired: 'Startup+' },
+    { icon: PieChart, label: 'Budgets', description: 'Track spending by category', onClick: () => { handleNavigate('dashboard'); setTimeout(() => document.getElementById('tutorial-budget')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150); } },
   ];
 
   return (
@@ -439,9 +437,7 @@ export function LuxuryMenu({
                         icon={item.icon}
                         label={item.label}
                         description={item.description}
-                        onClick={item.locked ? () => handleLocked(item.label, item.planRequired) : item.onClick}
-                        locked={item.locked}
-                        planRequired={item.planRequired}
+                        onClick={item.onClick}
                       />
                     </motion.div>
                   ))}
@@ -458,7 +454,7 @@ export function LuxuryMenu({
                       Back to Menu
                     </button>
                     <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider px-2 mb-3">Your Plan Features</p>
-                    {allFeatures.map((feature, index) => {
+                    {allFeatures.filter((f) => !COMING_2027_FEATURES.has(f.featureKey)).map((feature, index) => {
                       const isLocked = !feature.has;
                       return (
                         <motion.div
@@ -478,6 +474,14 @@ export function LuxuryMenu({
                         </motion.div>
                       );
                     })}
+                    <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider px-2 mt-6 mb-2">Coming in 2027</p>
+                    {allFeatures.filter((f) => COMING_2027_FEATURES.has(f.featureKey)).map((feature) => (
+                      <div key={feature.label} className="flex items-center gap-3 px-3 py-2.5 opacity-60" aria-disabled="true">
+                        <feature.icon size={18} className="text-gray-400 shrink-0" />
+                        <span className="flex-1 text-sm text-gray-600 dark:text-slate-300">{feature.label}</span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 dark:bg-slate-800 text-gray-500">2027</span>
+                      </div>
+                    ))}
                   </div>
                 )}
 
