@@ -1,6 +1,8 @@
 import React, { Component, Suspense, lazy, useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { MangoLogo } from './components/MangoLogo';
 import { useAuth, isSupabaseConfigured } from './lib/supabase-auth';
+import { isIOSApp } from './lib/native-auth';
+import { APPLE_MANAGE_SUBSCRIPTIONS_URL, storeProductId, storePrices, buyPlanInStore, initStorePurchases, resetStorePurchases, restoreStorePurchases, storeBilling } from './lib/iap';
 import { translations, Language } from './translations';
 import { getPlanConfig, canUseFeature, PLAN_PRICES } from './config/plans';
 import { getProfessionConfig } from './config/professions';
@@ -40,6 +42,7 @@ const TutorialWizard = lazy(() => import('./components/onboarding/TutorialWizard
 import { ContextualHelp } from './components/ui/ContextualHelp';
 import { LuxuryMenu } from './components/ui/LuxuryMenu';
 import { InstallAppButton } from './components/InstallAppButton';
+import { InstallGate } from './components/InstallGate';
 import { Header } from './components/Header';
 import { ProfileAvatarUpload } from './components/settings/ProfileAvatarUpload';
 const VendorNegotiator = lazy(() => import('./features/entrepreneur/components/VendorNegotiator').then(m => ({ default: m.VendorNegotiator })));
@@ -52,6 +55,22 @@ const TaxCalculator = lazy(() => import('./features/universal/components/TaxCalc
 const Generator1099 = lazy(() => import('./features/universal/components/Generator1099').then(m => ({ default: m.Generator1099 })));
 const AuditPrep = lazy(() => import('./features/universal/components/AuditPrep').then(m => ({ default: m.AuditPrep })));
 const MoneyToolsHub = lazy(() => import('./features/money-tools/MoneyToolsHub').then(m => ({ default: m.MoneyToolsHub })));
+import { SpendingPulseCard } from './features/insights/SpendingPulseCard';
+import { SavingsGoalsCard } from './features/insights/SavingsGoalsCard';
+import { crossedBudgetThreshold } from './features/insights/insightsMath';
+import { loadNotificationPrefs, saveNotificationPrefs, type NotificationPrefs } from './features/insights/notificationPrefs';
+import { HealthAndWealthStrip } from './features/wealth/HealthAndWealthStrip';
+import { loadNetWorthItems } from './features/wealth/netWorthStore';
+import { resetAllData } from './features/wealth/reports';
+import type { NetWorthItem } from './features/wealth/wealthMath';
+import { getUsdRates } from './lib/fxRates';
+import { supabase as supabaseClient } from './lib/supabase-auth';
+const WealthHub = lazy(() => import('./features/wealth/WealthHub').then(m => ({ default: m.WealthHub })));
+const PlanHub = lazy(() => import('./features/wealth/PlanHub').then(m => ({ default: m.PlanHub })));
+
+// Plan order for features from the Financial Operating System spec:
+// 0 free, 1 Solo/Early Bird, 2 Family, 3 Startup, 4 Enterprise.
+const PLAN_RANK: Record<string, number> = { free: 0, 'early-bird': 1, solo: 1, family: 2, startup: 3, enterprise: 4 };
 
 
 import { 
@@ -219,6 +238,22 @@ function mango12BannerVisible(status: FoundingOfferStatus | null): boolean {
 
 // Compact trial countdown ("2d 5h", "5h 12m", "12m"), or null when there is
 // no trial running. Ticks with the `now` state in App.
+// A row of the Supabase goals table, as the app's Goal shape.
+function mapGoalRow(row: any): Goal {
+  const target = Number(row.target_amount) || 0;
+  const current = Number(row.current_amount) || 0;
+  return {
+    id: String(row.id),
+    name: String(row.name || ''),
+    targetAmount: target,
+    currentAmount: current,
+    target_amount: target,
+    current_amount: current,
+    deadline: row.deadline || undefined,
+    type: 'savings',
+  };
+}
+
 function trialRemainingText(trialEndsAt: string | null | undefined, nowMs: number): string | null {
   if (!trialEndsAt) return null;
   const ms = new Date(trialEndsAt).getTime() - nowMs;
@@ -317,7 +352,10 @@ const AUTH_TEXT = {
 
 function AuthModal({ lang = 'en' }: { lang?: 'en' | 'es' }) {
   const tx = AUTH_TEXT[lang];
-  const { signIn, signUp, signInWithGoogle, sendPasswordReset, authError, clearAuthError } = useAuth();
+  const { signIn, signUp, signInWithGoogle, signInWithApple, sendPasswordReset, authError, clearAuthError } = useAuth();
+  // The App Store requires Sign in with Apple next to Google in the iPhone app.
+  // On the web it shows once Apple is set up in Supabase (VITE_ENABLE_APPLE_SIGNIN=true).
+  const showAppleSignIn = isIOSApp() || import.meta.env.VITE_ENABLE_APPLE_SIGNIN === 'true';
   const [mode, setMode] = useState<'signIn' | 'signUp' | 'reset'>('signIn');
   const isSignUp = mode === 'signUp';
   const [email, setEmail] = useState('');
@@ -361,8 +399,22 @@ function AuthModal({ lang = 'en' }: { lang?: 'en' | 'es' }) {
     setIsLoading(true);
     try {
       await signInWithGoogle();
+      // On the web the page has already left for Google; in the app we're back.
+      setIsLoading(false);
     } catch (err: any) {
       setError(err.message || tx.googleFailed);
+      setIsLoading(false);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    setError('');
+    setIsLoading(true);
+    try {
+      await signInWithApple();
+      setIsLoading(false);
+    } catch (err: any) {
+      setError(err.message || 'Apple sign in failed');
       setIsLoading(false);
     }
   };
@@ -380,6 +432,19 @@ function AuthModal({ lang = 'en' }: { lang?: 'en' | 'es' }) {
       )}
 
       {mode !== 'reset' && (<>
+      {showAppleSignIn && (
+      <button
+        type="button"
+        onClick={handleAppleSignIn}
+        disabled={isLoading}
+        className="w-full min-h-[44px] flex items-center justify-center gap-2 bg-black text-white dark:bg-white dark:text-black py-2.5 rounded-xl font-medium hover:opacity-90 disabled:opacity-50 mb-3 transition-opacity"
+      >
+        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M16.365 1.43c0 1.14-.467 2.23-1.21 3.03-.79.86-2.08 1.52-3.12 1.43-.13-1.1.42-2.27 1.15-3.04.81-.87 2.2-1.5 3.18-1.42zM20.5 17.2c-.55 1.28-.82 1.85-1.53 2.98-.99 1.58-2.39 3.55-4.12 3.56-1.54.02-1.93-1-4.02-.99-2.09.01-2.52 1.01-4.06.99-1.73-.02-3.05-1.79-4.04-3.37C-.04 15.98-.33 10.82 1.47 8.09c1.28-1.94 3.3-3.08 5.2-3.08 1.93 0 3.15 1.06 4.75 1.06 1.55 0 2.5-1.06 4.73-1.06 1.69 0 3.48.92 4.75 2.51-4.17 2.29-3.5 8.24-.4 9.68z"/>
+        </svg>
+        Continue with Apple
+      </button>
+      )}
       <button
         type="button"
         onClick={handleGoogleSignIn}
@@ -568,6 +633,11 @@ function AppContent() {
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'annual'>('monthly');
+  // iPhone app: App Store prices by product id, in the shopper's currency.
+  const [appStorePrices, setAppStorePrices] = useState<Record<string, string>>({});
+  // iPhone bills through Apple (RevenueCat). Android uses Google Play Billing
+  // directly (src/lib/play-billing.ts, isNativeAndroid checks below).
+  const inAppBilling = storeBilling() === 'apple';
   const [referralCopied, setReferralCopied] = useState(false);
   const [referralStats, setReferralStats] = useState<ReferralStats | null>(null);
   const [foundingOffer, setFoundingOffer] = useState<FoundingOfferStatus | null>(null);
@@ -635,6 +705,10 @@ function AppContent() {
   const [isFridayMeetingOpen, setIsFridayMeetingOpen] = useState(false);
   const [isTaxCalculatorOpen, setIsTaxCalculatorOpen] = useState(false);
   const [isMoneyToolsOpen, setIsMoneyToolsOpen] = useState(false);
+  const [netWorthItems, setNetWorthItems] = useState<NetWorthItem[]>([]);
+  const [fxRates, setFxRates] = useState<Record<string, number> | null>(null);
+  const [isWealthOpen, setIsWealthOpen] = useState(false);
+  const [planHubTab, setPlanHubTab] = useState<'budgets' | 'calendar' | 'cashflow' | 'report' | null>(null);
   const [activePropelModal, setActivePropelModal] = useState<'taxVault' | 'roundUps' | 'cashflowProphet' | 'familyHub' | null>(null);
   const [is1099GeneratorOpen, setIs1099GeneratorOpen] = useState(false);
   const [isAuditPrepOpen, setIsAuditPrepOpen] = useState(false);
@@ -674,11 +748,72 @@ function AppContent() {
     typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
   );
   const resolvedTheme: 'light' | 'dark' = themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
-  const [goals, setGoals] = useState<Goal[]>([
-    { id: '1', name: 'Emergency Fund', targetAmount: 10000, currentAmount: 3200, target_amount: 10000, current_amount: 3200, type: 'emergency' },
-    { id: '2', name: 'House Down Payment', targetAmount: 50000, currentAmount: 15000, target_amount: 50000, current_amount: 15000, type: 'savings' },
-    { id: '3', name: 'Credit Card Debt', targetAmount: 5000, currentAmount: 2500, target_amount: 5000, current_amount: 2500, type: 'debt' },
-  ]);
+  // Savings goals, saved in the Supabase goals table.
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
+  const [budgetAlert, setBudgetAlert] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!budgetAlert) return;
+    const id = window.setTimeout(() => setBudgetAlert(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [budgetAlert]);
+
+  // Presence for the admin dashboard: stamp last_seen_at while the app is open.
+  useEffect(() => {
+    if (!user || !supabaseClient) return;
+    let stopped = false;
+    const beat = () => {
+      if (stopped || document.visibilityState !== 'visible') return;
+      supabaseClient!.from('user_profiles').update({ last_seen_at: new Date().toISOString() }).eq('id', user.id).then(({ error }) => {
+        // Before migration 20261213000001 the column doesn't exist; stop trying.
+        if (error && /last_seen_at/.test(error.message || '')) stopped = true;
+      });
+    };
+    beat();
+    const id = window.setInterval(beat, 2 * 60 * 1000);
+    document.addEventListener('visibilitychange', beat);
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', beat);
+    };
+  }, [user]);
+
+  const handleNotificationPrefsChange = (updates: Partial<NotificationPrefs>) => {
+    setNotificationPrefs(prev => {
+      const next = { ...prev, ...updates };
+      saveNotificationPrefs(next);
+      return next;
+    });
+  };
+
+  const handleAddGoal = async (goal: { name: string; targetAmount: number; deadline?: string | null }) => {
+    if (!user) return;
+    const saved = await db.insertGoal({ user_id: user.id, name: goal.name, target_amount: goal.targetAmount, deadline: goal.deadline || null });
+    if (!saved) {
+      setLimitWarning(language === 'es' ? 'No se pudo guardar la meta. Inténtalo de nuevo.' : "This goal couldn't be saved. Try again.");
+      return;
+    }
+    setGoals(prev => [...prev, mapGoalRow(saved)]);
+  };
+
+  const handleUpdateGoalAmount = async (id: string, currentAmount: number) => {
+    const before = goals;
+    setGoals(prev => prev.map(g => (g.id === id ? { ...g, currentAmount, current_amount: currentAmount } : g)));
+    const saved = await db.updateGoal(id, { current_amount: currentAmount, completed: false });
+    if (!saved) {
+      setGoals(before);
+      setLimitWarning(language === 'es' ? 'No se pudo actualizar la meta.' : "This goal couldn't be updated. Try again.");
+    }
+  };
+
+  const handleDeleteGoal = async (id: string) => {
+    const before = goals;
+    setGoals(prev => prev.filter(g => g.id !== id));
+    const ok = await db.deleteGoal(id);
+    if (!ok) setGoals(before);
+  };
 
   const handleUpdateGoal = async (id: string, updates: Partial<Goal>) => {
     setGoals(prev => prev.map(g => g.id === id ? { ...g, ...updates } : g));
@@ -722,6 +857,7 @@ function AppContent() {
       setIsFetching(false);
       setTransactions([]);
       setCategories([]);
+      setGoals([]);
       setUserProfile(null);
     }
   }, [isAuthReady, user, language]);
@@ -945,9 +1081,44 @@ function AppContent() {
 
   const handleSignOut = async () => {
     try {
+      await resetStorePurchases();
       await signOut();
     } catch (error) {
       console.error('Error signing out:', error);
+    }
+  };
+
+  // iPhone app: link App Store purchases to this Mango account and load prices.
+  useEffect(() => {
+    if (!user || !inAppBilling) return;
+    let cancelled = false;
+    initStorePurchases(user.id)
+      .then(() => storePrices())
+      .then((prices) => { if (!cancelled) setAppStorePrices(prices); })
+      .catch((err) => console.error('In-app purchase setup failed:', err));
+    return () => { cancelled = true; };
+  }, [user?.id, inAppBilling]);
+
+  // Re-reads the plan from the server after an App Store purchase or restore.
+  const refreshPlanFromServer = async () => {
+    if (!user) return;
+    const fresh = await db.getUserProfile(user.id);
+    if (fresh?.subscription) {
+      setUserProfile(prev => prev ? { ...prev, subscription: fresh.subscription, subscriptionStatus: fresh.subscription_status ?? null, billingProvider: fresh.billing_provider ?? null } : prev);
+    }
+  };
+
+  const handleRestoreApplePurchases = async () => {
+    setIsCheckoutLoading(true);
+    setLimitWarning(null);
+    try {
+      await restoreStorePurchases();
+      await refreshPlanFromServer();
+    } catch (error: any) {
+      console.error('Restore purchases error:', error);
+      setLimitWarning(error?.message || t.checkoutFailed);
+    } finally {
+      setIsCheckoutLoading(false);
     }
   };
 
@@ -991,12 +1162,16 @@ function AppContent() {
 
     try {
       // Fetch profile, categories, and transactions in parallel for faster startup
-      const [profileDoc, cats, initialTxData, remoteSubs] = await Promise.all([
+      const [profileDoc, cats, initialTxData, remoteSubs, goalRows] = await Promise.all([
         db.getUserProfile(user.id),
         db.getCategories(user.id),
         db.getTransactions(user.id),
         db.getSubscriptions(user.id),
+        db.getGoals(user.id),
       ]);
+      setGoals(goalRows.map(mapGoalRow));
+      loadNetWorthItems(user.id).then(setNetWorthItems).catch(err => console.error('Net worth load failed', err));
+      getUsdRates().then(r => setFxRates(r?.rates ?? null));
 
       if (Array.isArray(remoteSubs)) {
         try {
@@ -1041,7 +1216,8 @@ function AppContent() {
           tutorialCompleted: profileDoc.tutorial_completed || false,
           autoInvest: profileDoc.auto_invest || false,
           avatarUrl: profileDoc.avatar_url || null,
-          xp: profileDoc.xp || 0
+          xp: profileDoc.xp || 0,
+          billingProvider: profileDoc.billing_provider || null
         };
         setUserProfile(profile);
         if (profileDoc.currency) setCurrency(profileDoc.currency);
@@ -1339,6 +1515,19 @@ function AppContent() {
 
     setIsCheckoutLoading(true);
     setLimitWarning(null);
+    // iPhone app: App Store rules require Apple in-app purchase, not Stripe.
+    if (inAppBilling) {
+      try {
+        const outcome = await buyPlanInStore(planId, billingPeriod);
+        if (outcome === 'purchased') await refreshPlanFromServer();
+      } catch (error: any) {
+        console.error('In-app purchase error:', error);
+        setLimitWarning(error?.message || t.checkoutFailed);
+      } finally {
+        setIsCheckoutLoading(false);
+      }
+      return;
+    }
     try {
       if (isNativeAndroid()) {
         const purchase = await purchaseWithGooglePlay(billingPeriod === 'annual' ? 'annual' : 'monthly', user.id);
@@ -1383,7 +1572,14 @@ function AppContent() {
   // Open Google Play subscriptions on Android or Stripe customer portal on web
   const handleManageSubscription = async () => {
     if (!user) return;
-    if (isNativeAndroid()) {
+    // iPhone App Store plans are changed or cancelled in Apple's settings.
+    if (userProfile?.billingProvider === 'apple') {
+      const { Browser } = await import('@capacitor/browser');
+      await Browser.open({ url: APPLE_MANAGE_SUBSCRIPTIONS_URL });
+      return;
+    }
+    // Google Play plans (Android app, or bought there earlier) are managed in Play.
+    if (isNativeAndroid() || userProfile?.billingProvider === 'google') {
       openGooglePlaySubscriptions();
       return;
     }
@@ -1584,7 +1780,30 @@ function AppContent() {
         );
         return false;
       }
-      
+
+      // Budget alert: tell the person when this expense takes its category past 80% or 100% of this month's budget.
+      if (notificationPrefs.budgetAlerts && finalCategory !== 'Income' && finalCategory !== 'Ingresos') {
+        const cat = categories.find(c => c.name === finalCategory);
+        const txMonth = transactionDate.slice(0, 7);
+        if (cat && Number(cat.budget) > 0 && finalCurrency === (currency || 'USD').toUpperCase() && txMonth === localTodayISO().slice(0, 7)) {
+          const spentBefore = transactions
+            .filter(tx => tx.category === finalCategory && (tx.currency || currency || 'USD').toUpperCase() === finalCurrency && toDateKey(tx.date).slice(0, 7) === txMonth)
+            .reduce((sum, tx) => sum + Math.abs(Number(tx.amount) || 0), 0);
+          const crossed = crossedBudgetThreshold(spentBefore, parsedAmount, Number(cat.budget));
+          if (crossed) {
+            setBudgetAlert(
+              language === 'es'
+                ? crossed === 100
+                  ? `Llegaste al límite de ${cat.name} este mes.`
+                  : `Ya usaste el 80% del presupuesto de ${cat.name} este mes.`
+                : crossed === 100
+                  ? `You've reached your ${cat.name} budget for this month.`
+                  : `You've used 80% of your ${cat.name} budget this month.`
+            );
+          }
+        }
+      }
+
       // Award XP bounty and trigger confetti for completed Manual Mission quests
       if (description.includes('Manual Mission') && userProfile) {
         await updateProfile({ xp: (userProfile.xp || 0) + 15 });
@@ -2290,6 +2509,46 @@ function AppContent() {
   // Upgrade warning shown when someone opens a feature their plan doesn't include
   const [upgradePrompt, setUpgradePrompt] = useState<{ feature: string; plan?: string } | null>(null);
 
+  const planRank = PLAN_RANK[userProfile?.subscription || 'free'] ?? 0;
+  const handleNamedUpgrade = (feature: string, plan: string) => setUpgradePrompt({ feature, plan });
+
+  // One-click budget changes from Budget and planning.
+  const handleSetBudget = async (categoryId: string, monthly: number) => {
+    const before = categories;
+    setCategories(prev => {
+      const next = prev.map(c => (c.id === categoryId ? { ...c, budget: monthly } : c));
+      if (user) localStorage.setItem(`categories_${user.id}`, JSON.stringify(next));
+      return next;
+    });
+    const saved = await db.updateCategoryBudget(categoryId, monthly);
+    if (!saved) {
+      setCategories(before);
+      setLimitWarning(language === 'es' ? 'No se pudo guardar el presupuesto.' : "This budget couldn't be saved. Try again.");
+    }
+  };
+
+  const handleResetData = async () => {
+    if (!user) return;
+    await resetAllData(user.id);
+    window.location.reload();
+  };
+
+  // Mango AI features on the dashboard (Spending Pulse report, goal suggestions)
+  // share the plan's monthly AI insight allowance.
+  const aiFeatureAllowed = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights).allowed;
+  const openAiUpgrade = () => {
+    const check = canUseFeature(userProfile?.subscription || 'free', 'aiInsights', monthlyUsage.aiInsights);
+    // A paid plan that used up this month's AI allowance gets the limit note, not "upgrade to unlock".
+    if (check.limit && check.limit > 0) setLimitWarning(t.limitReached('AI insights', check.limit));
+    else setUpgradePrompt({ feature: 'Mango AI', plan: 'solo' });
+  };
+  const countAiUse = () => setMonthlyUsage(prev => ({ ...prev, aiInsights: prev.aiInsights + 1 }));
+  // Weekly pulse and goals compare amounts, so they use the main currency only.
+  const primaryCurrencyTransactions = useMemo(() => {
+    const main = (currency || 'USD').toUpperCase();
+    return transactions.filter(tx => (tx.currency || main).toUpperCase() === main);
+  }, [transactions, currency]);
+
   const planDisplayName = (plan?: string) => {
     const key = (plan || '').replace('+', '').trim().toLowerCase();
     const names: Record<string, string> = {
@@ -2642,6 +2901,26 @@ function AppContent() {
         )}
       </AnimatePresence>
 
+      {/* Budget alert toast */}
+      <AnimatePresence>
+        {budgetAlert && !limitWarning && (
+          <motion.div
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 50 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 50 }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 mb-[env(safe-area-inset-bottom)] z-[200] bg-slate-900 dark:bg-slate-800 text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 w-[calc(100vw-2rem)] max-w-md"
+          >
+            <ShieldAlert size={20} className="shrink-0 text-amber-400" />
+            <span className="font-bold text-sm flex-1">{budgetAlert}</span>
+            <button onClick={() => setBudgetAlert(null)} aria-label="Dismiss" className="min-w-[32px] min-h-[32px] flex items-center justify-center hover:bg-white/20 rounded-full shrink-0">
+              <X size={16} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Subscription Success Toast */}
       <AnimatePresence>
         {subscriptionSuccess && (
@@ -2748,6 +3027,46 @@ function AppContent() {
               onSetBudget={() => document.getElementById('tutorial-budget')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
               onUpgrade={() => setIsPricingModalOpen(true)}
             />
+
+            {/* Financial health, net worth, budget and planning */}
+            <HealthAndWealthStrip
+              transactions={primaryCurrencyTransactions}
+              categories={categories}
+              netWorthItems={netWorthItems}
+              cashBalance={totalBalance}
+              currency={currency || 'USD'}
+              currencySymbol={currencySymbol}
+              rates={fxRates}
+              planRank={planRank}
+              onOpenWealth={() => setIsWealthOpen(true)}
+              onOpenPlan={(tab) => setPlanHubTab(tab || 'budgets')}
+            />
+
+            {/* Weekly Spending Pulse and savings goals (Mango AI) */}
+            <div className="grid gap-3 sm:gap-4 lg:grid-cols-2 items-start">
+              <SpendingPulseCard
+                transactions={primaryCurrencyTransactions}
+                categories={categories}
+                currencySymbol={currencySymbol}
+                language={language}
+                aiAllowed={aiFeatureAllowed}
+                onUpgrade={openAiUpgrade}
+                onAiUsed={countAiUse}
+                remindWeekly={notificationPrefs.weeklyPulse}
+              />
+              <SavingsGoalsCard
+                goals={goals}
+                transactions={primaryCurrencyTransactions}
+                currencySymbol={currencySymbol}
+                language={language}
+                aiAllowed={aiFeatureAllowed}
+                onUpgrade={openAiUpgrade}
+                onAiUsed={countAiUse}
+                onAddGoal={handleAddGoal}
+                onUpdateGoalAmount={handleUpdateGoalAmount}
+                onDeleteGoal={handleDeleteGoal}
+              />
+            </div>
 
             {/* 📊 KEY METRICS (Compact) */}
             <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
@@ -4708,6 +5027,9 @@ function AppContent() {
         onChange={handlePreferencesChange}
         onExportData={handleExportAllData}
         onDeleteAccount={handleDeleteAccount}
+        notifications={notificationPrefs}
+        onNotificationsChange={handleNotificationPrefsChange}
+        onResetData={user ? handleResetData : undefined}
       />
 
       {/* After a "reset password" email link */}
@@ -4884,7 +5206,8 @@ function AppContent() {
                       // Annual price divided by 12, rounded to cents:
                       // Solo $6.98, Family $11.88, Startup $20.98, Enterprise $55.98.
                       const annualPerMonth = (parseFloat(annualPrice) / 12).toFixed(2);
-                      const displayPrice = billingPeriod === 'annual' ? formatCurrency(annualPrice) : formatCurrency(PLAN_PRICES[plan.id].monthly);
+                      const storePrice = inAppBilling ? appStorePrices[storeProductId(plan.id, billingPeriod)] : undefined;
+                      const displayPrice = storePrice || (billingPeriod === 'annual' ? formatCurrency(annualPrice) : formatCurrency(PLAN_PRICES[plan.id].monthly));
                       return (
                       <div 
                         key={plan.id}
@@ -4898,10 +5221,10 @@ function AppContent() {
                           <span className="text-2xl font-bold text-gray-900">{displayPrice}</span>
                           <span className="text-xs text-gray-500">{billingPeriod === 'annual' ? t.perYear : '/mo'}</span>
                         </div>
-                        {billingPeriod === 'annual' && (
+                        {billingPeriod === 'annual' && !storePrice && (
                           <p className="text-xs text-gray-500 mb-3">{t.annualPerMonth(formatCurrency(annualPerMonth))}</p>
                         )}
-                        {billingPeriod === 'monthly' && <div className="mb-3" />}
+                        {(billingPeriod === 'monthly' || storePrice) && <div className="mb-3" />}
                         
                         {plan.trial && (
                           <div className={cn("mb-4 px-2 py-1 text-[10px] font-bold rounded-md uppercase tracking-wider text-center", theme.bg, theme.text)}>
@@ -4935,7 +5258,7 @@ function AppContent() {
                               : t.subscribe}
                         </button>
 
-                        {!isNativeAndroid() && userProfile?.subscription !== plan.id && (
+                        {!inAppBilling && !isNativeAndroid() && userProfile?.subscription !== plan.id && (
                           <div className="mt-3 text-center">
                             <button
                               onClick={() => handleSubscribe(plan.id, true)}
@@ -4957,6 +5280,26 @@ function AppContent() {
                   </div>
 
                   <ComingIn2027 language={language === 'es' ? 'es' : 'en'} />
+                  {inAppBilling && (
+                    <div className="mt-6 text-center space-y-3">
+                      <button
+                        onClick={handleRestoreApplePurchases}
+                        disabled={isCheckoutLoading}
+                        className="text-sm font-semibold text-gray-700 underline underline-offset-2"
+                      >
+                        {language === 'es' ? 'Restaurar compras' : 'Restore Purchases'}
+                      </button>
+                      <p className="text-[11px] leading-snug text-gray-400 max-w-xl mx-auto">
+                        {language === 'es'
+                          ? 'El pago se carga a tu cuenta de Apple al confirmar. La suscripción se renueva automáticamente salvo que la canceles al menos 24 horas antes del fin del período. Adminístrala en Ajustes de tu cuenta de Apple.'
+                          : 'Payment is charged to your Apple ID at confirmation. The subscription renews automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel it in your Apple ID settings.'}
+                        {' '}
+                        <a href="https://mango.isaac-trinidad.work/terms.html" target="_blank" rel="noopener noreferrer" className="underline">{language === 'es' ? 'Términos' : 'Terms of Use'}</a>
+                        {' · '}
+                        <a href="https://mango.isaac-trinidad.work/privacy.html" target="_blank" rel="noopener noreferrer" className="underline">{language === 'es' ? 'Privacidad' : 'Privacy Policy'}</a>
+                      </p>
+                    </div>
+                  )}
 
                   {isNativeAndroid() && (
                     <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -4981,7 +5324,7 @@ function AppContent() {
                     </div>
                   )}
 
-                  {!isNativeAndroid() && foundingOffer && (
+                  {!inAppBilling && !isNativeAndroid() && foundingOffer && (
                     <FoundingOfferBanner
                       status={foundingOffer}
                       t={t}
@@ -4994,7 +5337,7 @@ function AppContent() {
                     />
                   )}
 
-                  {!isNativeAndroid() && (
+                  {!inAppBilling && !isNativeAndroid() && (
                     <>
                       <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                         <input
@@ -5347,6 +5690,41 @@ function AppContent() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Phones in a mobile browser: install Mango first (skippable) */}
+      {user && <InstallGate strings={t.install} language={language} />}
+
+      {/* Wealth: net worth, portfolio, retirement, stock options */}
+      {isWealthOpen && user && (
+        <Suspense fallback={null}>
+          <WealthHub
+            userId={user.id}
+            currency={currency || 'USD'}
+            currencySymbol={currencySymbol}
+            planRank={planRank}
+            onClose={() => setIsWealthOpen(false)}
+            onUpgrade={(feature, plan) => { setIsWealthOpen(false); handleNamedUpgrade(feature, plan); }}
+            onItemsChange={setNetWorthItems}
+          />
+        </Suspense>
+      )}
+
+      {/* Budget and planning: budgets, calendar, cash flow, report card */}
+      {planHubTab && (
+        <Suspense fallback={null}>
+          <PlanHub
+            transactions={primaryCurrencyTransactions}
+            categories={categories}
+            currency={currency || 'USD'}
+            currencySymbol={currencySymbol}
+            planRank={planRank}
+            initialTab={planHubTab}
+            onClose={() => setPlanHubTab(null)}
+            onUpgrade={(feature, plan) => { setPlanHubTab(null); handleNamedUpgrade(feature, plan); }}
+            onSetBudget={handleSetBudget}
+          />
+        </Suspense>
       )}
 
       {/* Money Tools */}

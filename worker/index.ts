@@ -72,6 +72,13 @@ export interface Env {
   FOUNDING_OFFER_END?: string;
   MANGO12_PAUSE_START?: string;
   MANGO12_START?: string;
+
+  // Apple in-app purchases (RevenueCat). REVENUECAT_SECRET_KEY is RevenueCat's
+  // secret API key (sk_...), used to read a user's App Store subscription.
+  // REVENUECAT_WEBHOOK_SECRET is the Authorization value set on the
+  // RevenueCat webhook. Both are secrets in the Cloudflare dashboard.
+  REVENUECAT_SECRET_KEY?: string;
+  REVENUECAT_WEBHOOK_SECRET?: string;
 }
 
 // From OpenRouter's model list on Dec 15, 2026: reads text, images and PDF
@@ -718,7 +725,9 @@ async function syncSubscription(
     const plan = planForPrice(env, subscription.items.data[0]?.price?.id);
     if (plan) update.subscription = plan;
   } else if (ended || status === 'unpaid') {
-    update.subscription = 'free';
+    // A plan paid through the App Store or Google Play stays; the store's own events manage it.
+    const { data: current } = await db.from('user_profiles').select('billing_provider').eq('id', profileId).maybeSingle();
+    if (!STORE_PROVIDERS.has(current?.billing_provider || '')) update.subscription = 'free';
   }
   // past_due and incomplete keep the current plan while Stripe retries the card.
   const { error } = await db.from('user_profiles').update(update).eq('id', profileId);
@@ -740,6 +749,8 @@ async function downgradeTrialEndedUnpaid(stripe: Stripe, db: SupabaseClient, inv
   if (paid.data.some((inv) => (inv.amount_paid || 0) > 0)) return;
   const profileId = await profileForCustomer(db, customerId, subscription.metadata?.userId);
   if (!profileId) return;
+  const { data: current } = await db.from('user_profiles').select('billing_provider').eq('id', profileId).maybeSingle();
+  if (STORE_PROVIDERS.has(current?.billing_provider || '')) return;
   const { error } = await db
     .from('user_profiles')
     .update({ subscription: 'free', subscription_status: subscription.status, updated_at: new Date().toISOString() })
@@ -1197,6 +1208,7 @@ async function handleGooglePlayVerify(
       .update({
         subscription: bestPlan,
         subscription_status: bestStatus,
+        // Marks Play billing so Stripe events and admin plan changes leave it alone.
         billing_provider: 'google',
         updated_at: new Date().toISOString(),
       })
@@ -1375,6 +1387,8 @@ interface AdminProfileRow {
   subscription: string;
   subscription_status: string | null;
   created_at: string;
+  last_seen_at?: string | null;
+  stripe_subscription_id?: string | null;
 }
 
 async function fetchAdminData(db: SupabaseClient): Promise<{
@@ -1400,12 +1414,20 @@ async function fetchAdminData(db: SupabaseClient): Promise<{
   let from = 0;
   const PAGE = 1000;
   for (;;) {
-    const { data, error } = await db
+    // last_seen_at comes from migration 20261213000001; until it is applied,
+    // fall back to the columns every database has.
+    let { data, error }: { data: any[] | null; error: { message?: string } | null } = await db
       .from('user_profiles')
-      .select('id, subscription, subscription_status, created_at')
+      .select('id, subscription, subscription_status, created_at, last_seen_at')
       .range(from, from + PAGE - 1);
+    if (error && /last_seen_at/.test(error.message || '')) {
+      ({ data, error } = await db
+        .from('user_profiles')
+        .select('id, subscription, subscription_status, created_at')
+        .range(from, from + PAGE - 1));
+    }
     if (error) throw new Error(`Could not list profiles: ${error.message}`);
-    profiles.push(...((data ?? []) as Array<{ id: string; subscription: string; subscription_status: string | null; created_at: string }>));
+    profiles.push(...((data ?? []) as AdminProfileRow[]));
     if (!data || data.length < PAGE || from >= 9000) break;
     from += PAGE;
   }
@@ -1462,6 +1484,8 @@ export interface AdminUserRow {
   status: string;
   signupDate: string | null;
   lastSignIn: string | null;
+  /** Last time the app was open (heartbeat every few minutes), or null. */
+  lastSeen: string | null;
   deleted: boolean;
 }
 
@@ -1497,6 +1521,7 @@ async function handleAdminUsers(request: Request, _env: Env, db: SupabaseClient)
       status: p?.subscription_status || 'none',
       signupDate: u.created_at || null,
       lastSignIn: u.last_sign_in_at ?? null,
+      lastSeen: p?.last_seen_at ?? null,
       deleted: false,
     });
   }
@@ -1509,6 +1534,7 @@ async function handleAdminUsers(request: Request, _env: Env, db: SupabaseClient)
       status: p.subscription_status || 'none',
       signupDate: p.created_at || null,
       lastSignIn: null,
+      lastSeen: null,
       deleted: true,
     });
   }
@@ -1570,6 +1596,48 @@ async function handleAdminCreateUser(request: Request, _env: Env, db: SupabaseCl
     return json({ error: 'The account was created but its profile could not be saved. Please try again.' }, 500);
   }
   return json({ ok: true, userId, email, plan });
+}
+
+// Change a user's plan by hand (comp or downgrade). Refused for accounts
+// that pay through Stripe or Apple, since their billing would overwrite the
+// change on the next webhook; those are changed in Stripe or App Store
+// Connect instead. Admin accounts are always left on Enterprise.
+async function handleAdminUpdatePlan(request: Request, _env: Env, db: SupabaseClient): Promise<Response> {
+  const body = await readJson(request);
+  const userId = typeof body?.userId === 'string' ? body.userId.trim() : '';
+  const plan = typeof body?.plan === 'string' ? body.plan : '';
+  if (!userId) return json({ error: 'Pick a user.' }, 400);
+  if (!ADMIN_PLANS.has(plan)) return json({ error: 'Pick a plan.' }, 400);
+  const { data: target } = await db.auth.admin.getUserById(userId);
+  if (target?.user?.email && isAdminEmail(target.user.email)) {
+    return json({ error: 'Admin accounts always stay on Enterprise.' }, 400);
+  }
+  const { data: rows, error: readError } = await db
+    .from('user_profiles')
+    .select('stripe_subscription_id, subscription_status')
+    .eq('id', userId);
+  if (readError) return json({ error: 'Could not read that user. Please try again.' }, 500);
+  if (!rows?.length) return json({ error: 'That user has no profile yet.' }, 404);
+  const row = rows[0] as { stripe_subscription_id: string | null; subscription_status: string | null };
+  if (row.stripe_subscription_id && LIVE_STATUSES.has(row.subscription_status || '')) {
+    return json({ error: 'This user pays through Stripe. Change or cancel their plan in Stripe instead.' }, 409);
+  }
+  // Store-billed plans follow the App Store or Google Play; a manual change would be undone.
+  const { data: storeRows } = await db.from('user_profiles').select('billing_provider').eq('id', userId);
+  const storeProvider = (storeRows?.[0] as { billing_provider?: string | null } | undefined)?.billing_provider;
+  if (storeProvider === 'apple' || storeProvider === 'google') {
+    const where = storeProvider === 'apple' ? 'the App Store' : 'Google Play';
+    return json({ error: `This user pays through ${where}. Their plan changes there.` }, 409);
+  }
+  const { error } = await db
+    .from('user_profiles')
+    .update({ subscription: plan, subscription_status: plan === 'free' ? null : 'active', is_early_bird: plan === 'early-bird' })
+    .eq('id', userId);
+  if (error) {
+    console.error('Admin update-plan failed', error.message);
+    return json({ error: 'Could not change the plan. Please try again.' }, 500);
+  }
+  return json({ ok: true, userId, plan });
 }
 
 // Delete an account: cancel any live Stripe subscription first, so a
@@ -1678,6 +1746,184 @@ async function handleAdminDeleteUser(request: Request, env: Env, db: SupabaseCli
   return json({ ok: true, deleted: userId });
 }
 
+// ---------- Apple in-app purchases (RevenueCat) ----------
+// The iPhone app sells plans with Apple in-app purchase (App Store rules).
+// RevenueCat validates the receipts; this server never trusts the app's word
+// for a plan. On every webhook, and when the app asks after a purchase, it
+// reads the user's subscriber record from RevenueCat and sets
+// user_profiles.subscription from what is actually active.
+//
+// Product IDs (see src/lib/iap.ts):
+//   App Store: mango.<plan>.<monthly|annual>
+// Google Play does not go through RevenueCat: see handleGooglePlayVerify.
+
+const APPLE_PLANS = new Set(['solo', 'family', 'startup', 'enterprise']);
+// Higher plan wins when someone somehow holds two at once.
+const PLAN_RANK: Record<string, number> = { solo: 1, family: 2, startup: 3, enterprise: 4 };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function planForStoreProduct(productId: string | undefined): string | null {
+  const m = /^mango\.([a-z]+)\.(monthly|annual)$/.exec(productId || '');
+  return m && APPLE_PLANS.has(m[1]) ? m[1] : null;
+}
+
+// billing_provider values for plans billed by a phone store; Stripe leaves these alone.
+type StoreProvider = 'apple';
+const STORE_PROVIDERS = new Set<string>(['apple', 'google']);
+function providerForStore(store: unknown): StoreProvider | null {
+  return store === 'app_store' || store === 'mac_app_store' ? 'apple' : null;
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const x = enc.encode(a);
+  const y = enc.encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
+interface AppleState {
+  plan: string | null;
+  provider: StoreProvider | null;
+  productId: string | null;
+  expiresAt: string | null;
+  status: 'active' | 'trialing' | 'expired';
+}
+
+// Reads the user's App Store subscriptions from RevenueCat.
+async function appleStateFor(env: Env, userId: string): Promise<AppleState> {
+  const res = await fetch(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`, {
+    headers: { Authorization: `Bearer ${env.REVENUECAT_SECRET_KEY}`, 'Content-Type': 'application/json' },
+  });
+  if (!res.ok) throw new Error(`RevenueCat lookup failed (${res.status})`);
+  const body: any = await res.json();
+  const subs: Record<string, any> = body?.subscriber?.subscriptions || {};
+  const now = Date.now();
+  let best: AppleState = { plan: null, provider: null, productId: null, expiresAt: null, status: 'expired' };
+  for (const [productId, sub] of Object.entries(subs)) {
+    const plan = planForStoreProduct(productId);
+    const provider = providerForStore(sub?.store);
+    if (!plan || !provider) continue;
+    const expires = sub?.expires_date ? Date.parse(sub.expires_date) : NaN;
+    // Billing retry: both stores keep the plan during their grace period.
+    const grace = sub?.grace_period_expires_date ? Date.parse(sub.grace_period_expires_date) : NaN;
+    const active = (Number.isFinite(expires) && expires > now) || (Number.isFinite(grace) && grace > now);
+    if (!active || sub?.refunded_at) continue;
+    if (!best.plan || PLAN_RANK[plan] > PLAN_RANK[best.plan]) {
+      best = {
+        plan,
+        provider,
+        productId,
+        expiresAt: sub.expires_date || null,
+        status: sub?.period_type === 'trial' ? 'trialing' : 'active',
+      };
+    }
+  }
+  return best;
+}
+
+// Applies the App Store state to the profile. An active Apple plan sets the
+// plan; a lapsed one drops to free only if Apple was the account's billing
+// source, so Stripe (web) and Google Play subscribers are never downgraded by this.
+async function applyAppleState(db: SupabaseClient, userId: string, state: AppleState): Promise<string | null> {
+  const { data: profile, error: readErr } = await db
+    .from('user_profiles')
+    .select('id, subscription, billing_provider, stripe_subscription_id, subscription_status')
+    .eq('id', userId)
+    .maybeSingle();
+  if (readErr) throw new Error(`Profile read failed: ${readErr.message}`);
+  if (!profile) return null;
+
+  const now = new Date().toISOString();
+  if (state.plan) {
+    const update: Record<string, unknown> = {
+      subscription: state.plan,
+      billing_provider: state.provider,
+      apple_product_id: state.productId,
+      apple_expires_at: state.expiresAt,
+      updated_at: now,
+    };
+    // Keep a live Stripe subscription's status visible; otherwise show the store's.
+    if (!profile.stripe_subscription_id) update.subscription_status = state.status;
+    const { error } = await db.from('user_profiles').update(update).eq('id', userId);
+    if (error) throw new Error(`Profile update failed: ${error.message}`);
+    return state.plan;
+  }
+
+  if (profile.billing_provider === 'apple') {
+    const stripeLive = Boolean(profile.stripe_subscription_id) &&
+      ['active', 'trialing', 'past_due'].includes(profile.subscription_status || '');
+    const update: Record<string, unknown> = {
+      billing_provider: stripeLive ? 'stripe' : null,
+      apple_product_id: null,
+      apple_expires_at: null,
+      updated_at: now,
+    };
+    if (!stripeLive) {
+      update.subscription = 'free';
+      update.subscription_status = 'expired';
+    }
+    const { error } = await db.from('user_profiles').update(update).eq('id', userId);
+    if (error) throw new Error(`Profile update failed: ${error.message}`);
+    return stripeLive ? profile.subscription : 'free';
+  }
+  return profile.subscription;
+}
+
+// RevenueCat → POST /api/revenuecat/webhook, with the Authorization header
+// set to REVENUECAT_WEBHOOK_SECRET in RevenueCat's webhook settings.
+async function handleRevenueCatWebhook(request: Request, env: Env, db: SupabaseClient | null): Promise<Response> {
+  if (!env.REVENUECAT_WEBHOOK_SECRET || !env.REVENUECAT_SECRET_KEY) return new Response('RevenueCat is not configured', { status: 503 });
+  if (!db) return new Response('Database is not configured', { status: 503 });
+  const auth = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!safeEqual(auth, env.REVENUECAT_WEBHOOK_SECRET.replace(/^Bearer\s+/i, ''))) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+
+  let body: any;
+  try {
+    body = await request.json();
+  } catch {
+    return new Response('Bad request', { status: 400 });
+  }
+  const event = body?.event || {};
+  if (event.type === 'TEST') return json({ received: true });
+
+  // The Mango user id is the RevenueCat app user id (set at configure/logIn).
+  // Anonymous ids ($RCAnonymousID:...) are skipped; aliases may carry the real one.
+  const ids: string[] = [event.app_user_id, event.original_app_user_id, ...(event.aliases || [])]
+    .filter((id: unknown): id is string => typeof id === 'string' && UUID_RE.test(id));
+  const userIds = [...new Set(ids)];
+  if (event.type === 'TRANSFER') userIds.push(...((event.transferred_to || []) as string[]).filter((id) => UUID_RE.test(id)), ...((event.transferred_from || []) as string[]).filter((id) => UUID_RE.test(id)));
+
+  try {
+    for (const userId of new Set(userIds)) {
+      const state = await appleStateFor(env, userId);
+      await applyAppleState(db, userId, state);
+    }
+  } catch (err: any) {
+    // A 500 makes RevenueCat retry later.
+    console.error('RevenueCat webhook failed', event.type, event.id, err?.message);
+    return new Response('Webhook handling failed', { status: 500 });
+  }
+  return json({ received: true });
+}
+
+// The app calls this right after a purchase or restore, so the new plan
+// shows at once instead of waiting for the webhook.
+async function handleRevenueCatSync(env: Env, db: SupabaseClient, userId: string): Promise<Response> {
+  if (!env.REVENUECAT_SECRET_KEY) return json({ error: 'In-app purchases are not set up on the server yet.' }, 503);
+  try {
+    const state = await appleStateFor(env, userId);
+    const plan = await applyAppleState(db, userId, state);
+    return json({ plan });
+  } catch (err: any) {
+    console.error('RevenueCat sync failed', err?.message);
+    return json({ error: 'Mango could not confirm your App Store purchase yet. Please try Restore Purchases in a minute.' }, 502);
+  }
+}
+
 // ---------- router ----------
 
 export default {
@@ -1712,6 +1958,11 @@ export default {
       }
 
       const db = supabaseFor(env);
+
+      // RevenueCat calls this one with REVENUECAT_WEBHOOK_SECRET; no user token.
+      if (path === '/api/revenuecat/webhook' && request.method === 'POST') {
+        return await handleRevenueCatWebhook(request, env, db);
+      }
 
       // Stripe calls this one, signed with STRIPE_WEBHOOK_SECRET; no user token.
       if (path === '/api/stripe/webhook' && request.method === 'POST') {
@@ -1782,6 +2033,8 @@ export default {
           return await handleCheckout(request, env, db, userId, isComped);
         case '/api/create-portal-session':
           return await handlePortal(request, env, db, userId, isComped);
+        case '/api/revenuecat/sync':
+          return await handleRevenueCatSync(env, db, userId);
         case '/api/google-play/verify':
           return await handleGooglePlayVerify(request, env, db, userId, isComped);
         case '/api/delete-account':
@@ -1789,6 +2042,9 @@ export default {
         case '/api/admin/create-user':
           if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
           return await handleAdminCreateUser(request, env, db);
+        case '/api/admin/update-plan':
+          if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
+          return await handleAdminUpdatePlan(request, env, db);
         case '/api/admin/delete-user':
           if (!isAdminEmail(authed.email)) return json({ error: 'Admin access only.' }, 403);
           return await handleAdminDeleteUser(request, env, db);
